@@ -113,7 +113,7 @@ La rama incorpora la separación de aplicaciones, un replay sintético con CLI y
 
 ## Decisiones y trabajo pendiente
 
-1. **Mercado y plataforma.** Decisión reservada para una investigación independiente en la fase siguiente.
+1. **Mercado y plataforma.** La [evaluación de plataformas](platform-evaluation.md) propone candidatos. La decisión queda pendiente de las muestras de datos y la prueba operativa de las cuentas.
 2. **Estrategia y frecuencia.** Elegir la primera estrategia, su granularidad y su universo después de definir la arquitectura inicial.
 3. **Forma de crear estrategias.** Acordado usar Python versionado para la lógica y el frontend local para editar hiperparámetros, configurar lotes y comparar resultados con controles estadísticos.
 4. **Entrada de operaciones.** Confirmar en staging si el túnel actual se puede reutilizar con una red dedicada o conviene un conector propio. El panel y sus releases se sirven desde qtrade-engine en ambos casos.
