@@ -1,0 +1,123 @@
+SHELL := /bin/sh
+PYTHON ?= python3
+
+RESEARCH_ENV = $(if $(wildcard .env),.env,.env.example)
+RESEARCH = docker compose --env-file $(RESEARCH_ENV) -f infra/compose/compose.research.yaml
+OPS = docker compose --project-name "$(or $(QTRADE_OPS_PROJECT),qtrade-ops)" -f infra/compose/compose.ops.yaml
+PY_API = uv run --directory apps/research-api --locked --extra dev
+WEB = npm --prefix apps/research-web
+VALIDATION_IMAGE = example.invalid/qtrade/ops-web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+.PHONY: help doctor setup hooks-install hooks-run docs-check docs-suggest quick-check \
+	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs \
+	lint format typecheck test ci api-lint api-format api-typecheck api-test api-migrate \
+	web-lint web-format web-typecheck web-test engine-test reference
+
+help:
+	@echo "qtrade-engine"
+	@echo "  make setup          Install local research dependencies and Git hooks"
+	@echo "  make dev-up         Start the loopback-only research stack"
+	@echo "  make reference      Run the synthetic replay and emit JSON"
+	@echo "  make ops-config     Validate an explicit operations image and network"
+	@echo "  make docs-check     Verify docs and change routing"
+	@echo "  make ci             Run all local checks"
+
+doctor:
+	@command -v uv >/dev/null
+	@command -v npm >/dev/null
+	@$(PYTHON) --version
+	@docker compose version
+
+setup: doctor
+	@uv sync --directory apps/research-api --locked --extra dev
+	@$(WEB) ci
+	@$(MAKE) hooks-install
+
+hooks-install:
+	@uv tool run --from pre-commit pre-commit install
+
+hooks-run:
+	@uv tool run --from pre-commit pre-commit run --all-files
+
+docs-check:
+	@$(PYTHON) scripts/docs_check.py
+	@$(PYTHON) -m unittest discover -s scripts -p test_docs_guardrails.py
+
+docs-suggest:
+	@$(PYTHON) scripts/docs_suggest.py $(FILES)
+
+quick-check: docs-check engine-test api-lint web-lint web-typecheck
+
+dev-up: compose-research-check
+	@$(RESEARCH) up --build -d --wait
+
+dev-down:
+	@$(RESEARCH) down
+
+dev-logs:
+	@$(RESEARCH) logs -f
+
+dev-ps:
+	@$(RESEARCH) ps
+
+compose-research-check:
+	@$(RESEARCH) config --format json | $(PYTHON) scripts/check_compose.py research
+
+compose-check: compose-research-check
+	@QTRADE_OPS_WEB_IMAGE=$(VALIDATION_IMAGE) QTRADE_INGRESS_NETWORK=qtrade-validation \
+		$(OPS) config --format json | $(PYTHON) scripts/check_compose.py ops
+
+ops-config:
+	@$(OPS) config --format json | $(PYTHON) scripts/check_compose.py ops
+
+ops-up: ops-config
+	@$(OPS) up -d --wait --no-build --pull always
+
+ops-down: ops-config
+	@$(OPS) down
+
+ops-logs: ops-config
+	@$(OPS) logs -f
+
+lint: api-lint web-lint
+
+format: api-format web-format
+
+typecheck: api-typecheck web-typecheck
+
+test: engine-test api-test web-test
+
+ci: docs-check compose-check lint typecheck test
+
+api-lint:
+	@$(PY_API) ruff check src tests ../../packages/engine ../../tests
+
+api-format:
+	@$(PY_API) ruff format src tests ../../packages/engine ../../tests
+
+api-typecheck:
+	@$(PY_API) mypy src ../../packages/engine/qtrade_engine
+
+api-test:
+	@$(PY_API) pytest
+
+api-migrate:
+	@$(PY_API) alembic upgrade head
+
+web-lint:
+	@$(WEB) run lint
+
+web-format:
+	@$(WEB) run format
+
+web-typecheck:
+	@$(WEB) run typecheck
+
+web-test:
+	@$(WEB) test -- --runInBand
+
+engine-test:
+	@PYTHONPATH=packages/engine $(PYTHON) -m unittest discover -s tests
+
+reference:
+	@PYTHONPATH=packages/engine $(PYTHON) -m qtrade_engine tests/fixtures/next-bar-replay.json

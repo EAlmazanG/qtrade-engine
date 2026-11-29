@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan Git history for secrets
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --log-opts='--all --full-history' --redact=100 --ignore-gitleaks-allow --no-banner /repo
+
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: make docs-check compose-check engine-test
+
+  research-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: pip install uv
+      - run: uv sync --directory apps/research-api --locked --extra dev
+      - run: make api-lint api-typecheck api-test
+      - name: Audit research API runtime dependencies
+        run: |
+          uv export --directory apps/research-api --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/research-requirements.txt" >/dev/null
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes -r "$RUNNER_TEMP/research-requirements.txt"
+      - run: docker build -f infra/docker/research-api.Dockerfile -t qtrade-research-api:ci .
+
+  research-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: apps/research-web/package-lock.json
+      - run: npm ci --prefix apps/research-web
+      - run: make web-lint web-typecheck web-test
+      - run: npm audit --prefix apps/research-web --omit=dev --audit-level=high
+      - run: npm run --prefix apps/research-web build
+
+  ops-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f infra/docker/ops-web.Dockerfile -t qtrade-ops-web:ci .
+      - name: Smoke test with the operational restrictions
+        run: |
+          container=$(docker run --rm -d --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=16m qtrade-ops-web:ci)
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..10}; do
+            if docker exec "$container" wget -qO- http://127.0.0.1:8080/healthz | grep -F '"service":"ops-web"'; then
+              docker exec "$container" wget -qO- http://127.0.0.1:8080/ | grep -F 'Operación de bots'
+              exit
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1

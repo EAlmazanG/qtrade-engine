@@ -1,0 +1,17 @@
+# Pruebas y criterios de avance
+
+`make ci` valida documentación, Compose, lint, tipos y suites de investigación y replay. GitHub CI también audita dependencias runtime y valida la imagen operativa. `make engine-test` comprueba el saldo calculado a mano, la repetibilidad, el orden temporal y la ausencia de influencia de velas posteriores sobre las primeras ejecuciones. `make reference` emite el caso en JSON.
+
+## Investigación y optimización
+
+Cada conector necesita casos para datos faltantes, duplicados, diferencias entre histórico y directo y capacidad incompatible. Cada modelo de ejecución necesita reglas para huecos de precio, comisiones, redondeo, disponibilidad y órdenes ambiguas dentro de la vela.
+
+Antes de ampliar el simulador, ejecutar el mismo fixture con una implementación mínima y un motor existente. Medir exactitud del libro, soporte de datos, dependencias, recursos y esfuerzo de mantenimiento. El benchmark local fija dataset, máquina, número de ensayos y condiciones de caché.
+
+Los lotes necesitan pruebas de validación común entre API y CLI, conservación de fallos, ajuste de transformaciones por ventana y separación efectiva de la muestra final en todos los procesos de búsqueda.
+
+## Operaciones
+
+Probar en orden replay, shadow con datos en directo, paper y sandbox del proveedor cuando exista. Comparar replay y paper con el mismo estado inicial, versión, reloj, eventos de mercado y eventos de ejecución.
+
+Antes de habilitar órdenes reales, simular timeout tras aceptación, ejecución parcial durante cancelación, mensajes fuera de orden, pérdida de VPS y dos runners concurrentes. Verificar un único escritor por cuenta, deduplicación, límites y reconciliación de saldo y posiciones. Contrastar el diario y las exportaciones con extractos representativos, incluidas comisiones en distintas monedas y actividad externa cuando aplique.
