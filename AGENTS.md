@@ -8,6 +8,11 @@ qtrade-engine runs quantitative research locally and supervised bots in a separa
 2. Read the nearest `AGENTS.md` for each affected path under `apps/`, `packages/` or `infra/`, including when starting from the root. Local guides specialize this file for their paths. Read only the additional docs relevant to the change.
 3. Run `make docs-suggest` once the affected paths are known. Use explicit paths when the work is already committed. See the [agent development workflow](docs/runbooks/agent-development.md) for examples and expected evidence.
 
+## Repository language
+
+- Write all original repository content in English. This includes README files, documentation, agent instructions, code comments and docstrings, user-facing messages, and newly authored test descriptions. Use English for commit messages, issues, and pull requests.
+- Preserve external titles, quotations, provider data, and fixtures verbatim when their original wording is needed for attribution, fidelity, or testing. Write the surrounding explanation in English.
+
 ## Engineering rules
 
 - Reuse existing entry points and contracts. Preserve supported inputs, persisted data and caller behavior unless the task changes them. Add a reproducible regression case when changing behavior, money, time or recovery.
