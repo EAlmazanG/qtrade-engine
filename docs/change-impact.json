@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "change_types": {
+    "agent_guidance": {
+      "match_paths": ["AGENTS.md", "apps/*/AGENTS.md", "packages/*/AGENTS.md", "infra/AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "CONTRIBUTING.md", "docs/change-impact.json", "docs/runbooks/agent-development.md", "scripts/docs_*.py", "scripts/test_docs_guardrails.py", ".github/pull_request_template.md"],
+      "review_context": ["AGENTS.md", "docs/adr/0002-agent-instruction-strategy.md"],
+      "update_docs": ["docs/runbooks/agent-development.md"],
+      "run_checks": ["docs-check"]
+    },
+    "repository_documentation": {
+      "match_paths": ["README.md", "docs/**"],
+      "review_context": ["AGENTS.md"],
+      "update_docs": [],
+      "run_checks": ["docs-check"]
+    },
+    "simulation_and_experiments": {
+      "match_paths": ["packages/engine/**", "tests/**"],
+      "review_context": ["packages/engine/AGENTS.md", "docs/architecture/qtrade-engine.md"],
+      "update_docs": ["docs/runbooks/testing.md"],
+      "run_checks": ["engine-test", "api-lint", "api-typecheck"]
+    },
+    "research_api": {
+      "match_paths": ["apps/research-api/**"],
+      "review_context": ["apps/research-api/AGENTS.md"],
+      "update_docs": ["docs/architecture/backend.md"],
+      "run_checks": ["api-lint", "api-typecheck", "api-test"]
+    },
+    "research_web": {
+      "match_paths": ["apps/research-web/**"],
+      "review_context": ["apps/research-web/AGENTS.md"],
+      "update_docs": ["docs/architecture/frontend.md"],
+      "run_checks": ["web-lint", "web-typecheck", "web-test"]
+    },
+    "adapters_and_execution": {
+      "match_paths": ["packages/adapters/**", "apps/ops-api/**", "apps/runner/**"],
+      "review_context": ["packages/adapters/AGENTS.md", "apps/ops-api/AGENTS.md", "apps/runner/AGENTS.md", "SECURITY.md"],
+      "update_docs": ["docs/architecture/qtrade-engine.md", "docs/runbooks/testing.md"],
+      "run_checks": ["docs-check", "engine-test"]
+    },
+    "runtime_and_release": {
+      "match_paths": ["infra/**", "apps/ops-web/**", ".env.example", ".dockerignore", "Makefile", ".github/workflows/**", "scripts/check_compose.py", "SECURITY.md"],
+      "review_context": ["AGENTS.md", "infra/AGENTS.md", "SECURITY.md"],
+      "update_docs": ["docs/architecture/docker-and-runtime.md", "docs/runbooks/docker-deployment.md"],
+      "run_checks": ["compose-check", "docs-check"]
+    }
+  }
+}

@@ -1,0 +1,34 @@
+name: qtrade-research
+
+services:
+  research-api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/research-api.Dockerfile
+    init: true
+    environment:
+      APP_ENV: local
+      DATABASE_URL: sqlite:////data/research.sqlite3
+      API_CORS_ORIGINS: '["http://localhost:${RESEARCH_WEB_PORT:-3000}","http://127.0.0.1:${RESEARCH_WEB_PORT:-3000}"]'
+    ports:
+      - "127.0.0.1:${RESEARCH_API_PORT:-8000}:8000"
+    volumes:
+      - research-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    security_opt: [no-new-privileges:true]
+
+  research-web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/research-web.Dockerfile
+    init: true
+    ports:
+      - "127.0.0.1:${RESEARCH_WEB_PORT:-3000}:3000"
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  research-data:

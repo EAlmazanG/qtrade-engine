@@ -1,0 +1,47 @@
+"""Validate exposure and image invariants on rendered Compose JSON."""
+
+import argparse
+import json
+import re
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("environment", choices=["research", "ops"])
+environment = parser.parse_args().environment
+
+try:
+    config = json.load(sys.stdin)
+except json.JSONDecodeError as error:
+    sys.exit(f"Could not read rendered Compose configuration: {error}")
+
+services = config["services"]
+errors = []
+
+expected = {"research-api", "research-web"} if environment == "research" else {"ops-web"}
+if set(services) != expected:
+    errors.append(f"{environment}: expected services {sorted(expected)}")
+
+for name, service in services.items():
+    if service.get("env_file"):
+        errors.append(f"{name}: use explicit service-local configuration")
+    if environment == "research":
+        if any(port.get("host_ip") != "127.0.0.1" for port in service.get("ports", [])):
+            errors.append(f"{name}: research ports must bind to the loopback address")
+        continue
+
+    if service.get("ports") or "build" in service:
+        errors.append(f"{name}: ops services must use prebuilt images without host ports")
+    if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", service.get("image", "")):
+        errors.append(f"{name}: ops services must pin a SHA-256 image digest")
+    if not service.get("read_only") or not service.get("healthcheck") or not service.get("mem_limit"):
+        errors.append(f"{name}: ops web requires a read-only filesystem, healthcheck and RAM limit")
+
+if environment == "ops":
+    ingress = config["networks"].get("ingress", {})
+    if not ingress.get("external") or set(services.get("ops-web", {}).get("networks", {})) != {"ingress"}:
+        errors.append("ops-web: attach only to the dedicated external ingress network")
+
+if errors:
+    sys.exit("\n".join(errors))
+
+print(f"{environment}: Compose guardrails passed")

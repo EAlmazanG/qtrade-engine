@@ -1,0 +1,4 @@
+FROM nginxinc/nginx-unprivileged:1.28-alpine
+COPY apps/ops-web/nginx.conf /etc/nginx/nginx.conf
+COPY apps/ops-web/index.html apps/ops-web/site.css /usr/share/nginx/html/
+ENTRYPOINT ["nginx", "-g", "daemon off;"]

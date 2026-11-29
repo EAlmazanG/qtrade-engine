@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+.coverage
+
+# Node
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Env
+.env
+.env.*
+!.env.example
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+
+# Build and temp
+*.log
+*.pid
+apps/research-api/htmlcov/
+apps/research-web/.turbo/
+
+# Local research datasets, runtime state and generated reports
+/var/
+*.sqlite3
+*.sqlite3-*
+
+# Generated Next.js declarations
+/apps/research-web/next-env.d.ts
+
+# Private local inputs and exports
+/secrets/
+/exports/
+*.pem
+*.key
+*.p12
+*.pfx
+*.parquet
+*.csv
+!tests/fixtures/**/*.csv
