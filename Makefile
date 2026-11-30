@@ -6,18 +6,20 @@ RESEARCH = docker compose --env-file $(RESEARCH_ENV) -f infra/compose/compose.re
 OPS = docker compose --project-name "$(or $(QTRADE_OPS_PROJECT),qtrade-ops)" -f infra/compose/compose.ops.yaml
 PY_API = uv run --directory apps/research-api --locked --extra dev
 WEB = npm --prefix apps/research-web
+RESEARCH_PYTHONPATH = packages/engine:packages/adapters:packages/research
 VALIDATION_IMAGE = example.invalid/qtrade/ops-web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 .PHONY: help doctor setup hooks-install hooks-run docs-check docs-suggest quick-check \
 	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs \
 	lint format typecheck test ci api-lint api-format api-typecheck api-test api-migrate \
-	web-lint web-format web-typecheck web-test engine-test reference
+	web-lint web-format web-typecheck web-test engine-test reference research-backtest
 
 help:
 	@echo "qtrade-engine"
 	@echo "  make setup          Install local research dependencies and Git hooks"
 	@echo "  make dev-up         Start the loopback-only research stack"
 	@echo "  make reference      Run the synthetic replay and emit JSON"
+	@echo "  make research-backtest  Run the hourly research fixture and emit JSON"
 	@echo "  make ops-config     Validate an explicit operations image and network"
 	@echo "  make docs-check     Verify docs and change routing"
 	@echo "  make ci             Run all local checks"
@@ -90,13 +92,13 @@ test: engine-test api-test web-test
 ci: docs-check compose-check lint typecheck test
 
 api-lint:
-	@$(PY_API) ruff check src tests ../../packages/engine ../../tests
+	@$(PY_API) ruff check src tests ../../packages ../../tests
 
 api-format:
-	@$(PY_API) ruff format src tests ../../packages/engine ../../tests
+	@$(PY_API) ruff format src tests ../../packages ../../tests
 
 api-typecheck:
-	@$(PY_API) mypy src ../../packages/engine/qtrade_engine
+	@$(PY_API) mypy src ../../packages
 
 api-test:
 	@$(PY_API) pytest
@@ -117,7 +119,12 @@ web-test:
 	@$(WEB) test -- --runInBand
 
 engine-test:
-	@PYTHONPATH=packages/engine $(PYTHON) -m unittest discover -s tests
+	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) -m unittest discover -s tests
 
 reference:
 	@PYTHONPATH=packages/engine $(PYTHON) -m qtrade_engine tests/fixtures/next-bar-replay.json
+
+research-backtest:
+	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) -m qtrade_research \
+		--instrument BTC/EUR --source-format kraken-ohlcvt \
+		--data tests/fixtures/hourly-backtest.csv --config tests/fixtures/hourly-backtest-config.json

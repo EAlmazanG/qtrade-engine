@@ -111,6 +111,8 @@ Validar en la fase 0b el acceso, retención, granularidad, límites de frecuenci
 
 La rama incorpora la separación de aplicaciones, un replay sintético con CLI y pruebas de causalidad y contabilidad, una web operativa inicial, Compose separado, publicación manual de la imagen web y guardrails. La [revisión de viabilidad](feasibility-review.md) y los [criterios de pruebas](../runbooks/testing.md) definen la evidencia necesaria para incorporar datos, simulación avanzada, optimización y ejecución.
 
+The [first research iteration](research-iteration.md) provides the hourly backtest CLI and records the next delivery gates.
+
 ## Decisiones y trabajo pendiente
 
 1. **Mercado y plataforma.** La [evaluación de plataformas](platform-evaluation.md) propone candidatos. La decisión queda pendiente de las muestras de datos y la prueba operativa de las cuentas.
