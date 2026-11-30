@@ -37,8 +37,8 @@ The research web listens at `http://127.0.0.1:3000` and the API health endpoint 
 | `packages/engine` | Strategy, replay and accounting |
 | `packages/adapters` | Provider contracts and historical data loaders |
 | `packages/research` | Backtest use case, reports and CLI |
-| `apps/ops-web` | Operations entry point and health check |
-| `apps/ops-api`, `apps/runner` | Contracts for future operations services |
+| `apps/ops-web` | Paper dashboard and same-origin operations gateway |
+| `apps/ops-api`, `apps/runner` | Authorized commands, audit and simulated execution |
 | `tests/fixtures` | Synthetic reference cases |
 | `infra/compose` | Isolated research and operations projects |
 

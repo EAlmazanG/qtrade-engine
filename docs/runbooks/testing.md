@@ -20,3 +20,12 @@ Antes de habilitar órdenes reales, simular timeout tras aceptación, ejecución
 
 
 Walk-forward fixtures cover bounded work, causal training windows, deterministic ranking, rejected and failed trials, benchmark and stress outcomes, queue recovery and cancellation, and final-period reuse. Run `make engine-test api-test web-test`. The optional operator Docker check exercises an isolated evaluator with only synthetic inputs and a disposable receipt ledger.
+
+
+Paper operations tests run with `make ops-test`. They exercise closed-candle isolation, reference ledger parity, lost acknowledgements, replay deduplication, stale feed and gap handling, risk limits, granular commands and signed Access assertions. The suite opens an ephemeral loopback port for HTTP tests. The deployment runbook describes the separate local ingress, backup and rollback checks.
+
+## Storage verification
+
+- Compare worker reports with offline CLI reports using the same source fingerprint, assumptions, orders and executions.
+- Exercise the prior research schema with queued jobs, backfill twice, and check that a corrupted snapshot fails verification before replay. Test concurrent uploads and exact decimal values.
+- Rebuild the paper execution table from the journal. Compare export rows and verify that an interrupted transaction leaves both records unchanged.

@@ -1,0 +1,261 @@
+import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from qtrade_adapters.kraken import load_hourly
+from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts, run_backtest
+from qtrade_runner.feed import Snapshot, decode_snapshot
+from qtrade_runner.runner import Configuration, Runner
+from qtrade_runner.store import audit, connect, migrate
+from qtrade_runner.venue import Order, Outcome, PaperVenue
+
+FIXTURE = Path(__file__).parents[1] / "fixtures/hourly-backtest.csv"
+HOUR = timedelta(hours=1)
+
+
+class AmbiguousVenue:
+    def __init__(self, venue: PaperVenue) -> None:
+        self.venue = venue
+        self.submissions = 0
+
+    def balance(self) -> tuple[Decimal, Decimal]:
+        return self.venue.balance()
+
+    def lookup(self, order_id: str) -> Outcome | None:
+        return self.venue.lookup(order_id)
+
+    def submit(self, order: Order) -> Outcome:
+        self.submissions += 1
+        self.venue.submit(order)
+        raise TimeoutError
+
+
+class PaperRunnerTest(TestCase):
+    def setUp(self) -> None:
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / "operations.sqlite3"
+        self.venue_path = Path(scratch.name) / "paper.sqlite3"
+        self.config = Configuration(
+            "BTC/EUR",
+            Decimal(100),
+            Decimal(2),
+            Decimal(1000),
+            Decimal(300),
+            Decimal(100),
+            ExecutionCosts(Decimal(50), Decimal(1), Decimal(100), Decimal(50)),
+        )
+        self.venue = PaperVenue(self.venue_path, self.config.initial_cash)
+        self.runner = Runner(self.path, self.config, self.venue)
+        self.candles = load_hourly(FIXTURE.read_bytes(), "BTC/EUR", "kraken-ohlcvt").candles
+
+    def command(self, action: str, number: int) -> str:
+        identifier = f"{number:064x}"
+        with connect(self.path) as db, db:
+            db.execute(
+                "INSERT INTO commands VALUES (?,?,?,'2026-01-01T00:00:00Z','queued',NULL)",
+                (identifier, action, "operator-test"),
+            )
+        return identifier
+
+    def quote(self, index: int) -> Snapshot:
+        closed = self.candles[index]
+        next_bar = self.candles[index + 1]
+        return Snapshot(
+            closed, next_bar.opened_at, next_bar.opening, next_bar.opening, next_bar.opened_at
+        )
+
+    def test_next_open_matches_reference_account_and_deduplicates(self) -> None:
+        self.command("resume", 1)
+        for index in range(2):
+            quote = self.quote(index)
+            self.runner.cycle(quote.observed_at, quote)
+            self.runner.cycle(quote.observed_at, quote)
+        reference = run_backtest(
+            self.candles,
+            CloseThreshold(self.config.threshold),
+            self.config.costs,
+            initial_cash=self.config.initial_cash,
+            order_quantity=self.config.order_quantity,
+        )
+        self.assertEqual(self.venue.balance(), (reference.cash, reference.quantity))
+        with connect(self.path) as db:
+            prices = db.execute("SELECT price,fee FROM orders ORDER BY event_at").fetchall()
+            self.assertEqual(
+                [tuple(row) for row in prices],
+                [(str(fill.price), str(fill.commission)) for fill in reference.fills],
+            )
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM journal WHERE kind='signal'").fetchone()[0], 2
+            )
+
+    def test_accepted_then_timeout_is_reconciled_without_resubmission(self) -> None:
+        self.command("resume", 1)
+        quote = self.quote(0)
+        ambiguous = AmbiguousVenue(self.venue)
+        Runner(self.path, self.config, ambiguous).cycle(quote.observed_at, quote)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT status FROM orders").fetchone()[0], "unknown")
+
+        resumed = Runner(self.path, self.config, ambiguous)
+        resumed.cycle(quote.observed_at + timedelta(seconds=15), quote)
+        resumed.cycle(quote.observed_at + timedelta(seconds=30), quote)
+        self.assertEqual(ambiguous.submissions, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT status FROM orders").fetchone()[0], "filled")
+
+    def test_stale_feed_rejects_resume_and_pause_preserves_position(self) -> None:
+        first = self.command("resume", 1)
+        quote = self.quote(0)
+        self.runner.cycle(quote.observed_at, None)
+        self.command("resume", 2)
+        self.runner.cycle(quote.observed_at, quote)
+        self.command("pause", 3)
+        self.command("cancel_pending", 4)
+        quote = self.quote(1)
+        self.runner.cycle(quote.observed_at, quote)
+        self.assertEqual(self.venue.balance()[1], Decimal(2))
+        with connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT outcome FROM commands WHERE id=?", (first,)).fetchone()[0],
+                "stale_feed",
+            )
+            self.assertEqual(db.execute("SELECT mode FROM bot").fetchone()[0], "paused")
+            self.assertEqual(db.execute("SELECT count(*) FROM orders").fetchone()[0], 1)
+
+        self.command("close_position", 5)
+        self.runner.cycle(quote.observed_at + timedelta(seconds=15), quote)
+        self.assertEqual(self.venue.balance()[1], 0)
+
+    def test_manual_close_acknowledges_recovered_fill_once(self) -> None:
+        quote = self.quote(0)
+        self.command("resume", 1)
+        self.runner.cycle(quote.observed_at, quote)
+        self.command("pause", 2)
+        identifier = self.command("close_position", 3)
+        ambiguous = AmbiguousVenue(self.venue)
+        runner = Runner(self.path, self.config, ambiguous)
+        runner.cycle(quote.observed_at + timedelta(seconds=1), quote)
+        with connect(self.path) as db:
+            command = db.execute("SELECT status FROM commands WHERE id=?", (identifier,)).fetchone()
+            self.assertEqual(command[0], "queued")
+        runner.cycle(quote.observed_at + timedelta(seconds=2), quote)
+        self.assertEqual(ambiguous.submissions, 1)
+        self.assertEqual(self.venue.balance()[1], 0)
+        with connect(self.path) as db:
+            command = db.execute("SELECT status FROM commands WHERE id=?", (identifier,)).fetchone()
+            self.assertEqual(command[0], "applied")
+
+    def test_missed_open_and_reconnect_gap_are_audited_without_catchup_orders(self) -> None:
+        self.command("resume", 1)
+        first = self.quote(0)
+        late = first.observed_at + timedelta(minutes=5)
+        self.runner.cycle(late, replace(first, observed_at=late))
+        candle = Candle(
+            first.open_time + 2 * HOUR,
+            first.open_time + 3 * HOUR,
+            Decimal(110),
+            Decimal(110),
+            Decimal(110),
+            Decimal(110),
+            Decimal(1),
+        )
+        next_open = candle.closed_at
+        quote = Snapshot(candle, next_open, Decimal(110), Decimal(110), next_open)
+        self.runner.cycle(next_open, quote)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM orders").fetchone()[0], 0)
+            self.assertEqual(
+                [
+                    row[0]
+                    for row in db.execute(
+                        "SELECT kind FROM journal "
+                        "WHERE kind IN ('missed_open','feed_gap') ORDER BY id"
+                    )
+                ],
+                ["missed_open", "feed_gap"],
+            )
+
+    def test_notional_and_ledger_divergence_block_new_exposure(self) -> None:
+        other_path = self.path.with_name("limit.sqlite3")
+        limited = Runner(other_path, replace(self.config, max_notional=Decimal(100)), self.venue)
+        with connect(other_path) as db, db:
+            db.execute("UPDATE bot SET mode='running'")
+        quote = self.quote(0)
+        limited.cycle(quote.observed_at, quote)
+        self.assertEqual(self.venue.balance()[1], 0)
+        with connect(self.path) as db, db:
+            db.execute("UPDATE bot SET cash='999',mode='running'")
+        self.runner.cycle(quote.observed_at, quote)
+        with connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT status FROM bot").fetchone()[0], "reconciliation_required"
+            )
+            self.assertEqual(db.execute("SELECT count(*) FROM orders").fetchone()[0], 0)
+
+    def test_feed_protects_against_unclosed_lookahead_and_stale_snapshot(self) -> None:
+        epoch = int(self.candles[1].opened_at.timestamp())
+        raw = json.dumps(
+            {
+                "error": [],
+                "result": {
+                    "last": epoch,
+                    "XXBTZEUR": [
+                        [epoch - 3600, "95", "101", "95", "101", "99", "10", 2],
+                        [epoch, "103", "120", "90", "110", "100", "5", 2],
+                    ],
+                },
+            }
+        ).encode()
+        now = datetime.fromtimestamp(epoch, UTC)
+        snapshot = decode_snapshot(raw, "BTC/EUR", now)
+        self.assertEqual(snapshot.closed.closing, 101)
+        self.assertEqual(snapshot.opening, 103)
+        with self.assertRaisesRegex(ValueError, "current UTC hour"):
+            decode_snapshot(raw, "BTC/EUR", now + HOUR)
+
+
+class ExecutionProjectionTest(TestCase):
+    def test_legacy_and_new_fills_project_once_and_roll_back_with_journal(self) -> None:
+        fill = {
+            "venue": "paper",
+            "event_at": "2026-01-01T00:00:00+00:00",
+            "instrument": "BTC/EUR",
+            "side": "buy",
+            "quantity": "0.000100",
+            "price": "12345.670000",
+            "fee": "0.003000",
+            "fee_currency": "EUR",
+        }
+        with TemporaryDirectory() as root:
+            path = Path(root) / "operations.sqlite3"
+            migrate(path)
+            with connect(path) as db, db:
+                db.execute("DROP TRIGGER project_execution")
+                db.execute("DROP TABLE executions")
+                audit(db, fill["event_at"], "order_filled", "old", **fill)
+
+            migrate(path)
+            migrate(path)
+            with connect(path) as db:
+                with db:
+                    audit(db, fill["event_at"], "order_filled", "new", **fill)
+                    audit(db, fill["event_at"], "order_rejected", "rejected", **fill)
+                with self.assertRaises(RuntimeError), db:
+                    audit(db, fill["event_at"], "order_filled", "rolled-back", **fill)
+                    raise RuntimeError
+                rows = db.execute(
+                    "SELECT order_id,quantity,price,fee,price_currency FROM executions "
+                    "ORDER BY journal_id"
+                ).fetchall()
+                self.assertEqual(
+                    [tuple(row) for row in rows],
+                    [
+                        ("old", "0.000100", "12345.670000", "0.003000", "EUR"),
+                        ("new", "0.000100", "12345.670000", "0.003000", "EUR"),
+                    ],
+                )

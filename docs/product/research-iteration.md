@@ -34,6 +34,16 @@ A development run over the previously inspected BTC/EUR quarter used 720 trainin
 
 The initial robustness workflow uses the serial engine. The quarterly run does not justify a faster engine or supply a statistical claim about strategy profitability. Deflated Sharpe and probability of backtest overfitting need a suitable experimental design and effective number of trials. Configure a fresh operator-owned final interval before evaluating a real proposal.
 
-## Next delivery · supervised paper operations
+## Fourth iteration · supervised paper operations
 
-Validate hourly feed availability and reconnect behavior with the target venue. Compare paper decisions and fills against the replay reference under the same market and cost assumptions. Establish venue round-trip behavior before connecting any account, and use the [product plan](project-plan.md) for operational recovery and staging acceptance.
+The separate operations project now runs the dashboard, authorized command API and a single-account simulator driven by the public Kraken hourly feed. It records signals, order intents, outcomes, reconciliation and operator actions. The web gateway gives portal links a stable same-origin route. [Runner architecture](../adr/0009-supervised-paper-runtime.md) · [Deployment and recovery](../runbooks/docker-deployment.md).
+
+In local staging, the public BTC/EUR close at 13:00 UTC on 30 November 2026 produced one simulated entry, observed 14.681 seconds after the hour. Continued polls left it unique. The operator paused, acknowledged cancellation as a separate command, and closed the position. The ledger exported both executions. The measurement is one end-to-end observation and includes the polling interval.
+
+The local recovery drill cut the runner's network and observed stale feed followed by ready state. Both SQLite ledgers restored and reconciled on isolated volumes. A second release remained reachable through the same portal container after the gateway changed IP. Rolling back to the first release preserved the confirmed commands and fills. Chrome verified auditor and operator views. One idle-stage sample showed about 18 MiB for the runner, 22 MiB for the API and 3 MiB for the web gateway.
+
+Local staging uses an independent portal fixture and disposable authorization. A deployment to an actual VPS and a live LifeHub link require the corresponding staging setup. This iteration uses the deterministic simulated venue. Exchange-side order handling belongs to the real pilot.
+
+## Next delivery · supervised real pilot
+
+Resolve the choice of venue and account first. Verify its actual execution and cancel semantics in an approved sandbox, compare fees and fills with authorized statements, and review limits, monitoring, credentials and rollback before any manual activation. See the [product plan](project-plan.md).

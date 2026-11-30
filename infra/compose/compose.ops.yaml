@@ -1,23 +1,26 @@
 name: qtrade-ops
 
+x-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:size=16m
+  pids_limit: 64
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
 services:
   ops-web:
-    image: ${QTRADE_OPS_WEB_IMAGE:?Set the immutable image in the deployment environment}
-    init: true
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs:
-      - /tmp:size=16m
+    <<: *runtime
+    image: ${QTRADE_OPS_WEB_IMAGE:?Set the immutable web image}
     mem_limit: ${QTRADE_OPS_WEB_MEMORY:-64m}
     cpus: "${QTRADE_OPS_WEB_CPUS:-0.50}"
-    pids_limit: 64
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 15s
@@ -26,8 +29,65 @@ services:
     networks:
       ingress:
         aliases: [qtrade-ops-web]
+      backend:
+
+  ops-api:
+    <<: *runtime
+    image: ${QTRADE_OPS_PY_IMAGE:?Set the immutable Python image}
+    mem_limit: 128m
+    cpus: "0.50"
+    environment:
+      QTRADE_OPS_DB: /data/operations.sqlite3
+      QTRADE_OPS_AUTH: /run/secrets/ops-auth
+    secrets: [ops-auth]
+    volumes:
+      - ops-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [backend, auth-egress]
+
+  paper-runner:
+    <<: *runtime
+    image: ${QTRADE_OPS_PY_IMAGE:?Set the immutable Python image}
+    command: ["python", "-m", "qtrade_runner.runner"]
+    mem_limit: 128m
+    cpus: "0.50"
+    environment:
+      QTRADE_OPS_DB: /data/operations.sqlite3
+      QTRADE_PAPER_DB: /paper/venue.sqlite3
+      QTRADE_PAPER_CONFIG: /run/secrets/paper-config
+    secrets: [paper-config]
+    volumes:
+      - ops-data:/data
+      - paper-data:/paper
+    depends_on:
+      ops-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "qtrade_runner.health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [feed-egress]
+
+secrets:
+  ops-auth:
+    file: ${QTRADE_OPS_AUTH_FILE:?Set the operator-owned authorization file}
+  paper-config:
+    file: ${QTRADE_PAPER_CONFIG_FILE:?Set the paper bot configuration file}
+
+volumes:
+  ops-data:
+  paper-data:
 
 networks:
   ingress:
     external: true
     name: ${QTRADE_INGRESS_NETWORK:?Set the dedicated ingress network}
+  backend:
+    internal: true
+  auth-egress:
+  feed-egress:

@@ -1,4 +1,4 @@
-name: Ops web image
+name: Operations images
 
 on:
   workflow_dispatch:
@@ -15,17 +15,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Publish immutable image
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/ops-web"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker buildx build --platform linux/amd64,linux/arm64 \
-            --file infra/docker/ops-web.Dockerfile \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --tag "$image:$GITHUB_SHA" --metadata-file "$RUNNER_TEMP/ops-image.json" --push .
-          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/ops-image.json")
-          printf 'Image: `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          for component in ops-web ops-python; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}/$component"
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              --file "infra/docker/$component.Dockerfile" --build-arg "QTRADE_VERSION=$GITHUB_SHA" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --tag "$image:$GITHUB_SHA" --metadata-file "$RUNNER_TEMP/$component.json" --push .
+            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/$component.json")
+            printf 'Image: `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done

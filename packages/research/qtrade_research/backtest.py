@@ -5,7 +5,7 @@ from decimal import Decimal, DecimalException
 from hashlib import sha256
 from typing import Literal
 
-from qtrade_adapters.kraken import SourceFormat, load_hourly
+from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
 from qtrade_engine.backtest import BacktestResult, CloseThreshold, ExecutionCosts, run_backtest
 
 SCHEMA_VERSION = 1
@@ -77,6 +77,12 @@ def run_historical(
     raw: bytes, instrument: str, source_format: SourceFormat, parameters: Parameters
 ) -> Report:
     dataset = load_hourly(raw, instrument, source_format)
+    manifest = create_manifest(sha256(raw).hexdigest(), instrument, source_format, parameters)
+    return run_normalized(dataset, manifest)
+
+
+def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
+    parameters = manifest.parameters
     result = run_backtest(
         dataset.candles,
         parameters.strategy,
@@ -84,7 +90,6 @@ def run_historical(
         initial_cash=parameters.initial_cash,
         order_quantity=parameters.order_quantity,
     )
-    manifest = create_manifest(sha256(raw).hexdigest(), instrument, source_format, parameters)
     return Report(
         SCHEMA_VERSION,
         identify_run(manifest),

@@ -9,11 +9,20 @@ from qtrade_engine.backtest import Candle
 
 SourceFormat = Literal["kraken-ohlcvt", "kraken-ohlc-rest"]
 HOUR = timedelta(hours=1)
-PAIR_KEYS = {
-    "BTC/EUR": ("XXBTZEUR", "XBTEUR", "BTCEUR", "BTC/EUR"),
-    "ETH/EUR": ("XETHZEUR", "ETHEUR", "ETH/EUR"),
-    "SOL/EUR": ("SOLEUR", "SOL/EUR"),
+
+
+@dataclass(frozen=True)
+class KrakenInstrument:
+    symbol: str
+    aliases: tuple[str, ...]
+
+
+INSTRUMENTS = {
+    "BTC/EUR": KrakenInstrument("XBTEUR", ("XXBTZEUR", "BTCEUR", "BTC/EUR")),
+    "ETH/EUR": KrakenInstrument("ETHEUR", ("XETHZEUR", "ETH/EUR")),
+    "SOL/EUR": KrakenInstrument("SOLEUR", ("SOL/EUR",)),
 }
+PAIR_KEYS = {name: (entry.symbol, *entry.aliases) for name, entry in INSTRUMENTS.items()}
 
 
 @dataclass(frozen=True)
@@ -106,3 +115,37 @@ def _decimal(value: object) -> Decimal:
     if isinstance(value, (str, Decimal)) or type(value) is int:
         return Decimal(value)
     raise ValueError("Expected a decimal number")
+
+
+@dataclass(frozen=True)
+class TradingRules:
+    symbol: str
+    tick_size: Decimal
+    lot_decimals: int
+    min_quantity: Decimal
+    min_notional: Decimal
+
+
+def read_trading_rules(raw: bytes, instrument: str) -> TradingRules:
+    payload: object = json.loads(raw, parse_float=Decimal)
+    if not isinstance(payload, dict) or payload.get("error") != []:
+        raise ValueError("Kraken returned an unsuccessful AssetPairs response")
+    result: object = payload.get("result")
+    if not isinstance(result, dict):
+        raise ValueError("Kraken response is missing its AssetPairs result")
+    matches = [result[name] for name in PAIR_KEYS[instrument] if name in result]
+    if len(matches) != 1 or not isinstance(matches[0], dict):
+        raise ValueError("AssetPairs response does not unambiguously identify the instrument")
+    pair = matches[0]
+    symbol = pair.get("altname")
+    if not isinstance(symbol, str) or not symbol.isascii() or not symbol.isalnum():
+        raise ValueError("AssetPairs response has an invalid trading symbol")
+    lot_decimals = _integer(pair.get("lot_decimals"))
+    if not 0 <= lot_decimals <= 18 or _integer(pair.get("lot_multiplier")) != 1:
+        raise ValueError("Unsupported Kraken lot precision or multiplier")
+    tick, quantity, notional = (
+        _decimal(pair.get(field)) for field in ("tick_size", "ordermin", "costmin")
+    )
+    if any(not value.is_finite() or value <= 0 for value in (tick, quantity, notional)):
+        raise ValueError("Kraken trading limits must be finite and positive")
+    return TradingRules(symbol, tick, lot_decimals, quantity, notional)

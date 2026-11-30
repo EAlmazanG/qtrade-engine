@@ -1,0 +1,14 @@
+{
+  "instrument": "BTC/EUR",
+  "threshold": "100",
+  "order_quantity": "2",
+  "initial_cash": "1000",
+  "max_notional": "300",
+  "max_loss": "100",
+  "costs": {
+    "commission_bps": "50",
+    "minimum_fee": "1",
+    "spread_bps": "100",
+    "slippage_bps": "50"
+  }
+}

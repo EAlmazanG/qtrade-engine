@@ -239,7 +239,9 @@ async def test_cancelling_queued_and_active_experiments_is_terminal(
         checkpoint()
         pytest.fail("cancelled experiment continued")
 
-    monkeypatch.setattr("app.modules.experiments.worker.run_experiment", cancel_after_claim)
+    monkeypatch.setattr(
+        "app.modules.experiments.worker.run_normalized_experiment", cancel_after_claim
+    )
     assert process_experiment(sessions)
     assert (await api.get(second)).json()["status"] == "cancelled"
     assert (await api.get(second + "/report")).status_code == 409

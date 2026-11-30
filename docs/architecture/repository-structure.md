@@ -2,7 +2,7 @@
 
 ```text
 apps/
-  research-api/    Local research API and future job orchestration
+  research-api/    Local research API, market snapshots and job orchestration
   research-web/    Local interface for strategies, parameters and reports
   ops-web/         Independent operations web entry point
   ops-api/         Operations query and command contracts
