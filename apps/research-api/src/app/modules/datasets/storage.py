@@ -1,3 +1,4 @@
+import csv
 import gzip
 import os
 from collections.abc import Iterator
@@ -69,38 +70,40 @@ def open_market_reader() -> duckdb.DuckDBPyConnection:
 
 
 def _write_candles(path: Path, candles: tuple[Candle, ...]) -> None:
-    opened, closed, opens, highs, lows, closes, volumes = zip(
-        *(
+    with (
+        NamedTemporaryFile(mode="w+", newline="", encoding="utf-8", dir=path.parent) as rows,
+        open_market_reader() as query,
+    ):
+        csv.writer(rows).writerows(
             (
-                candle.opened_at.astimezone(UTC).replace(tzinfo=None),
-                candle.closed_at.astimezone(UTC).replace(tzinfo=None),
-                str(candle.opening),
-                str(candle.high),
-                str(candle.low),
-                str(candle.closing),
-                str(candle.volume),
+                candle.opened_at.replace(tzinfo=None).isoformat(),
+                candle.closed_at.replace(tzinfo=None).isoformat(),
+                candle.opening,
+                candle.high,
+                candle.low,
+                candle.closing,
+                candle.volume,
             )
             for candle in candles
-        ),
-        strict=True,
-    )
-    with open_market_reader() as query:
-        query.sql(
-            """
-            SELECT *, closed_at AS available_at FROM (
-                SELECT unnest(?::TIMESTAMP[]) AS opened_at,
-                   unnest(?::TIMESTAMP[]) AS closed_at,
-                   unnest(?::VARCHAR[]) AS open,
-                   unnest(?::VARCHAR[]) AS high,
-                   unnest(?::VARCHAR[]) AS low,
-                   unnest(?::VARCHAR[]) AS close,
-                   unnest(?::VARCHAR[]) AS volume
-            )
-            """,
-            params=[
-                list(values) for values in (opened, closed, opens, highs, lows, closes, volumes)
-            ],
-        ).write_parquet(str(path), compression="zstd", row_group_size=16384)
+        )
+        rows.flush()
+        query.read_csv(
+            rows.name,
+            columns={
+                "opened_at": "TIMESTAMP",
+                "closed_at": "TIMESTAMP",
+                "open": "VARCHAR",
+                "high": "VARCHAR",
+                "low": "VARCHAR",
+                "close": "VARCHAR",
+                "volume": "VARCHAR",
+            },
+            auto_detect=False,
+            header=False,
+            delimiter=",",
+        ).project("*, closed_at AS available_at").order("opened_at").write_parquet(
+            str(path), compression="zstd", row_group_size=16384
+        )
 
 
 def _read_candles(

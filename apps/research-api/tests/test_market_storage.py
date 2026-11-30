@@ -17,7 +17,7 @@ from app.modules.datasets.backfill import backfill
 from app.modules.datasets.catalog import record_trading_rules
 from app.modules.datasets.model import DatasetRecord, SnapshotRecord, TradingRulesRecord
 from app.modules.datasets.router import _register
-from app.modules.datasets.storage import read_dataset
+from app.modules.datasets.storage import open_market_reader, read_dataset
 
 API = Path(__file__).resolve().parents[1]
 SOURCE = "kraken-ohlc-rest"
@@ -156,4 +156,23 @@ def test_trading_rules_keep_distinct_observations(
         ).all()
         assert [row.tick_size for row in rows] == ["0.01", "0.05"]
         assert {row.lot_decimals for row in rows} == {8}
+    engine.dispose()
+
+
+def test_snapshot_reads_across_parquet_row_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, url = migrate(tmp_path, monkeypatch)
+    command.upgrade(config, "head")
+    engine = create_engine(url)
+    raw = "".join(f"{hour * 3600},1.000,2,1,2,1,1\n" for hour in range(18000)).encode()
+    with Session(engine) as database, open_market_reader() as market:
+        dataset, _ = _register(raw, INSTRUMENT, "kraken-ohlcvt", database)
+        stored = read_dataset(database, database.get_one(DatasetRecord, dataset.id), market)
+        assert len(stored.candles) == 18000
+        assert stored.candles[-1].opened_at.timestamp() == 17999 * 3600
+        path = tmp_path / "research.sqlite3.market" / dataset.id / "v1" / "candles.parquet"
+        assert market.execute(
+            "SELECT count(*) FROM read_parquet(?) WHERE available_at <> closed_at", [str(path)]
+        ).fetchone() == (0,)
     engine.dispose()
