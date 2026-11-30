@@ -7,12 +7,14 @@ from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from threading import Event
 
-from qtrade_research.backtest import encode_json, parse_parameters, run_historical
+from duckdb import DuckDBPyConnection
+from qtrade_research.backtest import create_manifest, encode_json, parse_parameters, run_normalized
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.session import SessionLocal, engine
 from app.modules.datasets.model import DatasetRecord
+from app.modules.datasets.storage import open_market_reader, read_dataset
 from app.modules.experiments.worker import process_experiment, recover_experiments
 from app.modules.runs.model import RunRecord
 
@@ -26,7 +28,7 @@ def recover_interrupted(sessions: sessionmaker[Session]) -> None:
         )
 
 
-def process_next(sessions: sessionmaker[Session]) -> bool:
+def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | None = None) -> bool:
     queued = (
         select(RunRecord.id)
         .where(RunRecord.status == "queued")
@@ -50,15 +52,16 @@ def process_next(sessions: sessionmaker[Session]) -> bool:
         with sessions() as database:
             run = database.get_one(RunRecord, run_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
-            raw, instrument, source_format = (
-                dataset.payload,
+            candles = read_dataset(database, dataset, market)
+            manifest = create_manifest(
+                dataset.sha256,
                 dataset.instrument,
                 dataset.source_format,
+                parse_parameters(run.parameters.encode()),
             )
-            parameters = parse_parameters(run.parameters.encode())
             stored_manifest = run.manifest
 
-        result = run_historical(raw, instrument, source_format, parameters)
+        result = run_normalized(candles, manifest)
         if result.run_id == run_id and encode_json(asdict(result.manifest)) == stored_manifest:
             report = encode_json(asdict(result))
         else:
@@ -109,11 +112,12 @@ def main() -> int:
         recover_interrupted(SessionLocal)
         recover_experiments(SessionLocal)
         logger.info("Research worker ready")
-        while not shutdown.is_set():
-            ran_backtest = process_next(SessionLocal)
-            ran_experiment = not shutdown.is_set() and process_experiment(SessionLocal)
-            if not ran_backtest and not ran_experiment:
-                shutdown.wait(0.5)
+        with open_market_reader() as market:
+            while not shutdown.is_set():
+                ran_backtest = process_next(SessionLocal, market)
+                ran_experiment = not shutdown.is_set() and process_experiment(SessionLocal, market)
+                if not ran_backtest and not ran_experiment:
+                    shutdown.wait(0.5)
     return 0
 
 

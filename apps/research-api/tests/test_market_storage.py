@@ -1,0 +1,159 @@
+import asyncio
+import gzip
+import json
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from alembic.config import Config
+from qtrade_adapters.kraken import load_hourly
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from alembic import command
+from app.core.settings import get_settings
+from app.modules.datasets.backfill import backfill
+from app.modules.datasets.catalog import record_trading_rules
+from app.modules.datasets.model import DatasetRecord, SnapshotRecord, TradingRulesRecord
+from app.modules.datasets.router import _register
+from app.modules.datasets.storage import read_dataset
+
+API = Path(__file__).resolve().parents[1]
+SOURCE = "kraken-ohlc-rest"
+INSTRUMENT = "BTC/EUR"
+DATA = json.dumps(
+    {
+        "error": [],
+        "result": {
+            "last": 3600,
+            "XXBTZEUR": [
+                [0, "1.000000000000000000000000001", "2", "1", "1.5", "1", "1e-30", 1],
+                [3600, "1.5", "2", "1", "1.5", "1", "1", 1],
+            ],
+        },
+    }
+).encode()
+
+
+def migrate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Config, str]:
+    url = f"sqlite:///{tmp_path / 'research.sqlite3'}"
+    monkeypatch.setattr(get_settings(), "database_url", url)
+    config = Config(str(API / "alembic.ini"))
+    config.set_main_option("script_location", str(API / "alembic"))
+    return config, url
+
+
+def test_upgrade_resumes_legacy_dataset_and_detects_corruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, url = migrate(tmp_path, monkeypatch)
+    command.upgrade(config, "20261130_03")
+    expected = load_hourly(DATA, INSTRUMENT, SOURCE)
+    digest = sha256(DATA).hexdigest()
+    identifier = sha256(f"{INSTRUMENT}\n{SOURCE}\n{digest}".encode()).hexdigest()
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """INSERT INTO research_datasets
+                   (id,sha256,instrument,source_format,candle_count,
+                    first_opened_at,last_closed_at,payload)
+                   VALUES (:id,:sha,'BTC/EUR','kraken-ohlc-rest',1,
+                           '1970-01-01T00:00:00+00:00','1970-01-01T01:00:00+00:00',:raw)"""
+            ),
+            {"id": identifier, "sha": digest, "raw": DATA},
+        )
+        connection.execute(
+            text(
+                """INSERT INTO research_runs
+                   (id,dataset_id,status,created_at,parameters,manifest)
+                   VALUES ('legacy-run',:id,'queued','1970-01-01','{}','{}')"""
+            ),
+            {"id": identifier},
+        )
+
+    command.upgrade(config, "head")
+    with Session(engine) as database:
+        assert read_dataset(database, database.get_one(DatasetRecord, identifier)) == expected
+        assert database.scalar(text("SELECT dataset_id FROM research_runs")) == identifier
+        assert database.execute(text("PRAGMA foreign_key_check")).all() == []
+
+    sessions = sessionmaker(engine)
+    assert backfill(sessions) == 1
+    assert backfill(sessions) == 0
+    with sessions() as database:
+        record = database.get_one(DatasetRecord, identifier)
+        snapshot = database.get_one(SnapshotRecord, identifier)
+        assert record.payload is None
+        assert snapshot.skipped_open_candles == 1
+        assert snapshot.availability_policy == "assumed_at_bar_close"
+        assert read_dataset(database, record) == expected
+        folder = tmp_path / "research.sqlite3.market" / identifier
+        assert gzip.decompress((folder / "source.gz").read_bytes()) == DATA
+        parquet = folder / "v1" / "candles.parquet"
+        parquet.write_bytes(parquet.read_bytes() + b"corrupt")
+        with pytest.raises(ValueError, match="checksum mismatch"):
+            read_dataset(database, record)
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_registration_publishes_one_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, url = migrate(tmp_path, monkeypatch)
+    command.upgrade(config, "head")
+    engine = create_engine(url)
+
+    def register() -> tuple[str, bool]:
+        with Session(engine) as database:
+            result, created = _register(DATA, INSTRUMENT, SOURCE, database)
+            return result.id, created
+
+    results = await asyncio.gather(*(asyncio.to_thread(register) for _ in range(4)))
+    identifier = results[0][0]
+    assert {result[0] for result in results} == {identifier}
+    assert sum(created for _, created in results) == 1
+    with Session(engine) as database:
+        assert read_dataset(database, database.get_one(DatasetRecord, identifier)) == load_hourly(
+            DATA, INSTRUMENT, SOURCE
+        )
+    assert len(list((tmp_path / "research.sqlite3.market").rglob("*.*"))) == 2
+    engine.dispose()
+
+
+def test_trading_rules_keep_distinct_observations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, url = migrate(tmp_path, monkeypatch)
+    command.upgrade(config, "head")
+    engine = create_engine(url)
+    first = datetime(2026, 1, 1, tzinfo=UTC)
+    second = datetime(2026, 6, 1, tzinfo=UTC)
+    rule = {
+        "altname": "XBTEUR",
+        "lot_decimals": 8,
+        "lot_multiplier": 1,
+        "tick_size": "0.01",
+        "ordermin": "0.001",
+        "costmin": "2",
+    }
+
+    def data(values: dict[str, object]) -> bytes:
+        return json.dumps({"error": [], "result": {"XXBTZEUR": values}}).encode()
+
+    with Session(engine) as database, database.begin():
+        record_trading_rules(database, INSTRUMENT, first, data(rule))
+        record_trading_rules(database, INSTRUMENT, first, data(rule))
+        record_trading_rules(database, INSTRUMENT, second, data({**rule, "tick_size": "0.05"}))
+        with pytest.raises(ValueError, match="different AssetPairs"):
+            record_trading_rules(database, INSTRUMENT, first, data({**rule, "tick_size": "0.05"}))
+        with pytest.raises(ValueError, match="finite and positive"):
+            record_trading_rules(database, INSTRUMENT, second, data({**rule, "ordermin": "NaN"}))
+        rows = database.scalars(
+            select(TradingRulesRecord).order_by(TradingRulesRecord.observed_at)
+        ).all()
+        assert [row.tick_size for row in rows] == ["0.01", "0.05"]
+        assert {row.lot_decimals for row in rows} == {8}
+    engine.dispose()

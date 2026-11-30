@@ -19,7 +19,7 @@ qtrade-engine runs quantitative research locally and supervised bots in a separa
 - Keep comments and docstrings brief. Use them for intent, invariants, external constraints, or caller obligations that the code and types cannot express clearly. Improve the code when a comment merely describes what it does.
 - Reuse existing entry points and contracts. Preserve supported inputs, persisted data and caller behavior unless the task changes them. Add a reproducible regression case when changing behavior, money, time or recovery.
 - Keep strategy logic in versioned Python and provider I/O in adapters. Share parameter validation across the research UI and CLI. Keep research dependencies and LLMs out of the bot execution loop.
-- Make event time, data availability, costs and trial configuration reproducible. Keep the final evaluation sample outside optimizer and research-agent access. Use synthetic or sanitized fixtures for development and CI.
+- Make event time, data availability, costs and trial configuration reproducible. Keep the final evaluation sample outside optimizer and research-agent access. Use synthetic or sanitized fixtures for development and CI. Record assumptions about data availability and preserve immutable inputs when correcting a dataset.
 - For dependency changes, explain the need, update the lockfile and run the relevant checks.
 - Update the relevant page in `docs/` when a behavior, contract, or procedure change affects its readers. Put necessary explanations of design or trade-offs there and use an ADR for significant architecture decisions. Keep one authoritative explanation and link to it when needed.
 

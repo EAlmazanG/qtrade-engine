@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: make docs-check compose-check engine-test
+      - run: make docs-check compose-check engine-test ops-test
 
   research-api:
     runs-on: ubuntu-latest
@@ -44,7 +44,7 @@ jobs:
           python-version: '3.12'
       - run: pip install uv
       - run: uv sync --directory apps/research-api --locked --extra dev
-      - run: make api-lint api-typecheck api-test
+      - run: make api-lint api-typecheck api-test ops-lint ops-typecheck
       - name: Audit research API runtime dependencies
         run: |
           uv export --directory apps/research-api --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/research-requirements.txt" >/dev/null
@@ -74,13 +74,14 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -f infra/docker/ops-web.Dockerfile -t qtrade-ops-web:ci .
+      - run: docker build -f infra/docker/ops-python.Dockerfile -t qtrade-ops-python:ci .
       - name: Smoke test with the operational restrictions
         run: |
           container=$(docker run --rm -d --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=16m qtrade-ops-web:ci)
           trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
           for attempt in {1..10}; do
             if docker exec "$container" wget -qO- http://127.0.0.1:8080/healthz | grep -F '"service":"ops-web"'; then
-              docker exec "$container" wget -qO- http://127.0.0.1:8080/ | grep -F 'Operación de bots'
+              docker exec "$container" wget -qO- http://127.0.0.1:8080/ | grep -F 'Paper operations'
               exit
             fi
             sleep 1

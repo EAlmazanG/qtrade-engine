@@ -32,10 +32,10 @@
       "run_checks": ["web-lint", "web-typecheck", "web-test"]
     },
     "adapters_and_execution": {
-      "match_paths": ["packages/adapters/**", "apps/ops-api/**", "apps/runner/**"],
+      "match_paths": ["packages/adapters/**", "apps/ops-api/**", "apps/runner/**", "tests/ops/**"],
       "review_context": ["packages/adapters/AGENTS.md", "apps/ops-api/AGENTS.md", "apps/runner/AGENTS.md", "SECURITY.md"],
       "update_docs": ["docs/architecture/qtrade-engine.md", "docs/runbooks/testing.md"],
-      "run_checks": ["docs-check", "engine-test"]
+      "run_checks": ["docs-check", "engine-test", "ops-test", "ops-typecheck"]
     },
     "runtime_and_release": {
       "match_paths": ["infra/**", "apps/ops-web/**", ".env.example", ".dockerignore", "Makefile", ".github/workflows/**", "scripts/check_compose.py", "scripts/evaluate_holdout.sh", "SECURITY.md"],

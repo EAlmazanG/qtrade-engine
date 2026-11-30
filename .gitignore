@@ -49,3 +49,4 @@ apps/research-web/.turbo/
 *.parquet
 *.csv
 !tests/fixtures/**/*.csv
+*.market/

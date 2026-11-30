@@ -5,7 +5,7 @@ from decimal import Context, Decimal, DecimalException, localcontext
 from hashlib import sha256
 from typing import Literal
 
-from qtrade_adapters.kraken import SourceFormat, load_hourly
+from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
 from qtrade_engine.backtest import Candle, CloseThreshold, run_backtest
 
 from qtrade_research.backtest import MODEL_VERSION, Parameters, encode_json
@@ -150,6 +150,16 @@ def run_experiment(
 ) -> ExperimentReport:
     dataset = load_hourly(raw, instrument, source_format)
     identity = identify(sha256(raw).hexdigest(), instrument, source_format, spec)
+    return run_normalized_experiment(dataset, identity, checkpoint=checkpoint)
+
+
+def run_normalized_experiment(
+    dataset: Dataset,
+    identity: Identity,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> ExperimentReport:
+    spec = identity.specification
     folds, planned, work = check_budget(len(dataset.candles), spec)
     with localcontext(Context(prec=34)):
         reports = tuple(_fold(dataset.candles, fold, spec, checkpoint) for fold in folds)

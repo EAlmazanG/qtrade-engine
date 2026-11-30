@@ -4,13 +4,15 @@ import logging
 from dataclasses import asdict
 from decimal import DecimalException
 
+from duckdb import DuckDBPyConnection
 from qtrade_research.backtest import encode_json
-from qtrade_research.experiment import ExperimentCancelledError, run_experiment
+from qtrade_research.experiment import ExperimentCancelledError, identify, run_normalized_experiment
 from qtrade_research.experiment_spec import parse_experiment
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.modules.datasets.model import DatasetRecord
+from app.modules.datasets.storage import read_dataset
 from app.modules.experiments.model import ExperimentRecord
 
 logger = logging.getLogger(__name__)
@@ -25,7 +27,9 @@ def recover_experiments(sessions: sessionmaker[Session]) -> None:
         )
 
 
-def process_experiment(sessions: sessionmaker[Session]) -> bool:
+def process_experiment(
+    sessions: sessionmaker[Session], market: DuckDBPyConnection | None = None
+) -> bool:
     queued = (
         select(ExperimentRecord.id)
         .where(ExperimentRecord.status == "queued")
@@ -64,13 +68,14 @@ def process_experiment(sessions: sessionmaker[Session]) -> bool:
         with sessions() as database:
             run = database.get_one(ExperimentRecord, experiment_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
-            raw, instrument, source_format = (
-                dataset.payload,
+            candles = read_dataset(database, dataset, market)
+            identity = identify(
+                dataset.sha256,
                 dataset.instrument,
                 dataset.source_format,
+                parse_experiment(json.loads(run.configuration)),
             )
-            spec = parse_experiment(json.loads(run.configuration))
-        result = run_experiment(raw, instrument, source_format, spec, checkpoint=checkpoint)
+        result = run_normalized_experiment(candles, identity, checkpoint=checkpoint)
         if result.experiment_id == experiment_id:
             report = encode_json(asdict(result))
         else:

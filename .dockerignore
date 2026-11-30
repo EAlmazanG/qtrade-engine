@@ -24,3 +24,4 @@ exports
 **/*.pfx
 **/*.parquet
 **/*.csv
+**/*.market

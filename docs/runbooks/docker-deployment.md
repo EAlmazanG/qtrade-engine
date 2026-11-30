@@ -1,28 +1,35 @@
-# Despliegue de qtrade-engine
+# Operations deployment
 
-El repositorio publica la imagen web operativa como servicio satélite. El despliegue usa una referencia por digest y una red de entrada preparada fuera del proyecto. Conserva configuración y versión distintas para staging y producción.
+The **Operations images** workflow builds two images for the independent qtrade-engine project. Select the web and Python image digests from the same release. Keep operations data and secret files outside the checkout.
 
-## Validación y arranque
+## Staging and portal link
 
-1. Construir fuera del VPS. El workflow manual **Ops web image** publica la imagen y muestra su digest. `docker build -f infra/docker/ops-web.Dockerfile .` sirve para validación local.
-2. En el entorno de despliegue, configurar `QTRADE_OPS_WEB_IMAGE` con la referencia completa `registro/ruta@sha256:…`, y `QTRADE_INGRESS_NETWORK` con la red externa dedicada. Para staging, fijar además un `QTRADE_OPS_PROJECT` distinto de producción.
-3. Ejecutar `make ops-config` y luego `make ops-up`. El healthcheck interno consulta `/healthz` en el puerto 8080.
-4. Configurar Cloudflare Tunnel hacia `http://qtrade-ops-web:8080` desde el conector unido a la red de ese entorno. Aplicar la política de Access del subdominio y comprobar el rechazo de acceso no autorizado. Dar de alta en el portal anfitrión la tarjeta que abre la URL estable.
-5. Verificar en staging el cambio de IP al recrear la web, la conexión desde el túnel y dos releases consecutivas. Comparar la versión y los IDs de contenedores del portal anfitrión antes y después.
+1. Create a dedicated staging ingress network and use a staging project name. Set `QTRADE_OPS_WEB_IMAGE` and `QTRADE_OPS_PY_IMAGE` to complete image digest references. Set `QTRADE_INGRESS_NETWORK` to the prepared external network and `QTRADE_OPS_PROJECT` to the isolated project.
+2. Supply `QTRADE_OPS_AUTH_FILE` and `QTRADE_PAPER_CONFIG_FILE` as absolute paths. Bind-mounted files must be readable by the container's UID 10001. Use private host ownership and appropriate permissions. Authorization accepts an `access` object with issuer, audience and a `subjects` map from Access subject to `operator` or `auditor`. Local testing can use `bearer`, a map from actor to an object with role and SHA-256 hash of a random token. The raw token never belongs in Git or an environment file. [Cloudflare Access assertion validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
+3. Configure the paper instrument, threshold, order quantity, initial cash, maximum notional, maximum loss and costs. The [synthetic fixture](../../tests/fixtures/paper-operations-config.json) shows the shape. A new paper account starts paused. Changing configuration requires a fresh account volume or an explicit migration of the saved state.
+4. Run `make ops-config`, then `make ops-up`. Verify the runner heartbeat, market observation and last successful reconciliation in the panel. Inspect `make ops-logs` for startup failures. Confirm the auditor can read state and reports while the API rejects mutations for that role.
+5. Attach the staging connector to the ingress network and route its HTTPS origin to `http://qtrade-ops-web:8080`. Apply Access policy to the origin. Configure one link in the host portal to the staging hostname. The browser opens the panel at that hostname and invokes the API on the same origin.
 
-Para volver a una versión anterior, fijar el digest anterior, volver a validar y aplicar `make ops-up`. Comprobar salud y routing y registrar el resultado. `make ops-logs` consulta el servicio. `make ops-down` detiene el proyecto seleccionado.
+Verify the connector resolves the web service after changing its container IP. Record the host portal version and container IDs before the test. Deploy a second pair of image digests, verify the same portal link and persisted state, and roll back to the previous pair. Compare the host portal evidence afterwards.
 
-## Requisitos al incorporar el runner
+## Backup and rollback
 
-Antes del piloto real, probar backup y restauración, reconciliación tras migración, actualización y reversión, alertas externas al VPS y controles de interrupción desde la plataforma. La revisión debe fijar presupuesto de CPU, RAM y disco y objetivos de pérdida y recuperación. Instalar credenciales por servicio, validar la identidad en la API y registrar las mutaciones con su actor y versión desplegada.
+Pause the bot and confirm acknowledgement before a planned change. Stop the project before copying the two SQLite databases and their WAL sidecars as a set. Use the database files and private configuration from the same snapshot. Keep the backup outside the volume and verify it by restoring it into a separate Compose project. Reconciliation must complete before resuming exposure.
 
-## Verificar la imagen localmente
+For a release rollback, restore the prior image digests first when the on-disk contracts are compatible. Run `make ops-config` and `make ops-up`, check the version, heartbeat and reconciliation, and leave the bot paused until the operator confirms the result. If storage contracts differ, use the compatible backup and document the cutover.
 
-Construye y comprueba la página sin publicar puertos. El contenedor temporal termina al salir del comando.
+## What the verification proves
 
-```sh
-docker build -f infra/docker/ops-web.Dockerfile -t qtrade-ops-web:local-check .
-docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:size=16m \
-  --entrypoint sh qtrade-ops-web:local-check -ec \
-  'nginx -t; nginx; wget -qO- http://127.0.0.1:8080/healthz'
-```
+Synthetic local CI checks replay parity, timeouts after order acceptance, stale feeds, gap recovery, audit authorization and command idempotency. Local Compose can exercise the actual gateway and runner on an isolated ingress network. VPS network reachability, Access membership and the live portal link must be checked on the authorized staging deployment. [Paper runtime architecture](../adr/0009-supervised-paper-runtime.md).
+
+## Read-only audit and commands
+
+The browser uses `/api/ops/v1/` on the panel origin. An auditor can read `state`, `journal`, `commands/{id}` and `fills.csv`. Journal queries accept `after`, `limit`, `reference`, `kind`, `since` and `until`. Timestamp bounds use explicit offsets and the end is exclusive. Follow an order ID from its signal and intent to its fill or rejection. Filter `order_unknown` to locate a missing acknowledgement, then check later entries for the same reference.
+
+An operator submits JSON to `commands` with an opaque 64-character lowercase hexadecimal `id` and one of `pause`, `resume`, `cancel_pending` or `close_position`. Retry a lost HTTP response with the same ID and action. Poll the command resource for confirmation and keep commands separate. The fills CSV includes only paper executions.
+
+## Reproduce a local staging check
+
+Build the two Dockerfiles locally and create a dedicated bridge network for the test ingress. Use a unique local Compose project. Supply local tags, a temporary authorization file and the synthetic bot configuration through the variables above, then start `docker compose -p qtrade-paper-check -f infra/compose/compose.ops.yaml up -d --wait` directly. Immutable-image validation still applies to a deployment through `make ops-up`.
+
+From an independent test connector on the ingress network, follow the same link to the web gateway throughout each release. Exercise both roles, a public closed candle, duplicate observations, the journal and CSV, and the separate paper controls. Disconnect the runner's feed network and reconnect it without stopping the API. Confirm the stale state and later reconciliation. For a restore rehearsal, stop the local project, copy both volumes into a disposable project and verify ledger integrity and reconciliation there. Remove the test project and network after checking the rollback.

@@ -17,7 +17,7 @@ except json.JSONDecodeError as error:
 services = config["services"]
 errors = []
 
-expected = {"research-api", "research-web", "research-worker"} if environment == "research" else {"ops-web"}
+expected = {"research-api", "research-web", "research-worker"} if environment == "research" else {"ops-web", "ops-api", "paper-runner"}
 if set(services) != expected:
     errors.append(f"{environment}: expected services {sorted(expected)}")
 
@@ -52,9 +52,31 @@ for name, service in services.items():
         errors.append(f"{name}: ops web requires a read-only filesystem, healthcheck and RAM limit")
 
 if environment == "ops":
-    ingress = config["networks"].get("ingress", {})
-    if not ingress.get("external") or set(services.get("ops-web", {}).get("networks", {})) != {"ingress"}:
-        errors.append("ops-web: attach only to the dedicated external ingress network")
+    networks = config["networks"]
+    if not networks.get("ingress", {}).get("external") or not networks.get("backend", {}).get("internal"):
+        errors.append("operations ingress must be external and the API link internal")
+    expected_networks = {
+        "ops-web": {"ingress", "backend"},
+        "ops-api": {"backend", "auth-egress"},
+        "paper-runner": {"feed-egress"},
+    }
+    expected_mounts = {
+        "ops-web": set(),
+        "ops-api": {("volume", "ops-data", "/data")},
+        "paper-runner": {("volume", "ops-data", "/data"), ("volume", "paper-data", "/paper")},
+    }
+    for name in services:
+        service = services[name]
+        if set(service.get("networks", {})) != expected_networks.get(name):
+            errors.append(f"{name}: attach only to the authorized networks")
+        mounts = {
+            (mount.get("type"), mount.get("source"), mount.get("target"))
+            for mount in service.get("volumes", [])
+        }
+        if mounts != expected_mounts.get(name) or service.get("volumes_from"):
+            errors.append(f"{name}: use only the designated state volumes")
+        if service.get("privileged") or "ALL" not in service.get("cap_drop", []):
+            errors.append(f"{name}: require an unprivileged runtime without capabilities")
 
 if errors:
     sys.exit("\n".join(errors))
