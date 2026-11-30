@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import Link from 'next/link';
 import type { Equity, Report } from './research-contract';
 
 function EquityChart({ points }: { points: Equity[] }) {
@@ -78,12 +79,15 @@ export function ResearchReport({ report }: { report: Report }) {
     <article className="report">
       <div className="section-heading">
         <h2>Run report</h2>
-        <a
-          href={`/api/research/runs/${report.run_id}/report`}
-          download={`${report.run_id}.json`}
-        >
-          Download JSON
-        </a>
+        <div className="report-actions">
+          <Link href={`/compare?left=${report.run_id}`}>Compare run</Link>
+          <a
+            href={`/api/research/runs/${report.run_id}/report`}
+            download={`${report.run_id}.json`}
+          >
+            Download JSON
+          </a>
+        </div>
       </div>
       <p className="run-id">
         <strong>{report.manifest.instrument}</strong>{' '}

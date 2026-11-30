@@ -76,6 +76,7 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     run_id = ids.pop()
     location = responses[0].headers["Location"]
     assert (await api.get(location + "/report")).status_code == 409
+    assert (await api.get(location + "/summary")).status_code == 409
     assert (await api.get(RUNS)).json()["items"][0]["status"] == "queued"
     assert process_next(sessions)
     assert not process_next(sessions)
@@ -100,6 +101,21 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     )
     assert completed.content == cli.stdout.rstrip(b"\n")
     assert completed.json()["run_id"] == run_id
+    summary = await api.get(location + "/summary")
+    assert summary.status_code == 200
+    full_report = completed.json()
+    assert summary.json() == {
+        "run_id": run_id,
+        "manifest": full_report["manifest"],
+        "first_opened_at": full_report["first_opened_at"],
+        "last_closed_at": full_report["last_closed_at"],
+        "candle_count": full_report["candle_count"],
+        "net_return": full_report["result"]["net_return"],
+        "max_drawdown": full_report["result"]["max_drawdown"],
+        "net_pnl": full_report["result"]["net_pnl"],
+        "total_cost": full_report["result"]["total_cost"],
+        "fill_count": len(full_report["result"]["fills"]),
+    }
     again = await api.post(RUNS, json=payload)
     assert (again.status_code, again.json()["status"], again.json()["id"]) == (
         200,

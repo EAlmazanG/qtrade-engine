@@ -8,6 +8,8 @@ The local facilities use distinct service boundaries. The research worker has no
 
 The workbench uploads and selects registered datasets, renders fields from the strategy schema, and follows persisted runs. It accepts Kraken histories and US equity session ZIPs. Equity inputs use USD and whole shares, and the report reads its currency from the run manifest. The server route proxies the research endpoints to the configured internal API origin. The browser stores the run ID in the page URL and loads that report again after a reload. The downloaded JSON preserves the full ledger and decimal strings. The chart uses numeric projections for display.
 
+The comparison page loads two saved run summaries. It shows sample checksums, currency, dates, strategy parameters, execution costs and outcomes alongside links to both full reports. Comparison URLs retain the two run IDs. The page identifies matching historical samples and keeps money amounts in their native currencies.
+
 The experiments page configures development batches, follows progress and cancellation, and compares validation results under baseline and stressed costs. It reads versioned reports through the same-origin research proxy. Final evaluation runs outside this interface.
 
 

@@ -13,7 +13,7 @@ async function forward(request: NextRequest): Promise<Response> {
     ? /^(datasets|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
         resource,
       )
-    : /^(strategies|datasets|runs|experiments|(runs|experiments)\/[a-f0-9]{64}(\/report)?)$/.test(
+    : /^(strategies|datasets|runs|experiments|runs\/[a-f0-9]{64}(\/(report|summary))?|experiments\/[a-f0-9]{64}(\/report)?)$/.test(
         resource,
       );
   if (!allowed) return error(404, 'Research endpoint not found');

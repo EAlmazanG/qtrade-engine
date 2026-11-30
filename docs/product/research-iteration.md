@@ -59,3 +59,15 @@ A complete historical US equity minute session can run from a captured ZIP in th
 The moving average crossover uses a reusable rolling mean and is available for individual backtests in the CLI and workbench. Replay preserves next-open fills and rebases rolling windows when a declared equity split takes effect. Tests check causal decisions, split handling and API and CLI parity.
 
 On arm64 Python 3.12.12, loading and replaying the 2,208-bar observed BTC/EUR quarter with 10 and 30-bar windows took a median of 8.3 ms across five repeats. A 26,280-bar synthetic hourly series took 104.3 ms and peaked at 28.0 MiB of Python allocations in a separate traced run. The timer starts with data bytes in memory and includes CSV parsing and replay. It excludes disk I/O, HTTP, persistence and report serialization. These measurements track software performance.
+
+## Cross-instrument threshold study
+
+The previously inspected quarterly archives served as development data for BTC/EUR, ETH/EUR and SOL/EUR. Each grid fixed five thresholds at 94%, 97%, 100%, 103% and 106% of the first observed opening. The initial EUR 1,000 account sized the position to about EUR 500 at that opening. All three used 720 training bars, 168 test bars, a one-bar gap, 24 warm-up bars, a two-fill minimum, a 20% drawdown limit and cost stresses of 1.5× and 2×.
+
+| Instrument | Folds with an eligible training trial | Positive base validation folds | Replays / budgeted |
+| --- | ---: | ---: | ---: |
+| BTC/EUR | 7 of 8 | 5 | 82 / 88 |
+| ETH/EUR | 1 of 8 | 1 | 46 / 88 |
+| SOL/EUR | 7 of 8 | 4 | 82 / 88 |
+
+No instrument produced a candidate under the declared criteria. Folds without eligible training trials prevent an aggregate comparison over the full horizon. Configurations, dataset checksums and reports are saved in the ignored local research directory. No final evaluation was consumed.

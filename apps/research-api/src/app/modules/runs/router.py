@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -134,3 +135,24 @@ def get_report(run_id: str, database: Database) -> Response:
     if record.report is None:
         raise _error(409, "report_unavailable", "This run has no completed report")
     return Response(content=record.report, media_type="application/json")
+
+
+@router.get("/runs/{run_id}/summary")
+def get_summary(run_id: str, database: Database) -> dict[str, object]:
+    record = _get_run(run_id, database)
+    if record.report is None:
+        raise _error(409, "report_unavailable", "This run has no completed report")
+    report = json.loads(record.report)
+    result = report["result"]
+    return {
+        "run_id": run_id,
+        "manifest": report["manifest"],
+        "first_opened_at": report["first_opened_at"],
+        "last_closed_at": report["last_closed_at"],
+        "candle_count": report["candle_count"],
+        "net_return": result["net_return"],
+        "max_drawdown": result["max_drawdown"],
+        "net_pnl": result["net_pnl"],
+        "total_cost": result["total_cost"],
+        "fill_count": len(result["fills"]),
+    }
