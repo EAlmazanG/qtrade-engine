@@ -1,0 +1,228 @@
+import json
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+from qtrade_adapters import alpaca
+from qtrade_adapters.alpaca import get_session, history
+from qtrade_adapters.equities import MINUTE, Observation, Session, parse_minute_bar
+from qtrade_adapters.massive import historical_sip
+from qtrade_research.alpaca_evidence import Snapshot, compare, read_snapshot, write_snapshot
+
+OPEN = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
+CLOSE = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
+SYMBOLS = ("AAPL",)
+SESSION = Session(date(2026, 11, 27), OPEN, CLOSE)
+START = OPEN - timedelta(minutes=1)
+END = CLOSE + timedelta(minutes=16)
+THRESHOLDS = {"AAPL": Decimal("100")}
+
+
+def bar(timestamp: datetime, closing: str) -> dict[str, str | int]:
+    return {"t": timestamp.isoformat(), "o": "100", "h": "105", "l": "95", "c": closing, "v": 500}
+
+
+def test_history_uses_calendar_pagination_raw_prices_and_feed() -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if request.url.path == "/v2/calendar":
+            return httpx.Response(
+                200,
+                json=[{"date": "2026-11-27", "open": "09:30", "close": "13:00"}],
+            )
+        assert params["timeframe"] == "1Min"
+        assert params["feed"] == "sip"
+        assert params["adjustment"] == "raw"
+        assert params["start"] == OPEN.isoformat()
+        assert params["asof"] == SESSION.day.isoformat()
+        assert params["end"] == (CLOSE - MINUTE).isoformat()
+        first = bar(OPEN, "100.123456789")
+        if "page_token" not in params:
+            return httpx.Response(
+                200, json={"bars": {"AAPL": [first]}, "next_page_token": "page-2"}
+            )
+        assert params["page_token"] == "page-2"
+        return httpx.Response(200, json={"bars": {"AAPL": [first, bar(OPEN + 2 * MINUTE, "101")]}})
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        assert get_session(client, SESSION.day) == SESSION
+        rows = history(client, SESSION, SYMBOLS, "sip")
+    assert [row.candle.opened_at for row in rows] == [OPEN, OPEN + 2 * MINUTE]
+    assert rows[0].candle.closing == Decimal("100.123456789")
+    assert all(row.received_at is None for row in rows)
+
+
+def test_history_rejects_conflicting_pages_and_closed_days() -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v2/calendar":
+            return httpx.Response(200, json=[])
+        revised = "page_token" in request.url.params
+        return httpx.Response(
+            200,
+            json={
+                "bars": {"AAPL": [bar(OPEN, "99" if revised else "101")]},
+                "next_page_token": None if revised else "retry",
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        with pytest.raises(ValueError, match="Conflicting"):
+            history(client, SESSION, SYMBOLS, "iex")
+        with pytest.raises(ValueError, match="No regular"):
+            get_session(client, date(2026, 11, 28))
+
+
+def test_capture_reconnects_and_retains_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    current = START
+    first = {"T": "b", "S": "AAPL", **bar(OPEN, "101")}
+    correction = {"T": "u", "S": "AAPL", **bar(OPEN, "99")}
+    greeting = [{"T": "success", "msg": "connected"}]
+    authenticated = [{"T": "success", "msg": "authenticated"}]
+    subscribed = [{"T": "subscription", "bars": ["AAPL"], "updatedBars": ["AAPL"]}]
+    phases = iter(((first,), (first, correction, first)))
+
+    class Socket:
+        def __init__(self, events: tuple[dict[str, object], ...]) -> None:
+            self.events: Iterator[tuple[object, datetime]] = iter(
+                [(frame, START) for frame in (greeting, authenticated, subscribed)]
+                + [(list(events), OPEN + timedelta(minutes=1, seconds=2))]
+            )
+
+        def recv(self, timeout: float) -> str:
+            nonlocal current
+            event = next(self.events, None)
+            if event is not None:
+                data, timestamp = event
+                current = max(current, timestamp)
+                return json.dumps(data)
+            if current < OPEN + timedelta(minutes=1, seconds=4):
+                current = OPEN + timedelta(minutes=1, seconds=4)
+                raise OSError("simulated disconnect")
+            current = CLOSE + MINUTE
+            raise TimeoutError
+
+        def send(self, message: str) -> None:
+            assert json.loads(message) == {
+                "action": "subscribe",
+                "bars": ["AAPL"],
+                "updatedBars": ["AAPL"],
+            }
+
+    @contextmanager
+    def connect(url: str, **options: object) -> Iterator[Socket]:
+        assert url.endswith("/v2/iex")
+        assert options["additional_headers"] == {"test-header": "fixture"}
+        yield Socket(next(phases))
+
+    monkeypatch.setattr(alpaca, "connect", connect)
+    monkeypatch.setattr(alpaca, "sleep", lambda _: None)
+    outcome = alpaca.capture_iex(
+        SESSION, SYMBOLS, {"test-header": "fixture"}, clock=lambda: current
+    )
+
+    assert outcome.reconnects == 1
+    assert not outcome.interrupted
+    assert [item.candle.closing for item in outcome.observations] == [101, 99, 101]
+    assert outcome.ended_at == CLOSE + MINUTE
+
+
+def test_parquet_and_cli_preserve_missing_bars_and_decision_time(tmp_path: Path) -> None:
+    boundary = OPEN + 14 * MINUTE
+    first = parse_minute_bar(bar(boundary, "101"))
+    revised = parse_minute_bar(bar(boundary, "99"))
+    streamed = Snapshot(
+        SESSION,
+        "iex",
+        "stream",
+        SYMBOLS,
+        (
+            Observation("AAPL", first, first.closed_at + timedelta(seconds=1)),
+            Observation("AAPL", revised, first.closed_at + timedelta(seconds=31)),
+        ),
+        START,
+        END,
+        reconnects=1,
+    )
+    reference = Snapshot(
+        SESSION, "sip", "history", SYMBOLS, (Observation("AAPL", revised, None),), CLOSE, END
+    )
+    iex, sip = tmp_path / "iex", tmp_path / "sip"
+    write_snapshot(iex, streamed)
+    write_snapshot(sip, reference)
+    assert read_snapshot(iex) == streamed
+    with pytest.raises(ValueError, match="immutable"):
+        write_snapshot(iex, streamed)
+    report = compare(streamed, reference, 15, THRESHOLDS, 5)[0]
+    assert report["signal_disagreements"] == 1
+    assert report["comparable_windows"] == 1
+    assert report["iex_revisions"] == 1
+    assert len(report["iex_missing_minutes"]) == 209
+    first_result, last_result = report["windows"][0], report["windows"][-1]
+    assert first_result["close_difference_usd"] == Decimal(2)
+    assert last_result["target_agrees"] is None
+    assert compare(streamed, reference, 15, THRESHOLDS, 40)[0]["signal_disagreements"] == 0
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research.alpaca",
+            "compare",
+            "--iex",
+            str(iex),
+            "--sip",
+            str(sip),
+            "--interval",
+            "15m",
+            "--threshold",
+            "AAPL=100",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads(result.stdout)["results"][0]["signal_disagreements"] == 1
+    parquet = iex / "bars.parquet"
+    parquet.write_bytes(parquet.read_bytes() + b"corrupt")
+    with pytest.raises(ValueError, match="checksum"):
+        read_snapshot(iex)
+
+
+def test_empty_capture_preserves_evidence_and_short_session_windows(tmp_path: Path) -> None:
+    snapshot = Snapshot(SESSION, "iex", "stream", SYMBOLS, (), START, END, interrupted=True)
+    output = tmp_path / "empty"
+    write_snapshot(output, snapshot)
+    assert read_snapshot(output) == snapshot
+    reference = replace(snapshot, feed="sip", origin="history", interrupted=False)
+    hourly = compare(snapshot, reference, 60, THRESHOLDS, 5)[0]
+    assert [window["expected_minutes"] for window in hourly["windows"]] == [60, 60, 60, 30]
+    assert hourly["comparable_windows"] == 0
+
+
+def test_massive_reference_keeps_provider_and_unadjusted_minutes(tmp_path: Path) -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.massive.com"
+        assert "/AAPL/range/1/minute/" in request.url.path
+        assert request.url.params["adjusted"] == "false"
+        payload = {**bar(OPEN, "100.123456789"), "t": int(OPEN.timestamp()) * 1000}
+        return httpx.Response(
+            200, json={"ticker": "AAPL", "adjusted": False, "status": "OK", "results": [payload]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        observations = historical_sip(client, SESSION, SYMBOLS)
+    snapshot = Snapshot(
+        SESSION, "sip", "history", SYMBOLS, observations, CLOSE, END, provider="massive"
+    )
+    target = tmp_path / "massive"
+    write_snapshot(target, snapshot)
+    loaded = read_snapshot(target)
+    assert loaded == snapshot
+    assert loaded.provider == "massive"
+    assert loaded.observations[0].candle.closing == Decimal("100.123456789")

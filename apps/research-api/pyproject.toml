@@ -7,14 +7,15 @@ dependencies = [
   "alembic>=1.13.2",
   "duckdb>=1.4.0,<2",
   "fastapi>=0.115.0",
+  "httpx>=0.28.1",
   "pydantic-settings>=2.8.1",
   "sqlalchemy>=2.0.39",
   "uvicorn[standard]>=0.34.0",
+  "websockets>=15",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "httpx>=0.28.1",
   "mypy>=1.15.0",
   "pytest>=8.3.5",
   "pytest-asyncio>=0.25.3",

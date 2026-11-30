@@ -47,3 +47,7 @@ Local staging uses an independent portal fixture and disposable authorization. A
 ## Next delivery · supervised real pilot
 
 Resolve the choice of venue and account first. Verify its actual execution and cancel semantics in an approved sandbox, compare fees and fills with authorized statements, and review limits, monitoring, credentials and rollback before any manual activation. See the [product plan](project-plan.md).
+
+## Equity data verification
+
+The local [Alpaca workflow](../runbooks/alpaca-market-data.md) captures IEX minute bars and revisions, downloads historical evidence and compares coverage and threshold decisions against SIP over regular US sessions. The real execution and external portal phases remain deferred while research data and strategy validation are developed.
