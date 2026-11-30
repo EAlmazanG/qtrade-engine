@@ -11,7 +11,7 @@ OPS_PYTHONPATH = $(RESEARCH_PYTHONPATH):$(CURDIR)/apps/runner:$(CURDIR)/apps/ops
 VALIDATION_IMAGE = example.invalid/qtrade/ops-web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 .PHONY: help doctor setup hooks-install hooks-run docs-check docs-suggest quick-check \
-	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs \
+	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs ops-stage-check ops-stage-live-check \
 	lint format typecheck test ci api-lint api-format api-typecheck api-test api-migrate \
 	web-lint web-format web-typecheck web-test engine-test reference research-backtest research-worker research-backfill ops-test ops-lint ops-typecheck
 
@@ -22,6 +22,7 @@ help:
 	@echo "  make reference      Run the synthetic replay and emit JSON"
 	@echo "  make research-backtest  Run the hourly research fixture and emit JSON"
 	@echo "  make ops-config     Validate an explicit operations image and network"
+	@echo "  make ops-stage-check  Verify disposable paper staging in Docker"
 	@echo "  make docs-check     Verify docs and change routing"
 	@echo "  make ci             Run all local checks"
 
@@ -83,6 +84,12 @@ ops-down: ops-config
 
 ops-logs: ops-config
 	@$(OPS) logs -f
+
+ops-stage-check:
+	@$(PYTHON) tests/staging/paper.py
+
+ops-stage-live-check:
+	@$(PYTHON) tests/staging/paper.py --live
 
 lint: api-lint web-lint ops-lint
 
