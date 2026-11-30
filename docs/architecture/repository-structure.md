@@ -1,20 +1,21 @@
-# Estructura del repositorio
+# Repository structure
 
 ```text
 apps/
-  research-api/    API local de investigación y futura gestión de trabajos
-  research-web/    Interfaz local para estrategias, parámetros e informes
-  ops-web/         Entrada web operativa independiente
-  ops-api/         Contrato de consulta y comandos operativos
-  runner/          Contrato y ciclo de vida del ejecutor de bots
+  research-api/    Local research API and future job orchestration
+  research-web/    Local interface for strategies, parameters and reports
+  ops-web/         Independent operations web entry point
+  ops-api/         Operations query and command contracts
+  runner/          Bot execution contract and lifecycle
 packages/
-  engine/          Núcleo Python y replay sintético
-  adapters/        Contratos de proveedores, datos y ejecución
-tests/fixtures/    Casos sintéticos con procedencia y resultados esperados
-infra/            Imágenes y proyectos Compose por entorno
-docs/             Plan, decisiones y runbooks
+  engine/          Python strategy and replay logic
+  adapters/        Provider contracts and historical data loaders
+  research/        Research use cases, reports and CLI
+tests/fixtures/    Synthetic cases with provenance and expected results
+infra/            Images and Compose projects by environment
+docs/             Plans, decisions and runbooks
 ```
 
-Las aplicaciones dependen de contratos del núcleo. Investigación y operación tienen sus propios puntos de entrada y dependencias. Los adaptadores son responsables de traducir formatos, capacidades y errores de cada plataforma. Los datos descargados, informes locales, estados y credenciales se guardan fuera del árbol versionado.
+Applications depend on shared contracts. Research and operations have separate entry points and dependencies. Adapters translate provider formats, capabilities and errors. Keep downloaded data, local reports, state and credentials outside the tracked tree.
 
-Los directorios de API operativa, runner y adaptadores contienen las condiciones de implementación. Consulta la [base de arquitectura](qtrade-engine.md) para las reglas de simulación, promoción y operación.
+See the [architecture](qtrade-engine.md) for replay, promotion and operations rules and the [local development runbook](../runbooks/local-development.md) for a runnable backtest.

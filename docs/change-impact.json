@@ -14,8 +14,8 @@
       "run_checks": ["docs-check"]
     },
     "simulation_and_experiments": {
-      "match_paths": ["packages/engine/**", "tests/**"],
-      "review_context": ["packages/engine/AGENTS.md", "docs/architecture/qtrade-engine.md"],
+      "match_paths": ["packages/engine/**", "packages/research/**", "tests/**"],
+      "review_context": ["packages/engine/AGENTS.md", "packages/research/AGENTS.md", "docs/architecture/qtrade-engine.md"],
       "update_docs": ["docs/runbooks/testing.md"],
       "run_checks": ["engine-test", "api-lint", "api-typecheck"]
     },

@@ -1,52 +1,54 @@
 # qtrade-engine
 
-Investigación local de estrategias cuantitativas y operación supervisada de bots de trading. La lógica de estrategia vive en Python. Los experimentos y sus datos se procesan en local. El panel operativo se publica desde su propio proyecto Compose en el VPS y Un portal externo abre su URL estable.
+Local quantitative research and supervised trading operations. Strategies run in Python. Research datasets and experiments stay local. The operations panel runs in a separate Compose project and can be linked from an external portal.
 
-Esta rama entrega la base del repositorio: API y web de investigación, replay sintético desde la terminal, web inicial de operaciones y configuraciones de despliegue aisladas. La [planificación](docs/product/project-plan.md) recoge los hitos de integración y el estado de cada capacidad.
+The first research iteration provides an hourly OHLC backtest from the CLI, with explicit costs and a reproducible JSON report. The research API and web are available locally. The [iteration plan](docs/product/research-iteration.md) defines their next integration milestone.
 
-## Inicio local
+## Local start
 
-Requisitos: Python 3.12, uv, Node 22, npm y Docker Compose.
+Use Python 3.12, uv, Node 22, npm and Docker Compose.
 
 ```sh
 make doctor
 make setup
-make reference
+make research-backtest
 make dev-up
 ```
 
-La web de investigación escucha en `http://127.0.0.1:3000` y la API en `http://127.0.0.1:8000/api/v1/health`. Los puertos se pueden ajustar copiando `.env.example` a `.env`.
+The research web listens at `http://127.0.0.1:3000` and the API health endpoint at `http://127.0.0.1:8000/api/v1/health`. Configure ports in `.env` using `.env.example`.
 
-| Comando | Uso |
+| Command | Purpose |
 | --- | --- |
-| `make dev-down` | Parar investigación |
-| `make reference` | Emitir un replay sintético reproducible en JSON |
-| `make docs-check` | Validar referencias y rutas de comprobación |
-| `make docs-suggest` | Consultar verificaciones para los cambios |
-| `make compose-check` | Validar que investigación y operación mantienen sus límites de red |
-| `make quick-check` | Ejecutar los controles rápidos |
-| `make ci` | Ejecutar la validación local |
-| `make ops-config` | Validar una imagen y red operativas explícitas |
+| `make dev-down` | Stop the research services |
+| `make reference` | Emit the original synthetic replay |
+| `make research-backtest` | Backtest the hourly fixture and emit JSON |
+| `make docs-check` | Validate documentation references and change routes |
+| `make docs-suggest` | Find the checks relevant to a change |
+| `make compose-check` | Verify research and operations network boundaries |
+| `make quick-check` | Run the fast checks |
+| `make ci` | Run the local validation suite |
+| `make ops-config` | Validate an explicit operations image and network |
 
-## Mapa
+## Repository map
 
-| Ruta | Responsabilidad actual |
+| Path | Responsibility |
 | --- | --- |
-| `apps/research-api`, `apps/research-web` | Entorno local de investigación |
-| `packages/engine` | Replay de referencia y contratos del núcleo Python |
-| `packages/adapters` | Guía y contratos para las futuras integraciones |
-| `apps/ops-web` | Entrada web de operaciones y healthcheck |
-| `apps/ops-api`, `apps/runner` | Límites, reglas y criterios de su primera implementación |
-| `tests/fixtures` | Casos de referencia sintéticos |
-| `infra/compose` | Proyectos aislados de investigación y operación |
+| `apps/research-api`, `apps/research-web` | Local research services |
+| `packages/engine` | Strategy, replay and accounting |
+| `packages/adapters` | Provider contracts and historical data loaders |
+| `packages/research` | Backtest use case, reports and CLI |
+| `apps/ops-web` | Operations entry point and health check |
+| `apps/ops-api`, `apps/runner` | Contracts for future operations services |
+| `tests/fixtures` | Synthetic reference cases |
+| `infra/compose` | Isolated research and operations projects |
 
-## Documentación
+## Documentation
 
-- [Plan de producto](docs/product/project-plan.md) y [revisión de viabilidad](docs/product/feasibility-review.md).
-- [Base de arquitectura](docs/architecture/qtrade-engine.md) y [mapa del repositorio](docs/architecture/repository-structure.md).
-- [Desarrollo local](docs/runbooks/local-development.md), [pruebas](docs/runbooks/testing.md) y [despliegue](docs/runbooks/docker-deployment.md).
-- [Seguridad](SECURITY.md), [reglas para agentes](AGENTS.md), [flujo de desarrollo](docs/runbooks/agent-development.md) y [decisiones de arquitectura](docs/adr/).
+- [Product plan](docs/product/project-plan.md) and [feasibility review](docs/product/feasibility-review.md).
+- [Architecture](docs/architecture/qtrade-engine.md), [repository structure](docs/architecture/repository-structure.md) and [decisions](docs/adr/).
+- [Local development](docs/runbooks/local-development.md), [testing](docs/runbooks/testing.md) and [deployment](docs/runbooks/docker-deployment.md).
+- [Security](SECURITY.md), [agent rules](AGENTS.md) and [agent workflow](docs/runbooks/agent-development.md).
 
-## Licencia
+## License
 
-El repositorio se publica sin licencia adicional.
+The repository is published without an additional license.

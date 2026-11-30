@@ -1,10 +1,30 @@
-# Desarrollo local
+# Local development
 
-1. Usa Node 22 y Python 3.12. Ejecuta `make setup` para instalar las dependencias fijadas.
-2. Ejecuta `make reference` para comprobar el replay y ver su salida JSON.
-3. Arranca con `make dev-up` y consulta la web y la API en `127.0.0.1:3000` y `127.0.0.1:8000`.
-4. Consulta `make dev-logs` o para los servicios con `make dev-down`. Compose conserva el volumen de datos al parar.
+1. Use Node 22 and Python 3.12. Run `make setup` to install locked dependencies.
+2. Run `make reference` for the original synthetic replay, or `make research-backtest` for the hourly research fixture.
+3. Run `make dev-up` to start the research web and API at `127.0.0.1:3000` and `127.0.0.1:8000`.
+4. Use `make dev-logs` for logs and `make dev-down` to stop the services. Compose preserves the local data volume.
 
-Activa puertos alternativos en `.env` según `.env.example`. Guarda datasets, informes y archivos de experimentos en `var/` o en la ubicación local acordada. Los escenarios sintéticos de CI viven en `tests/fixtures`.
+Configure alternate ports in `.env` using `.env.example`. Keep research inputs and reports in ignored `var/`. Use synthetic fixtures in CI.
 
-Para una entrada distinta del replay, usa `PYTHONPATH=packages/engine python3 -m qtrade_engine ruta/al/fixture.json`. El resultado identifica la versión de esquema, el hash del fixture, sus parámetros y el registro de ejecuciones. Un error de entrada devuelve un código distinto de cero y un diagnóstico JSON.
+## Run a local backtest
+
+Copy the [synthetic configuration](../../tests/fixtures/hourly-backtest-config.json) to `var/btc-run-config.json` and adjust it to the instrument and the experiment. From the repository root, save a public Kraken hourly response and run the same offline path as the fixture. Keep the report alongside the exact configuration and input for reproducibility.
+
+```sh
+mkdir -p var/market-data
+curl --fail --silent --show-error \
+  'https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=60' \
+  -o var/market-data/kraken-XBTEUR-hourly.json
+PYTHONPATH=packages/engine:packages/adapters:packages/research \
+  python3 -m qtrade_research --instrument BTC/EUR --source-format kraken-ohlc-rest \
+  --data var/market-data/kraken-XBTEUR-hourly.json --config var/btc-run-config.json
+```
+
+Threshold, cash and minimum commission use the quote currency. Quantity uses the base asset. Use decimal strings. Commission is the greater of the configured minimum and the traded amount times the rate. Half the spread plus slippage adjusts each simulated fill in the adverse direction.
+
+For a Kraken hourly archive, pass `--source-format kraken-ohlcvt` and the headerless CSV for the chosen pair. The archive's filename and provenance establish pair and interval because the rows carry neither field. The adapter rejects unexpected gaps in the continuous hourly sequence. REST input includes a current candle that the adapter excludes. [Kraken archive format](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) · [REST behavior](https://docs.kraken.com/api-reference/market-data/get-ohlc-data).
+
+The report writes JSON to stdout with strategy and cost versions and a run ID derived from the model, exact dataset bytes and parameters. Invalid arguments, datasets or configurations exit with code 2 and a JSON diagnostic on stderr. Returns and drawdown are ratios. Equity marks open positions at each candle close, and drawdown is measured over those marks and starting equity. Gross P&L marks the same fills at their reference prices before fees. Net P&L uses adjusted fills and commissions. A final signal remains pending when no following candle exists. Exchange-specific lot sizes, latency, price increments, and fee rounding require a later execution model.
+
+The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.

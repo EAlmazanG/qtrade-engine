@@ -2,6 +2,8 @@
 
 `make ci` valida documentación, Compose, lint, tipos y suites de investigación y replay. GitHub CI también audita dependencias runtime y valida la imagen operativa. `make engine-test` comprueba el saldo calculado a mano, la repetibilidad, el orden temporal y la ausencia de influencia de velas posteriores sobre las primeras ejecuciones. `make reference` emite el caso en JSON.
 
+`make research-backtest` runs the hourly fixture through the research CLI. The [local development runbook](local-development.md) documents the same path for a saved market data snapshot.
+
 ## Investigación y optimización
 
 Cada conector necesita casos para datos faltantes, duplicados, diferencias entre histórico y directo y capacidad incompatible. Cada modelo de ejecución necesita reglas para huecos de precio, comisiones, redondeo, disponibilidad y órdenes ambiguas dentro de la vela.

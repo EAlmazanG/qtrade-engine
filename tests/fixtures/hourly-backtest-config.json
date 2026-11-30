@@ -1,0 +1,11 @@
+{
+  "threshold": "100",
+  "initial_cash": "1000",
+  "order_quantity": "2",
+  "costs": {
+    "commission_bps": "50",
+    "minimum_fee": "1",
+    "spread_bps": "100",
+    "slippage_bps": "50"
+  }
+}
