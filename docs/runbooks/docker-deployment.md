@@ -30,6 +30,12 @@ An operator submits JSON to `commands` with an opaque 64-character lowercase hex
 
 ## Reproduce a local staging check
 
+Run `make ops-stage-check` with a local Docker socket. It builds two releases, starts the web gateway and authorized API, and uses a separate connector on an isolated ingress network. A synthetic runner process exits after the private ledger accepts a fill and before the operational journal acknowledges it. The next process reconciles the same order. The check compares the signal, intent, fill, balance and CSV, verifies stale-feed behavior, swaps both image tags behind the same URL, rolls back and restores both databases into fresh volumes.
+
+Run `make ops-stage-live-check` to start the standard runner against Kraken's public feed, disconnect its network and confirm recovery. The live check keeps the disposable account paused. It needs public feed availability and is separate from deterministic CI.
+
+For an interactive staging check, follow the steps below.
+
 Build the two Dockerfiles locally and create a dedicated bridge network for the test ingress. Use a unique local Compose project. Supply local tags, a temporary authorization file and the synthetic bot configuration through the variables above, then start `docker compose -p qtrade-paper-check -f infra/compose/compose.ops.yaml up -d --wait` directly. Immutable-image validation still applies to a deployment through `make ops-up`.
 
 From an independent test connector on the ingress network, follow the same link to the web gateway throughout each release. Exercise both roles, a public closed candle, duplicate observations, the journal and CSV, and the separate paper controls. Disconnect the runner's feed network and reconnect it without stopping the API. Confirm the stale state and later reconciliation. For a restore rehearsal, stop the local project, copy both volumes into a disposable project and verify ledger integrity and reconciliation there. Remove the test project and network after checking the rollback.

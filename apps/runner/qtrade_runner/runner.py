@@ -85,6 +85,7 @@ class Runner:
             )
             if self._state(db)["config_id"] != config.id:
                 raise ValueError("The saved account has a different configuration")
+            db.execute("UPDATE bot SET status='starting',heartbeat=NULL WHERE id=1")
 
     def cycle(self, now: datetime, snapshot: Snapshot | None) -> None:
         if now.utcoffset() is None:
@@ -143,13 +144,17 @@ class Runner:
                     self._apply(db, row["id"], outcome, time)
             state = self._state(db)
             actual = self.venue.balance()
-            if actual != (Decimal(state["cash"]), Decimal(state["quantity"])):
+            if (
+                actual != (Decimal(state["cash"]), Decimal(state["quantity"]))
+                or db.execute("SELECT 1 FROM orders WHERE status='partial' LIMIT 1").fetchone()
+                is not None
+            ):
                 return False
         except (OSError, TimeoutError):
             return False
         with db:
             db.execute("UPDATE bot SET last_reconciled=? WHERE id=1", (time,))
-        return db.execute("SELECT 1 FROM orders WHERE status='partial'").fetchone() is None
+        return True
 
     def _risk_exceeded(self, db: Connection, snapshot: Snapshot) -> bool:
         state = self._state(db)
@@ -372,6 +377,8 @@ class Runner:
                 "UPDATE bot SET cash=?,quantity=? WHERE id=1",
                 (str(outcome.cash), str(outcome.quantity)),
             )
+            if outcome.status == "partial":
+                db.execute("UPDATE bot SET status='reconciliation_required' WHERE id=1")
             audit(
                 db,
                 time,
