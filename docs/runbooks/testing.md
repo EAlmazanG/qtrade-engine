@@ -33,3 +33,7 @@ Paper operations tests run with `make ops-test`. They exercise closed-candle iso
 ## Paper staging checks
 
 The deterministic Compose check covers authorization, one simulated fill across an abrupt runner exit, stale observations, a release and rollback through one connector, and restoration of both ledgers. The optional live check exercises Kraken connectivity without placing any orders. See the [deployment runbook](docker-deployment.md).
+
+## Equity accounting
+
+The offline equity ledger cases check a split with an open position, cash-dividend entitlement before ex-date fills, settlement on the first replayed session on or after payment, and preservation of net equity across the events. The first ledger slice supports whole shares and rejects fractional split entitlements that need cash-in-lieu data. The equity data and session replay still need to be connected before running an equity strategy.
