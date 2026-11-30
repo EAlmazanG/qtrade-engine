@@ -56,7 +56,7 @@ function EquityChart({ points }: { points: Equity[] }) {
   }, [points]);
 
   return (
-    <canvas ref={canvas} aria-label="Net equity at hourly closes" role="img" />
+    <canvas ref={canvas} aria-label="Net equity at candle closes" role="img" />
   );
 }
 
@@ -73,6 +73,7 @@ function display(value: string, formatter = decimal): string {
 
 export function ResearchReport({ report }: { report: Report }) {
   const { result } = report;
+  const { currency } = report.manifest;
   return (
     <article className="report">
       <div className="section-heading">
@@ -99,15 +100,21 @@ export function ResearchReport({ report }: { report: Report }) {
         </div>
         <div>
           <dt>Gross P&amp;L</dt>
-          <dd>{display(result.gross_pnl)} EUR</dd>
+          <dd>
+            {display(result.gross_pnl)} {currency}
+          </dd>
         </div>
         <div>
           <dt>Net P&amp;L</dt>
-          <dd>{display(result.net_pnl)} EUR</dd>
+          <dd>
+            {display(result.net_pnl)} {currency}
+          </dd>
         </div>
         <div>
           <dt>Total costs</dt>
-          <dd>{display(result.total_cost)} EUR</dd>
+          <dd>
+            {display(result.total_cost)} {currency}
+          </dd>
         </div>
       </dl>
       <h3>Net equity</h3>
@@ -134,10 +141,10 @@ export function ResearchReport({ report }: { report: Report }) {
                   'Signal at (UTC)',
                   'Side',
                   'Quantity',
-                  'Reference (EUR)',
-                  'Fill (EUR)',
-                  'Commission (EUR)',
-                  'Cash after (EUR)',
+                  `Reference (${currency})`,
+                  `Fill (${currency})`,
+                  `Commission (${currency})`,
+                  `Cash after (${currency})`,
                 ].map((label) => (
                   <th key={label} scope="col">
                     {label}

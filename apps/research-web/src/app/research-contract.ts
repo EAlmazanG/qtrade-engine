@@ -1,6 +1,7 @@
 export type Dataset = {
   id: string;
   instrument: string;
+  source_format?: string;
   candle_count: number;
   first_opened_at: string;
   last_closed_at: string;
@@ -34,7 +35,7 @@ export type Fill = {
 };
 export type Report = {
   run_id: string;
-  manifest: { instrument: string };
+  manifest: { instrument: string; currency: 'EUR' | 'USD' };
   result: {
     gross_pnl: string;
     net_pnl: string;
@@ -58,6 +59,8 @@ function dataset(value: unknown): value is Dataset {
   return (
     record(value) &&
     strings(value, ['id', 'instrument', 'first_opened_at', 'last_closed_at']) &&
+    (value.source_format === undefined ||
+      typeof value.source_format === 'string') &&
     typeof value.candle_count === 'number'
   );
 }
@@ -102,6 +105,9 @@ export function report(value: unknown): Report {
     record(value) &&
     typeof value.run_id === 'string' &&
     record(value.manifest) &&
+    (value.manifest.currency === undefined ||
+      value.manifest.currency === 'EUR' ||
+      value.manifest.currency === 'USD') &&
     typeof value.manifest.instrument === 'string' &&
     record(value.result) &&
     strings(value.result, [
@@ -118,7 +124,10 @@ export function report(value: unknown): Report {
   ) {
     return {
       run_id: value.run_id,
-      manifest: { instrument: value.manifest.instrument },
+      manifest: {
+        instrument: value.manifest.instrument,
+        currency: value.manifest.currency ?? 'EUR',
+      },
       result: {
         gross_pnl: String(value.result.gross_pnl),
         net_pnl: String(value.result.net_pnl),

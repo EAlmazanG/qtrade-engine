@@ -154,3 +154,60 @@ test('associates a server validation error with its parameter field', async () =
   );
   expect(threshold).toHaveAccessibleDescription('Enter a positive decimal');
 });
+
+test('registers a ZIP equity session and displays its report in USD', async () => {
+  const equity = {
+    id: 'b'.repeat(64),
+    instrument: 'AAPL',
+    source_format: 'us-equity-session',
+    candle_count: 210,
+    first_opened_at: '2026-11-27T14:30:00Z',
+    last_closed_at: '2026-11-27T18:00:00Z',
+  };
+  const existing = mockFetch.getMockImplementation();
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (
+      init?.method === 'POST' &&
+      url.includes('source_format=us-equity-session')
+    ) {
+      return { ok: true, json: async () => equity };
+    }
+    const original = await existing?.(url, init);
+    if (url.endsWith('/report')) {
+      const result = await original.json();
+      return {
+        ok: true,
+        json: async () => ({
+          ...result,
+          manifest: { instrument: 'AAPL', currency: 'USD' },
+        }),
+      };
+    }
+    return original;
+  });
+
+  render(<ResearchWorkbench />);
+  await screen.findByRole('textbox', { name: /close threshold/i });
+  fireEvent.change(screen.getByLabelText('File format'), {
+    target: { value: 'us-equity-session' },
+  });
+  fireEvent.change(screen.getByLabelText('Symbol'), {
+    target: { value: 'aapl' },
+  });
+  const upload = screen.getByLabelText('Historical file');
+  fireEvent.change(upload, {
+    target: { files: [new File(['fixture'], 'session.zip')] },
+  });
+  const form = upload.closest('form');
+  if (!form) throw new Error('Missing dataset form');
+  fireEvent.submit(form);
+  expect(
+    await screen.findByRole('textbox', { name: 'Close threshold USD' }),
+  ).toBeVisible();
+  expect(mockFetch).toHaveBeenCalledWith(
+    '/api/research/datasets?instrument=AAPL&source_format=us-equity-session',
+    expect.objectContaining({ method: 'POST' }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
+  expect(await screen.findByText('-16.0603 USD')).toBeVisible();
+});

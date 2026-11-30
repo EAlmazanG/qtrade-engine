@@ -5,7 +5,7 @@ from dataclasses import asdict
 from decimal import DecimalException
 
 from duckdb import DuckDBPyConnection
-from qtrade_research.backtest import encode_json
+from qtrade_research.backtest import EQUITY_FORMAT, encode_json
 from qtrade_research.experiment import ExperimentCancelledError, identify, run_normalized_experiment
 from qtrade_research.experiment_spec import parse_experiment
 from sqlalchemy import select, update
@@ -68,6 +68,8 @@ def process_experiment(
         with sessions() as database:
             run = database.get_one(ExperimentRecord, experiment_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
+            if dataset.source_format == EQUITY_FORMAT:
+                raise ValueError("Unsupported dataset for walk-forward experiments")
             candles = read_dataset(database, dataset, market)
             identity = identify(
                 dataset.sha256,

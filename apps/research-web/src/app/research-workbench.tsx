@@ -26,6 +26,7 @@ export function ResearchWorkbench({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [strategy, setStrategy] = useState<Strategy>();
   const [datasetId, setDatasetId] = useState('');
+  const [format, setFormat] = useState('kraken-ohlcvt');
   const [runId, setRunId] = useState(initialRunId);
   const [pollAttempt, setPollAttempt] = useState(0);
   const [result, setResult] = useState<Report>();
@@ -168,11 +169,15 @@ export function ResearchWorkbench({
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
+    const uploadInput = form.elements.namedItem('file');
+    const file =
+      uploadInput instanceof HTMLInputElement
+        ? uploadInput.files?.[0]
+        : undefined;
+    if (!file?.size) return;
     const values = new FormData(form);
-    const file = values.get('file');
-    if (!(file instanceof File) || !file.size) return;
     const query = new URLSearchParams({
-      instrument: String(values.get('instrument')),
+      instrument: String(values.get('instrument')).trim().toUpperCase(),
       source_format: String(values.get('format')),
     });
     setError('');
@@ -222,6 +227,8 @@ export function ResearchWorkbench({
   }
 
   const selected = catalog.find((item) => item.id === datasetId);
+  const equity = selected?.source_format === 'us-equity-session';
+  const equityUpload = format === 'us-equity-session';
   return (
     <div className="workbench">
       <aside className="controls" aria-label="Backtest configuration">
@@ -229,24 +236,46 @@ export function ResearchWorkbench({
           <h2>Register dataset</h2>
           <div className="field-grid">
             <label>
-              Pair
-              <select name="instrument">
-                <option>BTC/EUR</option>
-                <option>ETH/EUR</option>
-                <option>SOL/EUR</option>
-              </select>
-            </label>
-            <label>
               File format
-              <select name="format">
+              <select
+                name="format"
+                value={format}
+                onChange={(event) => setFormat(event.target.value)}
+              >
                 <option value="kraken-ohlcvt">Kraken archive CSV</option>
                 <option value="kraken-ohlc-rest">Kraken REST JSON</option>
+                <option value="us-equity-session">US equity session ZIP</option>
               </select>
             </label>
+            {equityUpload ? (
+              <label>
+                Symbol
+                <input
+                  name="instrument"
+                  placeholder="AAPL"
+                  maxLength={15}
+                  required
+                />
+              </label>
+            ) : (
+              <label>
+                Pair
+                <select name="instrument">
+                  <option>BTC/EUR</option>
+                  <option>ETH/EUR</option>
+                  <option>SOL/EUR</option>
+                </select>
+              </label>
+            )}
           </div>
           <label>
             Historical file
-            <input name="file" type="file" accept=".csv,.json" required />
+            <input
+              name="file"
+              type="file"
+              accept={equityUpload ? '.zip' : '.csv,.json'}
+              required
+            />
           </label>
           <button disabled={busy}>Register file</button>
         </form>
@@ -290,7 +319,14 @@ export function ResearchWorkbench({
               <div className="field-grid">
                 {strategy.fields.map((field) => (
                   <label key={field.path}>
-                    {field.label} <span>{field.unit}</span>
+                    {field.label}{' '}
+                    <span>
+                      {equity && field.unit === 'EUR'
+                        ? 'USD'
+                        : equity && field.path === 'order_quantity'
+                          ? 'whole shares'
+                          : field.unit}
+                    </span>
                     <input
                       value={inputs[field.path] ?? ''}
                       required

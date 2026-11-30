@@ -3,13 +3,17 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal, DecimalException
 from hashlib import sha256
-from typing import Literal
+from typing import Final, Literal
 
 from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
 from qtrade_engine.backtest import BacktestResult, CloseThreshold, ExecutionCosts, run_backtest
+from qtrade_engine.equity_replay import EquitySession, replay_equity
 
 SCHEMA_VERSION = 1
 MODEL_VERSION = "hourly-next-open-v1"
+EQUITY_FORMAT: Final = "us-equity-session"
+EQUITY_MODEL_VERSION = "us-equity-minute-next-open-v1"
+ResearchSourceFormat = SourceFormat | Literal["us-equity-session"]
 
 
 @dataclass(frozen=True)
@@ -25,12 +29,18 @@ class Manifest:
     model: str
     instrument: str
     dataset_sha256: str
-    source_format: SourceFormat
-    bar_interval_minutes: Literal[60]
+    source_format: ResearchSourceFormat
+    bar_interval_minutes: Literal[1, 60]
     strategy: str
     strategy_version: int
     cost_model_version: int
     parameters: Parameters
+
+
+@dataclass(frozen=True)
+class EquityManifest(Manifest):
+    currency: Literal["USD"] = "USD"
+    availability_policy: Literal["assumed_at_bar_close"] = "assumed_at_bar_close"
 
 
 @dataclass(frozen=True)
@@ -74,11 +84,14 @@ def validate_parameters(value: object) -> Parameters:
 
 
 def run_historical(
-    raw: bytes, instrument: str, source_format: SourceFormat, parameters: Parameters
+    raw: bytes, instrument: str, source_format: ResearchSourceFormat, parameters: Parameters
 ) -> Report:
-    dataset = load_hourly(raw, instrument, source_format)
     manifest = create_manifest(sha256(raw).hexdigest(), instrument, source_format, parameters)
-    return run_normalized(dataset, manifest)
+    if source_format == EQUITY_FORMAT:
+        from qtrade_research.equity_snapshot import load_equity_session
+
+        return run_equity_session(load_equity_session(raw, instrument), manifest)
+    return run_normalized(load_hourly(raw, instrument, source_format), manifest)
 
 
 def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
@@ -102,9 +115,48 @@ def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
     )
 
 
+def run_equity_session(session: EquitySession, manifest: Manifest) -> Report:
+    parameters = manifest.parameters
+    result = replay_equity(
+        (session,),
+        parameters.strategy,
+        parameters.costs,
+        initial_cash=parameters.initial_cash,
+        order_quantity=parameters.order_quantity,
+    )
+    candles = session.candles
+    return Report(
+        SCHEMA_VERSION,
+        identify_run(manifest),
+        manifest,
+        len(candles),
+        candles[0].opened_at,
+        candles[-1].closed_at,
+        0,
+        result,
+    )
+
+
 def create_manifest(
-    dataset_sha256: str, instrument: str, source_format: SourceFormat, parameters: Parameters
+    dataset_sha256: str,
+    instrument: str,
+    source_format: ResearchSourceFormat,
+    parameters: Parameters,
 ) -> Manifest:
+    if source_format == EQUITY_FORMAT:
+        if parameters.order_quantity != parameters.order_quantity.to_integral_value():
+            raise ParameterValidationError("order_quantity", "Enter a whole-share quantity")
+        return EquityManifest(
+            EQUITY_MODEL_VERSION,
+            instrument,
+            dataset_sha256,
+            source_format,
+            1,
+            parameters.strategy.identifier,
+            parameters.strategy.version,
+            parameters.costs.version,
+            parameters,
+        )
     return Manifest(
         MODEL_VERSION,
         instrument,

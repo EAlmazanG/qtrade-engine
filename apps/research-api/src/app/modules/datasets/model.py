@@ -1,4 +1,4 @@
-from qtrade_adapters.kraken import SourceFormat
+from qtrade_research.backtest import ResearchSourceFormat
 from sqlalchemy import ForeignKey, LargeBinary, String
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,7 +50,7 @@ class DatasetRecord(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     sha256: Mapped[str] = mapped_column(String(64))
     instrument: Mapped[str] = mapped_column(String(16))
-    source_format: Mapped[SourceFormat] = mapped_column(String(24))
+    source_format: Mapped[ResearchSourceFormat] = mapped_column(String(24))
     candle_count: Mapped[int]
     first_opened_at: Mapped[str] = mapped_column(String(32))
     last_closed_at: Mapped[str] = mapped_column(String(32))

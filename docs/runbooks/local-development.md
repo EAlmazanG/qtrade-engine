@@ -9,7 +9,7 @@ Configure alternate ports in `.env` using `.env.example`. Keep research inputs a
 
 ## Use the local workspace
 
-Open the workspace at `http://127.0.0.1:3000`. Use **Backtesting** for registered replay datasets and **Experiments** for walk-forward jobs. **Connections** takes Alpaca Paper or Massive market-data credentials. It stores them in the capture service's process memory. Clear them from Connections or restart the capture service. The browser does not persist them in local storage. Downloaded evidence is available as a ZIP with Parquet and its manifest. The current backtester still uses its supported Kraken imports.
+Open the workspace at `http://127.0.0.1:3000`. Use **Backtesting** for registered replay datasets and **Experiments** for walk-forward jobs. **Connections** takes Alpaca Paper or Massive market-data credentials. It stores them in the capture service's process memory. Clear them from Connections or restart the capture service. The browser does not persist them in local storage. Download the ZIP containing Parquet and its manifest to import a complete equity session into Backtesting.
 
 To enable local paper operations, run `make up PAPER=1`. On first use, save the displayed operator token in your password manager. Its hash and the paper configuration stay in the ignored private `var/local-paper` directory. Enter the token on the **Bots** page. The bot starts paused on a clean paper volume. The standalone operations deployment serves the same bot controls with its existing authentication. Configure its identities independently.
 
@@ -39,6 +39,19 @@ The report writes JSON to stdout with strategy and cost versions and a run ID de
 
 The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.
 
+### Replay a US equity session
+
+Download a completed historical session from **Connections**. In **Backtesting**, choose **US equity session ZIP**, enter one symbol in the bundle and upload it. The same ZIP and configuration can run offline from the repository root.
+
+```sh
+PYTHONPATH="$PWD/packages/engine:$PWD/packages/adapters:$PWD/packages/research" \
+  uv run --project apps/research-api --locked python -m qtrade_research \
+  --instrument AAPL --source-format us-equity-session \
+  --data var/session.zip --config tests/fixtures/hourly-backtest-config.json
+```
+
+The import checks the original manifest and Parquet checksum. It requires a minute bar at every opening in the selected symbol's regular session, including shortened sessions. The report uses USD and whole shares. The historical feed has no receipt timestamps, so the model assumes availability at each minute close. A final signal remains pending. Multi-session import with declared corporate actions and equity walk-forward are subsequent research work.
+
 ## Register data for local research jobs
 
 The research API container applies pending SQLite migrations before starting. For a native API process, run `make migrate` with the same `DATABASE_URL` as the API. Register a local file and use its returned dataset ID for job submission.
@@ -50,7 +63,7 @@ curl --fail-with-body --silent --show-error \
   'http://127.0.0.1:8000/api/v1/datasets?instrument=BTC%2FEUR&source_format=kraken-ohlcvt'
 ```
 
-The API validates hourly Kraken archive or saved REST input before storing it. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. New uploads store a private Parquet snapshot and gzip source archive beside SQLite. Dataset read responses contain metadata.
+The API validates hourly Kraken archives, saved REST input and US equity session bundles before storing them. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. Kraken uploads store a private Parquet snapshot and gzip source archive beside SQLite. Equity uploads retain the original checked ZIP in that volume. Dataset read responses contain metadata.
 
 ## Run and reopen a backtest
 

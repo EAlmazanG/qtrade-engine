@@ -245,3 +245,101 @@ async def test_cancelling_queued_and_active_experiments_is_terminal(
     assert process_experiment(sessions)
     assert (await api.get(second)).json()["status"] == "cancelled"
     assert (await api.get(second + "/report")).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_equity_session_report_matches_cli(environment: Environment, tmp_path: Path) -> None:
+    from datetime import UTC, date, datetime, timedelta
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from qtrade_adapters.equities import Observation, Session, parse_minute_bar
+    from qtrade_research.alpaca_evidence import Snapshot, write_snapshot
+
+    api, sessions = environment
+    day = date(2026, 11, 27)
+    opening = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
+    close = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
+    observations = []
+    for index in range(210):
+        stamp = opening + timedelta(minutes=index)
+        price = 100 if index < 2 else 90
+        row = dict(t=stamp.isoformat(), o=price, h=price, l=price, c=price, v=20)
+        observations.append(Observation("AAPL", parse_minute_bar(row), None))
+    folder = tmp_path / "snapshot"
+    write_snapshot(
+        folder,
+        Snapshot(
+            Session(day, opening, close),
+            "sip",
+            "history",
+            ("AAPL",),
+            tuple(observations),
+            close,
+            close,
+        ),
+    )
+    bundle = tmp_path / "session.zip"
+    with ZipFile(bundle, "w") as archive:
+        for name in ("manifest.json", "bars.parquet"):
+            archive.write(folder / name, name)
+
+    params = {"instrument": "AAPL", "source_format": "us-equity-session"}
+    headers = {"Content-Type": "application/octet-stream"}
+    for status in (201, 200):
+        stored = await api.post(
+            "/api/v1/datasets", params=params, headers=headers, content=bundle.read_bytes()
+        )
+        assert stored.status_code == status
+    dataset = stored.json()
+    assert dataset["candle_count"] == 210
+    assert (await api.get("/api/v1/datasets?market=crypto")).json()["items"] == []
+    invalid = BytesIO()
+    with ZipFile(invalid, "w") as archive:
+        archive.writestr("../manifest.json", "{}")
+        archive.write(folder / "bars.parquet", "bars.parquet")
+    assert (
+        await api.post(
+            "/api/v1/datasets", params=params, headers=headers, content=invalid.getvalue()
+        )
+    ).status_code == 422
+
+    configuration = json.loads(CONFIG.read_bytes())
+    payload = {
+        "dataset_id": dataset["id"],
+        "strategy": "close-threshold",
+        "parameters": configuration,
+    }
+    invalid_run = await api.post(
+        RUNS,
+        json={
+            **payload,
+            "parameters": {**configuration, "order_quantity": "1.5"},
+        },
+    )
+    assert invalid_run.status_code == 422
+    assert invalid_run.json()["detail"]["field"] == "order_quantity"
+    queued = await api.post(RUNS, json=payload)
+    assert queued.status_code == 202
+    assert process_next(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research",
+            "--instrument",
+            "AAPL",
+            "--source-format",
+            "us-equity-session",
+            "--data",
+            str(bundle),
+            "--config",
+            str(CONFIG),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    assert report.content == cli.stdout.rstrip(b"\n")
+    assert report.json()["manifest"]["currency"] == "USD"
+    assert report.json()["result"]["fills"][0]["filled_at"] == "2026-11-27T14:31:00+00:00"

@@ -6,13 +6,13 @@ The local facilities use distinct service boundaries. The research worker has no
 
 ## Local backtest workbench
 
-The workbench uploads and selects registered datasets, renders fields from the strategy schema, and follows persisted runs. The server route proxies the research endpoints to the configured internal API origin. The browser stores the run ID in the page URL and loads that report again after a reload. The downloaded JSON preserves the full ledger and decimal strings. The chart uses numeric projections for display.
+The workbench uploads and selects registered datasets, renders fields from the strategy schema, and follows persisted runs. It accepts Kraken histories and US equity session ZIPs. Equity inputs use USD and whole shares, and the report reads its currency from the run manifest. The server route proxies the research endpoints to the configured internal API origin. The browser stores the run ID in the page URL and loads that report again after a reload. The downloaded JSON preserves the full ledger and decimal strings. The chart uses numeric projections for display.
 
 The experiments page configures development batches, follows progress and cancellation, and compares validation results under baseline and stressed costs. It reads versioned reports through the same-origin research proxy. Final evaluation runs outside this interface.
 
 
 ## Connections and paper bots
 
-Connections lets the operator save or clear Alpaca Paper and Massive API credentials for the current capture-service session. It downloads completed regular equity sessions as a Parquet archive with a manifest. The equity capture store is separate from the current backtest registry. The operator can still use the [Keychain launcher](../runbooks/market-data-credentials.md) when onboarding provider credentials outside the web workspace.
+Connections lets the operator save or clear Alpaca Paper and Massive API credentials for the current capture-service session. It downloads completed regular equity sessions as a ZIP with Parquet and a manifest. Upload a downloaded ZIP through Backtesting to register it in the separate research volume. The operator can still use the [Keychain launcher](../runbooks/market-data-credentials.md) when onboarding provider credentials outside the web workspace.
 
 The Bots page shows confirmed runner mode, freshness, net account balances, granular commands and paginated audit events. A command retry after an uncertain response reuses the same command identifier. Live status uses bounded polling that pauses when the document is hidden. See the [local launch guide](../runbooks/local-development.md) and [independent deployment guide](../runbooks/docker-deployment.md).

@@ -17,3 +17,7 @@ The existing dataset and job IDs use the source digest and remain reproducible a
 The catalogue separates assets, instruments, venue listings and observed venue rules. The current adapter supports Kraken spot pairs. Rule observations retain the time, symbol, tick size, lot precision and minimum order values reported by Kraken, with a checksum for the saved response. The observation time specifies when the rules were seen. The exchange's actual effective date may be unknown.
 
 See the [database runbook](../runbooks/database-migrations.md) for migration and recovery.
+
+## US equity session imports
+
+Register one symbol from a historical regular-session ZIP. Keep the provider, feed and session provenance in the original manifest inside the archived ZIP. The registry and run manifest pin the archive checksum. The worker verifies it before replay. The model requires complete minute coverage and records close-time availability as a historical assumption. An equity run uses USD and its own model version. Existing hourly Kraken identifiers and report bytes retain their format.

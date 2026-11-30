@@ -1,6 +1,6 @@
 # Alpaca equity feed verification
 
-Use the local research CLI to collect short sessions and compare IEX with consolidated SIP. This workflow checks feed coverage, candle closes, revisions and threshold signals. It does not submit orders or estimate strategy P&L. Price adjustment, corporate-action accounting and equity replay require their own validation before using these snapshots in the backtest engine.
+Use the local research CLI to collect short sessions and compare IEX with consolidated SIP. This workflow checks feed coverage, candle closes, revisions and threshold signals. It does not submit orders or estimate strategy P&L. Use the [local replay workflow](local-development.md#replay-a-us-equity-session) to backtest a complete historical minute session. The comparison remains the separate check for feed coverage and revisions.
 
 ## Access
 

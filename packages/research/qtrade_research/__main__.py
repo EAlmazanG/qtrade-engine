@@ -6,8 +6,6 @@ from decimal import DecimalException
 from pathlib import Path
 from typing import NoReturn
 
-from qtrade_adapters.kraken import PAIR_KEYS
-
 from qtrade_research.backtest import encode_json, parse_parameters, run_historical
 
 
@@ -18,9 +16,11 @@ class BacktestArguments(argparse.ArgumentParser):
 
 def main() -> int:
     parser = BacktestArguments(description="Run a reproducible local OHLC backtest.")
-    parser.add_argument("--instrument", choices=PAIR_KEYS, required=True)
+    parser.add_argument("--instrument", required=True)
     parser.add_argument(
-        "--source-format", choices=("kraken-ohlcvt", "kraken-ohlc-rest"), required=True
+        "--source-format",
+        choices=("kraken-ohlcvt", "kraken-ohlc-rest", "us-equity-session"),
+        required=True,
     )
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)

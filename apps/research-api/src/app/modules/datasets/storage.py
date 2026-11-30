@@ -12,6 +12,8 @@ from tempfile import NamedTemporaryFile
 import duckdb
 from qtrade_adapters.kraken import INSTRUMENTS, Dataset, load_hourly
 from qtrade_engine.backtest import Candle
+from qtrade_research.backtest import EQUITY_FORMAT
+from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -180,9 +182,32 @@ def publish_snapshot(
     )
 
 
+def publish_equity_bundle(database: Session, dataset_id: str, raw: bytes) -> None:
+    target = _snapshot_folder(database, dataset_id) / "session.zip"
+    if not target.exists():
+        with _publish(target) as staging:
+            staging.write_bytes(raw)
+    if _checksum(target) != sha256(raw).hexdigest():
+        raise ValueError("Archived equity session does not match its identity")
+
+
+def read_equity_bundle(database: Session, source: DatasetRecord) -> bytes:
+    target = _snapshot_folder(database, source.id) / "session.zip"
+    try:
+        with target.open("rb") as stream:
+            raw = stream.read(MAX_BUNDLE_BYTES + 1)
+    except OSError as error:
+        raise ValueError("Archived equity session is unreadable") from error
+    if len(raw) > MAX_BUNDLE_BYTES or sha256(raw).hexdigest() != source.sha256:
+        raise ValueError("Archived equity session does not match its identity")
+    return raw
+
+
 def read_dataset(
     database: Session, source: DatasetRecord, reader: duckdb.DuckDBPyConnection | None = None
 ) -> Dataset:
+    if source.source_format == EQUITY_FORMAT:
+        raise ValueError("Use the equity replay path for this dataset")
     snapshot = database.get(SnapshotRecord, source.id)
     if snapshot is None:
         raw = source.payload

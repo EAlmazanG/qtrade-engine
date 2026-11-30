@@ -156,7 +156,7 @@ def write_snapshot(output: Path, snapshot: Snapshot) -> str:
         return identifier
 
 
-def read_snapshot(folder: Path) -> Snapshot:
+def read_snapshot(folder: Path, *, max_observations: int | None = None) -> Snapshot:
     metadata = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     parquet = folder / "bars.parquet"
     if (
@@ -170,17 +170,33 @@ def read_snapshot(folder: Path) -> Snapshot:
         or any(not isinstance(symbol, str) for symbol in metadata["symbols"])
         or type(metadata.get("reconnects")) is not int
         or type(metadata.get("interrupted")) is not bool
+        or type(metadata.get("observation_count")) is not int
+        or (
+            max_observations is not None
+            and not 0 <= metadata["observation_count"] <= max_observations
+        )
         or digest(parquet) != metadata.get("parquet_sha256")
     ):
         raise ValueError("Invalid Alpaca snapshot manifest or checksum")
     with duckdb.connect(config={"threads": "1"}) as database:
-        rows = database.read_parquet(str(parquet)).order("sequence").fetchall()
+        observations = (
+            database.read_parquet(str(parquet))
+            .project(", ".join(f'"{name}"' for name in COLUMNS))
+            .order("sequence")
+        )
+        if max_observations is not None:
+            observations = observations.limit(max_observations + 1)
+        rows = observations.fetchall()
     if len(rows) != metadata.get("observation_count"):
         raise ValueError("Alpaca snapshot row count differs from its manifest")
-    observations = []
+    decoded = []
     for _, symbol, timestamp, opening, high, low, closing, volume, receipt in rows:
+        if not isinstance(timestamp, datetime) or (
+            receipt is not None and not isinstance(receipt, datetime)
+        ):
+            raise ValueError("Invalid snapshot timestamp columns")
         opened = timestamp.replace(tzinfo=UTC)
-        observations.append(
+        decoded.append(
             Observation(
                 symbol,
                 Candle(
@@ -198,7 +214,7 @@ def read_snapshot(folder: Path) -> Snapshot:
         metadata["feed"],
         metadata["origin"],
         tuple(metadata["symbols"]),
-        tuple(observations),
+        tuple(decoded),
         parse_timestamp(metadata["started_at"]),
         parse_timestamp(metadata["ended_at"]),
         metadata["reconnects"],

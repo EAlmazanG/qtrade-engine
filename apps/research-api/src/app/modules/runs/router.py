@@ -87,14 +87,14 @@ def submit_run(
         raise _error(404, "dataset_not_found", "Dataset not found")
     try:
         parameters = validate_parameters(submission.parameters)
+        manifest = create_manifest(
+            dataset.sha256, dataset.instrument, dataset.source_format, parameters
+        )
     except ParameterValidationError as error:
         raise _error(422, "invalid_parameters", str(error), field=error.field) from error
     except (ValueError, DecimalException) as error:
         raise _error(422, "invalid_parameters", str(error)) from error
 
-    manifest = create_manifest(
-        dataset.sha256, dataset.instrument, dataset.source_format, parameters
-    )
     run_id = identify_run(manifest)
     database.execute(
         insert(RunRecord)

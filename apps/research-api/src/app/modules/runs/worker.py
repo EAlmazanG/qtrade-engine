@@ -8,13 +8,21 @@ from pathlib import Path
 from threading import Event
 
 from duckdb import DuckDBPyConnection
-from qtrade_research.backtest import create_manifest, encode_json, parse_parameters, run_normalized
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    create_manifest,
+    encode_json,
+    parse_parameters,
+    run_equity_session,
+    run_normalized,
+)
+from qtrade_research.equity_snapshot import load_equity_session
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.session import SessionLocal, engine
 from app.modules.datasets.model import DatasetRecord
-from app.modules.datasets.storage import open_market_reader, read_dataset
+from app.modules.datasets.storage import open_market_reader, read_dataset, read_equity_bundle
 from app.modules.experiments.worker import process_experiment, recover_experiments
 from app.modules.runs.model import RunRecord
 
@@ -52,7 +60,6 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
         with sessions() as database:
             run = database.get_one(RunRecord, run_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
-            candles = read_dataset(database, dataset, market)
             manifest = create_manifest(
                 dataset.sha256,
                 dataset.instrument,
@@ -60,8 +67,18 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
                 parse_parameters(run.parameters.encode()),
             )
             stored_manifest = run.manifest
+            if dataset.source_format == EQUITY_FORMAT:
+                raw = read_equity_bundle(database, dataset)
+                candles = None
+            else:
+                candles = read_dataset(database, dataset, market)
+                raw = None
 
-        result = run_normalized(candles, manifest)
+        if raw is not None:
+            result = run_equity_session(load_equity_session(raw, manifest.instrument), manifest)
+        else:
+            assert candles is not None
+            result = run_normalized(candles, manifest)
         if result.run_id == run_id and encode_json(asdict(result.manifest)) == stored_manifest:
             report = encode_json(asdict(result))
         else:
