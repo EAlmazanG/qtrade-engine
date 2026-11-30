@@ -1,4 +1,5 @@
 import csv
+import json
 import logging
 import signal
 from dataclasses import asdict
@@ -28,6 +29,10 @@ from app.modules.experiments.worker import process_experiment, recover_experimen
 from app.modules.runs.model import RunRecord
 
 logger = logging.getLogger(__name__)
+
+
+class InvalidRunManifestError(ValueError):
+    pass
 
 
 def recover_interrupted(sessions: sessionmaker[Session]) -> None:
@@ -61,11 +66,15 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
         with sessions() as database:
             run = database.get_one(RunRecord, run_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
+            stored = json.loads(run.manifest)
+            strategy = stored.get("strategy") if isinstance(stored, dict) else None
+            if strategy not in ("close-threshold", "moving-average"):
+                raise InvalidRunManifestError("Unsupported stored strategy")
             manifest = create_manifest(
                 dataset.sha256,
                 dataset.instrument,
                 dataset.source_format,
-                parse_parameters(run.parameters.encode()),
+                parse_parameters(run.parameters.encode(), strategy),
             )
             stored_manifest = run.manifest
             if (
@@ -91,6 +100,8 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
             report = encode_json(asdict(result))
         else:
             error_code = "run_identity_changed"
+    except (InvalidRunManifestError, json.JSONDecodeError):
+        error_code = "run_identity_changed"
     except (ValueError, DecimalException, csv.Error):
         error_code = "invalid_run_data"
     except Exception:

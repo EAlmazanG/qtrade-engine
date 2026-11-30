@@ -6,8 +6,15 @@ from hashlib import sha256
 from typing import Final, Literal
 
 from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
-from qtrade_engine.backtest import BacktestResult, CloseThreshold, ExecutionCosts, run_backtest
+from qtrade_engine.backtest import (
+    BacktestResult,
+    CloseThreshold,
+    ExecutionCosts,
+    Strategy,
+    run_backtest,
+)
 from qtrade_engine.equity_replay import EquitySession, replay_equity
+from qtrade_engine.moving_average import MAX_AVERAGE_PERIOD, MovingAverage
 
 SCHEMA_VERSION = 1
 MODEL_VERSION = "hourly-next-open-v1"
@@ -15,14 +22,20 @@ EQUITY_FORMAT: Final = "us-equity-session"
 EQUITY_SERIES_FORMAT: Final = "us-equity-series"
 EQUITY_MODEL_VERSION = "us-equity-minute-next-open-v1"
 ResearchSourceFormat = SourceFormat | Literal["us-equity-session", "us-equity-series"]
+StrategyId = Literal["close-threshold", "moving-average"]
 
 
 @dataclass(frozen=True)
 class Parameters:
-    strategy: CloseThreshold
+    strategy: CloseThreshold | MovingAverage
     costs: ExecutionCosts
     initial_cash: Decimal
     order_quantity: Decimal
+
+    def start_strategy(self) -> Strategy:
+        if isinstance(self.strategy, MovingAverage):
+            return self.strategy.start()
+        return self.strategy
 
 
 @dataclass(frozen=True)
@@ -56,21 +69,29 @@ class Report:
     result: BacktestResult
 
 
-def parse_parameters(raw: bytes) -> Parameters:
-    return validate_parameters(json.loads(raw))
+def parse_parameters(raw: bytes, strategy: StrategyId = "close-threshold") -> Parameters:
+    return validate_parameters(json.loads(raw), strategy)
 
 
-def validate_parameters(value: object) -> Parameters:
-    payload = _read_object(
-        value,
-        {"threshold", "initial_cash", "order_quantity", "costs"},
+def validate_parameters(value: object, strategy: StrategyId = "close-threshold") -> Parameters:
+    strategy_keys = (
+        {"fast_period", "slow_period"} if strategy == "moving-average" else {"threshold"}
     )
+    payload = _read_object(value, {"initial_cash", "order_quantity", "costs"} | strategy_keys)
     costs = _read_object(
         payload["costs"], {"commission_bps", "minimum_fee", "spread_bps", "slippage_bps"}
     )
     initial_cash = _number(payload["initial_cash"], "initial_cash", positive=True)
     order_quantity = _number(payload["order_quantity"], "order_quantity", positive=True)
-    threshold = _number(payload["threshold"], "threshold", positive=True)
+    model: CloseThreshold | MovingAverage
+    if strategy == "moving-average":
+        fast = _period(payload["fast_period"], "fast_period")
+        slow = _period(payload["slow_period"], "slow_period")
+        if fast >= slow:
+            raise ParameterValidationError("slow_period", "Slow period must exceed fast period")
+        model = MovingAverage(fast, slow)
+    else:
+        model = CloseThreshold(_number(payload["threshold"], "threshold", positive=True))
     commission = _number(costs["commission_bps"], "costs.commission_bps")
     minimum = _number(costs["minimum_fee"], "costs.minimum_fee")
     spread = _number(costs["spread_bps"], "costs.spread_bps")
@@ -81,7 +102,7 @@ def validate_parameters(value: object) -> Parameters:
         raise ParameterValidationError(
             "costs.spread_bps", "Half-spread plus slippage must be below 10,000 basis points"
         ) from error
-    return Parameters(CloseThreshold(threshold), execution, initial_cash, order_quantity)
+    return Parameters(model, execution, initial_cash, order_quantity)
 
 
 def run_historical(
@@ -97,7 +118,7 @@ def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
     parameters = manifest.parameters
     result = run_backtest(
         dataset.candles,
-        parameters.strategy,
+        parameters.start_strategy(),
         parameters.costs,
         initial_cash=parameters.initial_cash,
         order_quantity=parameters.order_quantity,
@@ -130,7 +151,7 @@ def run_equity_sessions(sessions: tuple[EquitySession, ...], manifest: Manifest)
     parameters = manifest.parameters
     result = replay_equity(
         sessions,
-        parameters.strategy,
+        parameters.start_strategy(),
         parameters.costs,
         initial_cash=parameters.initial_cash,
         order_quantity=parameters.order_quantity,
@@ -221,3 +242,11 @@ def _number(value: object, name: str, *, positive: bool = False) -> Decimal:
         message = "Enter a positive decimal" if positive else "Enter a non-negative decimal"
         raise ParameterValidationError(name, message)
     return number
+
+
+def _period(value: object, field: str) -> int:
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 5:
+        period = int(value)
+        if 1 <= period <= MAX_AVERAGE_PERIOD:
+            return period
+    raise ParameterValidationError(field, f"Enter a whole number from 1 to {MAX_AVERAGE_PERIOD}")

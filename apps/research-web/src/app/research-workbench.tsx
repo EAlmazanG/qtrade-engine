@@ -24,6 +24,9 @@ export function ResearchWorkbench({
 }) {
   const [catalog, setCatalog] = useState<Dataset[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [availableStrategies, setAvailableStrategies] = useState<Strategy[]>(
+    [],
+  );
   const [strategy, setStrategy] = useState<Strategy>();
   const [datasetId, setDatasetId] = useState('');
   const [format, setFormat] = useState('kraken-ohlcvt');
@@ -47,10 +50,12 @@ export function ResearchWorkbench({
     ])
       .then(([saved, schema]) => {
         const page = datasets(saved);
-        const first = strategies(schema)[0];
+        const available = strategies(schema);
+        const first = available[0];
         setCatalog(page.items);
         setNextCursor(page.next_cursor);
         setDatasetId((selected) => selected || page.items[0]?.id || '');
+        setAvailableStrategies(available);
         setStrategy(first);
         setInputs(
           Object.fromEntries(
@@ -315,9 +320,40 @@ export function ResearchWorkbench({
           )}
           {strategy && (
             <>
-              <p className="strategy-name">
-                {strategy.name} <span>v{strategy.version}</span>
-              </p>
+              {availableStrategies.length > 1 ? (
+                <label>
+                  Strategy
+                  <select
+                    value={strategy.id}
+                    onChange={(event) => {
+                      const next = availableStrategies.find(
+                        (item) => item.id === event.target.value,
+                      );
+                      if (!next) return;
+                      setStrategy(next);
+                      setInputs((previous) =>
+                        Object.fromEntries(
+                          next.fields.map((field) => [
+                            field.path,
+                            previous[field.path] ?? field.default,
+                          ]),
+                        ),
+                      );
+                      setFieldError(undefined);
+                    }}
+                  >
+                    {availableStrategies.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} · v{item.version}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p className="strategy-name">
+                  {strategy.name} <span>v{strategy.version}</span>
+                </p>
+              )}
               <div className="field-grid">
                 {strategy.fields.map((field) => (
                   <label key={field.path}>
@@ -332,7 +368,7 @@ export function ResearchWorkbench({
                     <input
                       value={inputs[field.path] ?? ''}
                       required
-                      inputMode="decimal"
+                      inputMode={field.unit === 'bars' ? 'numeric' : 'decimal'}
                       aria-invalid={
                         fieldError?.field === field.path || undefined
                       }

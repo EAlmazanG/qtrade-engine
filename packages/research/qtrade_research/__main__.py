@@ -28,6 +28,9 @@ def main() -> int:
         choices=("kraken-ohlcvt", "kraken-ohlc-rest", EQUITY_FORMAT, EQUITY_SERIES_FORMAT),
         required=True,
     )
+    parser.add_argument(
+        "--strategy", choices=("close-threshold", "moving-average"), default="close-threshold"
+    )
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()
@@ -37,7 +40,7 @@ def main() -> int:
             args.data.read_bytes(),
             args.instrument,
             args.source_format,
-            parse_parameters(args.config.read_bytes()),
+            parse_parameters(args.config.read_bytes(), args.strategy),
         )
     except (OSError, ValueError, DecimalException, csv.Error) as error:
         print(encode_json({"code": "invalid_backtest_input", "error": str(error)}), file=sys.stderr)

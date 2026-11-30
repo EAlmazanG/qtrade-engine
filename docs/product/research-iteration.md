@@ -53,3 +53,9 @@ Resolve the choice of venue and account first. Verify its actual execution and c
 The local [Alpaca workflow](../runbooks/alpaca-market-data.md) captures IEX minute bars and revisions, downloads historical evidence and compares coverage and threshold decisions against SIP over regular US sessions. The real execution and external portal phases remain deferred while research data and strategy validation are developed.
 
 A complete historical US equity minute session can run from a captured ZIP in the local CLI and workbench. A series archive adds a declared calendar and explicit corporate-action input. Synthetic single and multi-session histories verify byte-identical API and CLI reports, including an early close and overnight accounting. Real provider samples and equity walk-forward remain open. See the [local replay workflow](../runbooks/local-development.md#replay-a-us-equity-session).
+
+## Local strategy catalog
+
+The moving average crossover uses a reusable rolling mean and is available for individual backtests in the CLI and workbench. Replay preserves next-open fills and rebases rolling windows when a declared equity split takes effect. Tests check causal decisions, split handling and API and CLI parity.
+
+On arm64 Python 3.12.12, loading and replaying the 2,208-bar observed BTC/EUR quarter with 10 and 30-bar windows took a median of 8.3 ms across five repeats. A 26,280-bar synthetic hourly series took 104.3 ms and peaked at 28.0 MiB of Python allocations in a separate traced run. The timer starts with data bytes in memory and includes CSV parsing and replay. It excludes disk I/O, HTTP, persistence and report serialization. These measurements track software performance.

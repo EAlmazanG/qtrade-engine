@@ -405,3 +405,60 @@ async def test_equity_report_matches_cli(
         assert sale["quantity"] == "4"
         assert output["result"]["cash"] == "998"
         assert output["result"]["net_pnl"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_moving_average_catalog_and_cli_match(
+    environment: Environment, tmp_path: Path
+) -> None:
+    api, sessions = environment
+    payload = await submission(api)
+    catalog = (await api.get("/api/v1/strategies")).json()["items"]
+    strategy = next(entry for entry in catalog if entry["id"] == "moving-average")
+    fields = {field["path"]: field["default"] for field in strategy["fields"]}
+    assert (fields["fast_period"], fields["slow_period"]) == ("10", "30")
+
+    parameters = json.loads(CONFIG.read_bytes())
+    del parameters["threshold"]
+    parameters.update(fast_period="1", slow_period="2")
+    payload.update(strategy="moving-average", parameters=parameters)
+    invalid = await api.post(
+        RUNS,
+        json={
+            **payload,
+            "parameters": {**parameters, "fast_period": "2"},
+        },
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["field"] == "slow_period"
+
+    queued = await api.post(RUNS, json=payload)
+    assert queued.status_code == 202
+    assert process_next(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    config = tmp_path / "moving-average.json"
+    config.write_text(json.dumps(parameters))
+    cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research",
+            "--instrument",
+            "BTC/EUR",
+            "--source-format",
+            "kraken-ohlcvt",
+            "--strategy",
+            "moving-average",
+            "--data",
+            str(DATA),
+            "--config",
+            str(config),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    assert report.content == cli.stdout.rstrip(b"\n")
+    output = report.json()
+    assert output["manifest"]["strategy"] == "moving-average"
+    assert output["manifest"]["parameters"]["strategy"] == {"fast_period": 1, "slow_period": 2}
+    assert output["result"]["pending_signal"]["side"] == "buy"

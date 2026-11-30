@@ -6,6 +6,8 @@ Dataset registration fingerprints the original bytes and binds them to the sourc
 
 The Python engine in `packages/engine` owns strategy and replay semantics. The shared use case in `packages/research` owns parameter validation and report generation. A persistent local worker calls this use case for registered datasets. The CLI provides the reference report for parity testing. See the [research iteration plan](../product/research-iteration.md).
 
+The single-run strategy catalog includes the close threshold and moving average crossover. The run manifest stores the strategy version and its immutable parameters. The worker starts fresh strategy state for every replay. The existing walk-forward and final evaluator continue to use the threshold strategy.
+
 The operations API and runner have separate boundaries. See the [operations API](../../apps/ops-api/AGENTS.md), [runner lifecycle](../../apps/runner/AGENTS.md) and [adapter contracts](../../packages/adapters/AGENTS.md).
 
 The local capture application uses the existing historical market-data adapters. It holds credentials in memory, serves one completed equity session per request and writes evidence to its own volume. The loopback workspace proxies the capture routes. See [ADR 0011](../adr/0011-market-data-credential-boundary.md).

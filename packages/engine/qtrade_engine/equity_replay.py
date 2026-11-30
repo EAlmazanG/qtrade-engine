@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Context, Decimal, localcontext
+from typing import Protocol, runtime_checkable
 
 from qtrade_engine.backtest import (
     BacktestResult,
@@ -22,6 +23,11 @@ class EquitySession:
     candles: tuple[Candle, ...]
     split: Split | None = None
     dividends: tuple[Dividend, ...] = ()
+
+
+@runtime_checkable
+class SplitAwareStrategy(Protocol):
+    def on_split(self, new_shares: int, old_shares: int) -> None: ...
 
 
 def replay_equity(
@@ -69,6 +75,8 @@ def _replay(
             raise ValueError("An equity session requires candles")
         net = net.open_session(session.day, split=session.split, dividends=session.dividends)
         gross = gross.open_session(session.day, split=session.split, dividends=session.dividends)
+        if session.split is not None and isinstance(strategy, SplitAwareStrategy):
+            strategy.on_split(session.split.new_shares, session.split.old_shares)
 
         for index, candle in enumerate(session.candles):
             if previous_close is not None and (

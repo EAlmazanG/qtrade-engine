@@ -84,6 +84,8 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
     if len(candles) < 2 or candles[0].opened_at < closed_at:
         raise ValueError("Final sample must contain at least two bars after the research cutoff")
     parameters = validate_parameters(candidate["parameters"])
+    assert isinstance(parameters.strategy, CloseThreshold)
+    threshold = parameters.strategy.threshold
     data_id = sha256(raw).hexdigest()
     basis = {
         "schema_version": 1,
@@ -96,7 +98,7 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
     stress: list[dict[str, object]] = []
     rules = candidate["rules"]
     with localcontext(Context(prec=34)):
-        strategy = score(window, parameters, parameters.strategy.threshold, base)
+        strategy = score(window, parameters, threshold, base)
         benchmark = score(window, parameters, None, base)
         metrics = strategy.metrics
         accepted = bool(
@@ -108,7 +110,7 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
         )
         for settings in candidate["stress"]:
             scenario = CostScenario(settings["name"], Decimal(settings["multiplier"]))
-            stressed = score(window, parameters, parameters.strategy.threshold, scenario)
+            stressed = score(window, parameters, threshold, scenario)
             baseline = score(window, parameters, None, scenario)
             stress.append(
                 {

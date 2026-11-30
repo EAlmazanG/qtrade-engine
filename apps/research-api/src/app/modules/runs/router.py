@@ -2,19 +2,20 @@ import re
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import DecimalException
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from qtrade_research.backtest import (
     ParameterValidationError,
+    StrategyId,
     create_manifest,
     encode_json,
     identify_run,
     validate_parameters,
 )
-from qtrade_research.strategy_schema import STRATEGY_ID, STRATEGY_VERSION, parameter_fields
+from qtrade_research.strategy_schema import strategy_catalog
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -32,7 +33,7 @@ class RunSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dataset_id: Identifier
-    strategy: Literal["close-threshold"]
+    strategy: StrategyId
     parameters: dict[str, object]
 
 
@@ -66,16 +67,7 @@ def _get_run(run_id: str, database: Session) -> RunRecord:
 
 @router.get("/strategies")
 def list_strategies() -> dict[str, object]:
-    return {
-        "items": [
-            {
-                "id": STRATEGY_ID,
-                "version": STRATEGY_VERSION,
-                "name": "Close threshold",
-                "fields": parameter_fields(),
-            }
-        ]
-    }
+    return {"items": strategy_catalog()}
 
 
 @router.post("/runs", status_code=202, responses={200: {"model": RunView}})
@@ -86,7 +78,7 @@ def submit_run(
     if dataset is None:
         raise _error(404, "dataset_not_found", "Dataset not found")
     try:
-        parameters = validate_parameters(submission.parameters)
+        parameters = validate_parameters(submission.parameters, submission.strategy)
         manifest = create_manifest(
             dataset.sha256, dataset.instrument, dataset.source_format, parameters
         )

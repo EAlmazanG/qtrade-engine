@@ -211,3 +211,63 @@ test('registers a ZIP equity session and displays its report in USD', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
   expect(await screen.findByText('-16.0603 USD')).toBeVisible();
 });
+
+test('switches strategy fields and submits the selected strategy', async () => {
+  const initial = mockFetch.getMockImplementation();
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    const response = await initial?.(url, init);
+    if (!url.endsWith('/strategies')) return response;
+    const catalog = await response.json();
+    return {
+      ok: true,
+      json: async () => ({
+        items: [
+          ...catalog.items,
+          {
+            id: 'moving-average',
+            name: 'Moving average crossover',
+            version: 1,
+            fields: [
+              {
+                path: 'fast_period',
+                label: 'Fast period',
+                unit: 'bars',
+                default: '10',
+              },
+              {
+                path: 'slow_period',
+                label: 'Slow period',
+                unit: 'bars',
+                default: '30',
+              },
+            ],
+          },
+        ],
+      }),
+    };
+  });
+
+  render(<ResearchWorkbench />);
+  const strategy = await screen.findByRole('combobox', { name: 'Strategy' });
+  fireEvent.change(strategy, { target: { value: 'moving-average' } });
+  const fast = screen.getByRole('textbox', { name: 'Fast period bars' });
+  expect(fast).toHaveValue('10');
+  expect(
+    screen.queryByRole('textbox', { name: /close threshold/i }),
+  ).toBeNull();
+  fireEvent.change(fast, { target: { value: '6' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
+  expect(
+    await screen.findByRole('heading', { name: 'Run report' }),
+  ).toBeVisible();
+  expect(mockFetch).toHaveBeenCalledWith(
+    '/api/research/runs',
+    expect.objectContaining({
+      body: JSON.stringify({
+        dataset_id: id,
+        strategy: 'moving-average',
+        parameters: { fast_period: '6', slow_period: '30', costs: {} },
+      }),
+    }),
+  );
+});
