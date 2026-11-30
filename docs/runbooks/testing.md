@@ -17,3 +17,6 @@ Los lotes necesitan pruebas de validación común entre API y CLI, conservación
 Probar en orden replay, shadow con datos en directo, paper y sandbox del proveedor cuando exista. Comparar replay y paper con el mismo estado inicial, versión, reloj, eventos de mercado y eventos de ejecución.
 
 Antes de habilitar órdenes reales, simular timeout tras aceptación, ejecución parcial durante cancelación, mensajes fuera de orden, pérdida de VPS y dos runners concurrentes. Verificar un único escritor por cuenta, deduplicación, límites y reconciliación de saldo y posiciones. Contrastar el diario y las exportaciones con extractos representativos, incluidas comisiones en distintas monedas y actividad externa cuando aplique.
+
+
+Walk-forward fixtures cover bounded work, causal training windows, deterministic ranking, rejected and failed trials, benchmark and stress outcomes, queue recovery and cancellation, and final-period reuse. Run `make engine-test api-test web-test`. The optional operator Docker check exercises an isolated evaluator with only synthetic inputs and a disposable receipt ledger.

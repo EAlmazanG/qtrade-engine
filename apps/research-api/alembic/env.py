@@ -7,6 +7,7 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.settings import get_settings
 from app.modules.datasets.model import DatasetRecord
+from app.modules.experiments.model import ExperimentRecord
 from app.modules.runs.model import RunRecord
 
 config = context.config
@@ -17,7 +18,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = RunRecord.metadata
-assert DatasetRecord.metadata is target_metadata
+assert DatasetRecord.metadata is ExperimentRecord.metadata is target_metadata
 
 
 def run_migrations_offline() -> None:

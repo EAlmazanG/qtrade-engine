@@ -7,3 +7,5 @@ La web de operaciones tiene una imagen propia con una página de estado y una ru
 ## Local backtest workbench
 
 The workbench uploads and selects registered datasets, renders fields from the strategy schema, and follows persisted runs. The server route proxies the research endpoints to the configured internal API origin. The browser stores the run ID in the page URL and loads that report again after a reload. The downloaded JSON preserves the full ledger and decimal strings. The chart uses numeric projections for display.
+
+The experiments page configures development batches, follows progress and cancellation, and compares validation results under baseline and stressed costs. It reads versioned reports through the same-origin research proxy. Final evaluation runs outside this interface.

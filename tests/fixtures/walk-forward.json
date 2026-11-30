@@ -1,0 +1,18 @@
+{
+  "parameters": {
+    "threshold": "100",
+    "initial_cash": "1000",
+    "order_quantity": "2",
+    "costs": {
+      "commission_bps": "50",
+      "minimum_fee": "1",
+      "spread_bps": "10",
+      "slippage_bps": "5"
+    }
+  },
+  "thresholds": ["100", "120", "150"],
+  "windows": {"training_bars": 12, "test_bars": 6, "gap_bars": 0, "warmup_bars": 0},
+  "rules": {"minimum_fills": 2, "maximum_drawdown": "0.20"},
+  "budget": {"max_replays": 100, "max_bar_work": 10000},
+  "stress": [{"name": "double_costs", "multiplier": "2"}]
+}

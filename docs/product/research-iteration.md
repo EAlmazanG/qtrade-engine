@@ -24,6 +24,16 @@ The research workbench can register or select a dataset, render fields from the 
 
 Keep source files and generated results local. Keep the final evaluation dataset outside the research volume and the inputs exposed to the workbench. CI uses synthetic fixtures.
 
-## Next delivery · robust experiments
+## Third iteration · robust experiments
 
-Build parameter batches and walk-forward evaluation around the same single-run use case. Persist the experiment configuration, windows, benchmark and failed trials. Keep the final evaluation sample outside the optimizer's access and verify the restriction before accepting an automated search. Compare run IDs and metrics with the reference implementation before introducing any faster simulation path.
+The CLI and web can submit and inspect bounded walk-forward batches. The worker records progress and cancellations and persists each completed report with all completed, rejected and failed training trials. Each fold compares its training-selected configuration with buy and hold on the same out-of-sample window at baseline and stressed costs. The final evaluator uses a frozen candidate and a separate operator-held receipt ledger. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
+
+The synthetic regression produced four folds and 28 replays with identical CLI and API reports. Altering future prices changes the corresponding validation result while preserving the earlier training trials and selection. The synthetic final window qualifies, and an overlapping evaluation of a retuned candidate is refused by the ledger.
+
+A development run over the previously inspected BTC/EUR quarter used 720 training bars, 168 validation bars, a one-bar gap, 24 warm-up bars, five thresholds and one cost stress. It produced eight folds and 44 replays within a 72-replay upper bound. It returned no qualified candidate under the declared rules. The same arm64 Python 3.12 process took 0.237 seconds for its first run and 0.182 seconds on average across five repeats, peaking at 26.84 MiB across the measurement. Timing covered parsing and simulation and excluded filesystem reads, HTTP, persistence and serialization. This is an application warm-run measurement. The test did not flush the operating system disk cache.
+
+The initial robustness workflow uses the serial engine. The quarterly run does not justify a faster engine or supply a statistical claim about strategy profitability. Deflated Sharpe and probability of backtest overfitting need a suitable experimental design and effective number of trials. Configure a fresh operator-owned final interval before evaluating a real proposal.
+
+## Next delivery · supervised paper operations
+
+Validate hourly feed availability and reconnect behavior with the target venue. Compare paper decisions and fills against the replay reference under the same market and cost assumptions. Establish venue round-trip behavior before connecting any account, and use the [product plan](project-plan.md) for operational recovery and staging acceptance.
