@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.session import SessionLocal, engine
 from app.modules.datasets.model import DatasetRecord
+from app.modules.experiments.worker import process_experiment, recover_experiments
 from app.modules.runs.model import RunRecord
 
 logger = logging.getLogger(__name__)
@@ -106,9 +107,12 @@ def main() -> int:
             raise SystemExit("A research worker already owns this SQLite file") from None
 
         recover_interrupted(SessionLocal)
+        recover_experiments(SessionLocal)
         logger.info("Research worker ready")
         while not shutdown.is_set():
-            if not process_next(SessionLocal):
+            ran_backtest = process_next(SessionLocal)
+            ran_experiment = not shutdown.is_set() and process_experiment(SessionLocal)
+            if not ran_backtest and not ran_experiment:
                 shutdown.wait(0.5)
     return 0
 

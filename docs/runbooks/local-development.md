@@ -49,3 +49,36 @@ Open the research web, register or select a dataset, set the strategy and cost p
 For CLI agents, read the field descriptors from `GET /api/v1/strategies`. Submit JSON to `POST /api/v1/runs` with `dataset_id`, `strategy` (currently `close-threshold`) and `parameters` matching the [CLI configuration](../../tests/fixtures/hourly-backtest-config.json). A queued or running submission returns HTTP 202. A repeat of a terminal run returns HTTP 200. Poll the `Location` URL for state and append `/report` to retrieve the CLI-equivalent document after completion. Failures include an `error_code`. Use `make dev-logs` to inspect worker failures by run ID.
 
 In Compose the worker starts automatically. For a native setup, use the same database URL for both processes, apply migrations, and launch the worker with `make research-worker`.
+
+## Walk-forward experiments
+
+Open **Walk-forward experiments** in the research web. Select a registered development dataset and set the thresholds, window sizes, costs, constraints and budget. Follow or cancel the job from its URL. The report compares the selected strategy with buy and hold per window and cost scenario, and shows each training attempt.
+
+For offline development, run the synthetic fixture from the repository root.
+
+```sh
+export PYTHONPATH=packages/engine:packages/adapters:packages/research
+mkdir -p var/experiments
+python3 -m qtrade_research.experiments run \
+  --instrument BTC/EUR --source-format kraken-ohlcvt \
+  --data tests/fixtures/walk-forward-hourly.csv \
+  --config tests/fixtures/walk-forward.json > var/experiments/report.json
+```
+
+To use the durable worker from an agent, run `python3 -m qtrade_research.experiments queue --help`. Available actions are `submit` with `--dataset-id` and `--config`, `list`, and `status`, `report` or `cancel` with `--id`. Commands target the loopback API. An exact retry returns the existing job. The API uses `POST /api/v1/experiments` with `dataset_id` and `configuration`. Append `/{id}`, `/{id}/report` or `/{id}/cancel` for status, output or cancellation.
+
+For an experiment requested from an agent, write down the hypothesis and allowed development dataset before choosing the grid, objective, costs and replay budget. Keep the report ID, failed trials, benchmark, fold results and stress comparisons in the proposal. Report **no candidate** when the gates fail. The synthetic fixture is for checking behavior. It is not market evidence.
+
+### Operator-only final validation
+
+Freeze a proposal from a trusted completed report. Keep the real final sample and receipt directory under the operator's account outside the research volume, repository and agent sandbox.
+
+```sh
+python3 -m qtrade_research.experiments freeze \
+  --report var/experiments/report.json > var/experiments/frozen-candidate.json
+sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
+  var/experiments/frozen-candidate.json /operator/private/final.csv \
+  kraken-ohlcvt /operator/private/receipts
+```
+
+Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads only the two explicitly mounted inputs and writes only to the receipt directory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. Keep a new interval for any retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).

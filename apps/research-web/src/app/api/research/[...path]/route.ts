@@ -10,8 +10,10 @@ async function forward(request: NextRequest): Promise<Response> {
   const resource = request.nextUrl.pathname.slice('/api/research/'.length);
   const write = request.method === 'POST';
   const allowed = write
-    ? /^(datasets|runs)$/.test(resource)
-    : /^(strategies|datasets|runs|runs\/[a-f0-9]{64}(\/report)?)$/.test(
+    ? /^(datasets|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
+        resource,
+      )
+    : /^(strategies|datasets|runs|experiments|(runs|experiments)\/[a-f0-9]{64}(\/report)?)$/.test(
         resource,
       );
   if (!allowed) return error(404, 'Research endpoint not found');

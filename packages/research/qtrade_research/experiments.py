@@ -1,0 +1,90 @@
+import csv
+import json
+import sqlite3
+import sys
+from dataclasses import asdict
+from decimal import DecimalException
+from pathlib import Path
+
+from qtrade_adapters.kraken import PAIR_KEYS
+
+from qtrade_research.__main__ import BacktestArguments
+from qtrade_research.backtest import encode_json
+from qtrade_research.evaluation_ledger import record_evaluation
+from qtrade_research.experiment import run_experiment
+from qtrade_research.experiment_client import queue_request
+from qtrade_research.experiment_spec import parse_experiment
+from qtrade_research.holdout import evaluate_final, freeze_candidate
+
+
+def main() -> int:
+    parser = BacktestArguments(description="Run and audit a local walk-forward experiment.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    batch = commands.add_parser("run", help="Run a development-only experiment")
+    batch.add_argument("--instrument", choices=PAIR_KEYS, required=True)
+    batch.add_argument("--config", type=Path, required=True)
+    freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
+    freeze.add_argument("--report", type=Path, required=True)
+    evaluate = commands.add_parser("evaluate", help="Run a fixed candidate on the final sample")
+    evaluate.add_argument("--candidate", type=Path, required=True)
+    evaluate.add_argument("--ledger", type=Path, required=True)
+    for command in (batch, evaluate):
+        command.add_argument("--data", type=Path, required=True)
+        command.add_argument(
+            "--source-format", choices=("kraken-ohlcvt", "kraken-ohlc-rest"), required=True
+        )
+    queue = commands.add_parser("queue", help="Manage jobs on the loopback research API")
+    queue.add_argument("--port", type=int, default=8000)
+    actions = queue.add_subparsers(dest="action", required=True)
+    submit = actions.add_parser("submit")
+    submit.add_argument("--dataset-id", required=True)
+    submit.add_argument("--config", type=Path, required=True)
+    actions.add_parser("list")
+    for action in ("status", "report", "cancel"):
+        actions.add_parser(action).add_argument("--id", required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == "run":
+            spec = parse_experiment(json.loads(args.config.read_bytes()))
+            output = asdict(
+                run_experiment(args.data.read_bytes(), args.instrument, args.source_format, spec)
+            )
+        elif args.command == "freeze":
+            output = freeze_candidate(json.loads(args.report.read_bytes()))
+        elif args.command == "evaluate":
+            output = evaluate_final(
+                args.data.read_bytes(), args.source_format, json.loads(args.candidate.read_bytes())
+            )
+            print(record_evaluation(args.ledger, output))
+            return 0
+        else:
+            payload = None
+            if args.action == "submit":
+                payload = encode_json(
+                    {
+                        "dataset_id": args.dataset_id,
+                        "configuration": json.loads(args.config.read_bytes()),
+                    }
+                ).encode()
+            body = queue_request(args.port, args.action, getattr(args, "id", None), payload)
+            sys.stdout.buffer.write(body + b"\n")
+            return 0
+    except (
+        ValueError,
+        OSError,
+        DecimalException,
+        csv.Error,
+        KeyError,
+        TypeError,
+        sqlite3.Error,
+    ) as error:
+        print(
+            encode_json({"code": "invalid_experiment_input", "error": str(error)}), file=sys.stderr
+        )
+        return 2
+    print(encode_json(output))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

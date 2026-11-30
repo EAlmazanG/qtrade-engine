@@ -138,3 +138,108 @@ async def test_catalog_and_parameter_validation_use_shared_contract(
     assert rejected_field.status_code == 422
     assert rejected_field.json()["detail"]["field"] == "costs.spread_bps"
     assert (await api.get(RUNS)).json()["items"] == []
+
+
+async def experiment_submission(api: AsyncClient) -> dict[str, object]:
+    saved = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "BTC/EUR", "source_format": "kraken-ohlcvt"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=(FIXTURES / "walk-forward-hourly.csv").read_bytes(),
+    )
+    assert saved.status_code == 201
+    return {
+        "dataset_id": saved.json()["id"],
+        "configuration": json.loads((FIXTURES / "walk-forward.json").read_bytes()),
+    }
+
+
+@pytest.mark.asyncio
+async def test_persisted_experiment_matches_offline_cli(environment: Environment) -> None:
+    from app.modules.experiments.model import ExperimentRecord
+    from app.modules.experiments.worker import process_experiment, recover_experiments
+
+    api, sessions = environment
+    submission = await experiment_submission(api)
+    path = "/api/v1/experiments"
+    first, duplicate = await asyncio.gather(
+        api.post(path, json=submission), api.post(path, json=submission)
+    )
+    assert first.status_code == duplicate.status_code == 202
+    assert first.json()["id"] == duplicate.json()["id"]
+    location = first.headers["Location"]
+    experiment_id = first.json()["id"]
+    with sessions.begin() as database:
+        database.execute(
+            update(ExperimentRecord)
+            .where(ExperimentRecord.id == experiment_id)
+            .values(status="running", completed_replays=2)
+        )
+    recover_experiments(sessions)
+    restarted = (await api.get(location)).json()
+    assert (restarted["status"], restarted["completed_replays"]) == ("queued", 0)
+    assert process_experiment(sessions)
+    assert not process_experiment(sessions)
+    result = (await api.get(location)).json()
+    assert (result["status"], result["completed_replays"], result["planned_replays"]) == (
+        "completed",
+        28,
+        28,
+    )
+    report = await api.get(location + "/report")
+    cli = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research.experiments",
+            "run",
+            "--data",
+            str(FIXTURES / "walk-forward-hourly.csv"),
+            "--config",
+            str(FIXTURES / "walk-forward.json"),
+            "--instrument",
+            "BTC/EUR",
+            "--source-format",
+            "kraken-ohlcvt",
+        ]
+    )
+    assert report.content == cli.rstrip(b"\n")
+
+
+@pytest.mark.asyncio
+async def test_cancelling_queued_and_active_experiments_is_terminal(
+    environment: Environment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.experiments.model import ExperimentRecord
+    from app.modules.experiments.worker import process_experiment
+
+    api, sessions = environment
+    payload = await experiment_submission(api)
+    path = "/api/v1/experiments"
+    created = await api.post(path, json=payload)
+    job = created.headers["Location"]
+    assert (await api.post(job + "/cancel")).json()["status"] == "cancelled"
+    assert (await api.post(job + "/cancel")).json()["status"] == "cancelled"
+    assert not process_experiment(sessions)
+    assert (await api.get(job + "/report")).status_code == 409
+
+    payload["configuration"]["thresholds"] = ["101", "120"]
+    created = await api.post(path, json=payload)
+    assert created.status_code == 202
+    second = created.headers["Location"]
+
+    def cancel_after_claim(*args, checkpoint) -> None:
+        with sessions.begin() as database:
+            database.execute(
+                update(ExperimentRecord)
+                .where(ExperimentRecord.id == created.json()["id"])
+                .values(status="cancelled")
+            )
+        checkpoint()
+        pytest.fail("cancelled experiment continued")
+
+    monkeypatch.setattr("app.modules.experiments.worker.run_experiment", cancel_after_claim)
+    assert process_experiment(sessions)
+    assert (await api.get(second)).json()["status"] == "cancelled"
+    assert (await api.get(second + "/report")).status_code == 409

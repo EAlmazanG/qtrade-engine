@@ -27,6 +27,16 @@ for name, service in services.items():
     if environment == "research":
         if any(port.get("host_ip") != "127.0.0.1" for port in service.get("ports", [])):
             errors.append(f"{name}: research ports must bind to the loopback address")
+        expected_mounts = (
+            {("volume", "research-data", "/data")}
+            if name in {"research-api", "research-worker"} else set()
+        )
+        mounts = {
+            (mount.get("type"), mount.get("source"), mount.get("target"))
+            for mount in service.get("volumes", [])
+        }
+        if mounts != expected_mounts or service.get("volumes_from"):
+            errors.append(f"{name}: mount only its designated research volume")
         if name == "research-worker":
             if service.get("network_mode") != "none" or service.get("ports"):
                 errors.append("research-worker: run without a network or published ports")

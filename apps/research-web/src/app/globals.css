@@ -224,3 +224,23 @@ td {
 .field-error {
   color: #ffd2ce;
 }
+
+.experiment-config {
+  width: 100%;
+  padding: 8px;
+  color: var(--ink);
+  background: #0e1b1a;
+  border: 1px solid #4a6960;
+  border-radius: 4px;
+  font:
+    12px/1.5 'Courier New',
+    monospace;
+}
+.experiment-link {
+  margin-bottom: 18px;
+}
+.research-header a,
+.experiment-link a {
+  color: var(--accent);
+  text-decoration: underline;
+}

@@ -137,6 +137,7 @@ def run_backtest(
     *,
     initial_cash: Decimal,
     order_quantity: Decimal,
+    warmup: Sequence[Candle] = (),
 ) -> BacktestResult:
     values = (initial_cash, order_quantity)
     if any(not value.is_finite() or value <= 0 for value in values):
@@ -145,6 +146,14 @@ def run_backtest(
         raise ValueError("At least one candle is required")
 
     with localcontext(Context(prec=34)):
+        previous_close = None
+        for candle in warmup:
+            if previous_close is not None and candle.opened_at < previous_close:
+                raise ValueError("Warm-up candles must be ordered and must not overlap")
+            if candle.closed_at > candles[0].opened_at:
+                raise ValueError("Warm-up candles must precede the scored window")
+            strategy.target_position(candle)
+            previous_close = candle.closed_at
         return _replay(candles, strategy, costs, initial_cash, order_quantity)
 
 
