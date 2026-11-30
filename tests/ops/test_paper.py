@@ -108,6 +108,49 @@ class PaperRunnerTest(TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT status FROM orders").fetchone()[0], "filled")
 
+    def test_restart_invalidates_heartbeat_until_first_cycle(self) -> None:
+        quote = self.quote(0)
+        self.command("resume", 1)
+        self.runner.cycle(quote.observed_at, quote)
+        resumed = Runner(self.path, self.config, self.venue)
+        with connect(self.path) as db:
+            state = db.execute("SELECT mode,status,heartbeat FROM bot").fetchone()
+            self.assertEqual(tuple(state), ("running", "starting", None))
+        resumed.cycle(quote.observed_at + timedelta(seconds=1), quote)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM executions").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT status FROM bot").fetchone()[0], "ready")
+
+    def test_partial_fill_never_advances_successful_reconciliation(self) -> None:
+        class PartialVenue(PaperVenue):
+            def balance(self) -> tuple[Decimal, Decimal]:
+                return Decimal("949"), Decimal("0.5")
+
+            def lookup(self, order_id: str) -> Outcome:
+                return Outcome("partial", Decimal("949"), Decimal("0.5"))
+
+        quote = self.quote(0)
+        self.runner.cycle(quote.observed_at, quote)
+        with connect(self.path) as db, db:
+            db.execute(
+                "INSERT INTO orders VALUES ('pending','buy','2','100','1',?,'intent')",
+                (quote.open_time.isoformat(),),
+            )
+        resume = self.command("resume", 1)
+        resumed = Runner(
+            self.path, self.config, PartialVenue(self.venue_path, self.config.initial_cash)
+        )
+        resumed.cycle(quote.observed_at + timedelta(seconds=15), quote)
+        with connect(self.path) as db:
+            state = db.execute("SELECT status,last_reconciled FROM bot").fetchone()
+            self.assertEqual(
+                tuple(state), ("reconciliation_required", quote.observed_at.isoformat())
+            )
+            outcome = db.execute("SELECT outcome FROM commands WHERE id=?", (resume,)).fetchone()
+            self.assertEqual(outcome[0], "reconciliation_required")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM executions").fetchone()[0], 0)
+
     def test_stale_feed_rejects_resume_and_pause_preserves_position(self) -> None:
         first = self.command("resume", 1)
         quote = self.quote(0)

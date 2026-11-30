@@ -29,3 +29,7 @@ Paper operations tests run with `make ops-test`. They exercise closed-candle iso
 - Compare worker reports with offline CLI reports using the same source fingerprint, assumptions, orders and executions.
 - Exercise the prior research schema with queued jobs, backfill twice, and check that a corrupted snapshot fails verification before replay. Test concurrent uploads and exact decimal values.
 - Rebuild the paper execution table from the journal. Compare export rows and verify that an interrupted transaction leaves both records unchanged.
+
+## Paper staging checks
+
+The deterministic Compose check covers authorization, one simulated fill across an abrupt runner exit, stale observations, a release and rollback through one connector, and restoration of both ledgers. The optional live check exercises Kraken connectivity without placing any orders. See the [deployment runbook](docker-deployment.md).
