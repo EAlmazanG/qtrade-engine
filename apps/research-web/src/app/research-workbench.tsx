@@ -227,8 +227,9 @@ export function ResearchWorkbench({
   }
 
   const selected = catalog.find((item) => item.id === datasetId);
-  const equity = selected?.source_format === 'us-equity-session';
-  const equityUpload = format === 'us-equity-session';
+  const equityFormats = ['us-equity-session', 'us-equity-series'];
+  const equity = equityFormats.includes(selected?.source_format ?? '');
+  const equityUpload = equityFormats.includes(format);
   return (
     <div className="workbench">
       <aside className="controls" aria-label="Backtest configuration">
@@ -245,6 +246,7 @@ export function ResearchWorkbench({
                 <option value="kraken-ohlcvt">Kraken archive CSV</option>
                 <option value="kraken-ohlc-rest">Kraken REST JSON</option>
                 <option value="us-equity-session">US equity session ZIP</option>
+                <option value="us-equity-series">US equity series ZIP</option>
               </select>
             </label>
             {equityUpload ? (

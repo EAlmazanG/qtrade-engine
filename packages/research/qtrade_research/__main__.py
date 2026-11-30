@@ -6,7 +6,13 @@ from decimal import DecimalException
 from pathlib import Path
 from typing import NoReturn
 
-from qtrade_research.backtest import encode_json, parse_parameters, run_historical
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    encode_json,
+    parse_parameters,
+    run_historical,
+)
 
 
 class BacktestArguments(argparse.ArgumentParser):
@@ -19,7 +25,7 @@ def main() -> int:
     parser.add_argument("--instrument", required=True)
     parser.add_argument(
         "--source-format",
-        choices=("kraken-ohlcvt", "kraken-ohlc-rest", "us-equity-session"),
+        choices=("kraken-ohlcvt", "kraken-ohlc-rest", EQUITY_FORMAT, EQUITY_SERIES_FORMAT),
         required=True,
     )
     parser.add_argument("--data", type=Path, required=True)

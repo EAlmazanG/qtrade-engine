@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 import duckdb
 from qtrade_adapters.kraken import INSTRUMENTS, Dataset, load_hourly
 from qtrade_engine.backtest import Candle
-from qtrade_research.backtest import EQUITY_FORMAT
+from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT
 from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -206,7 +206,7 @@ def read_equity_bundle(database: Session, source: DatasetRecord) -> bytes:
 def read_dataset(
     database: Session, source: DatasetRecord, reader: duckdb.DuckDBPyConnection | None = None
 ) -> Dataset:
-    if source.source_format == EQUITY_FORMAT:
+    if source.source_format == EQUITY_FORMAT or source.source_format == EQUITY_SERIES_FORMAT:
         raise ValueError("Use the equity replay path for this dataset")
     snapshot = database.get(SnapshotRecord, source.id)
     if snapshot is None:

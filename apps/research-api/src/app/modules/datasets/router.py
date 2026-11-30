@@ -8,8 +8,12 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from qtrade_adapters.kraken import load_hourly
-from qtrade_research.backtest import EQUITY_FORMAT, ResearchSourceFormat
-from qtrade_research.equity_snapshot import load_equity_session
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    ResearchSourceFormat,
+    load_equity_history,
+)
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -78,21 +82,24 @@ def _register(
     database.rollback()
 
     try:
-        if source_format == EQUITY_FORMAT:
-            candles = load_equity_session(payload, instrument).candles
+        if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+            history = load_equity_history(payload, instrument, source_format)
+            count = sum(len(session.candles) for session in history)
+            first, last = history[0].candles[0], history[-1].candles[-1]
         else:
             dataset = load_hourly(payload, instrument, source_format)
-            candles = dataset.candles
+            count = len(dataset.candles)
+            first, last = dataset.candles[0], dataset.candles[-1]
     except (ValueError, OSError, csv.Error) as error:
         message = (
             str(error)
-            if source_format == EQUITY_FORMAT
+            if source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
             else "The file is not valid hourly market data"
         )
         raise _error(422, "invalid_dataset", message) from error
 
     snapshot = None
-    if source_format == EQUITY_FORMAT:
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
         publish_equity_bundle(database, dataset_id, payload)
     else:
         snapshot = publish_snapshot(database, dataset_id, instrument, payload, dataset)
@@ -103,9 +110,9 @@ def _register(
             sha256=digest,
             instrument=instrument,
             source_format=source_format,
-            candle_count=len(candles),
-            first_opened_at=candles[0].opened_at.isoformat(),
-            last_closed_at=candles[-1].closed_at.isoformat(),
+            candle_count=count,
+            first_opened_at=first.opened_at.isoformat(),
+            last_closed_at=last.closed_at.isoformat(),
         )
         .on_conflict_do_nothing(index_elements=[DatasetRecord.id])
         .returning(DatasetRecord.id)
@@ -145,7 +152,9 @@ def list_datasets(
 ) -> DatasetPage:
     statement = select(DatasetRecord).order_by(DatasetRecord.id).limit(limit + 1)
     if market == "crypto":
-        statement = statement.where(DatasetRecord.source_format != EQUITY_FORMAT)
+        statement = statement.where(
+            DatasetRecord.source_format.not_in((EQUITY_FORMAT, EQUITY_SERIES_FORMAT))
+        )
     if after is not None:
         statement = statement.where(DatasetRecord.id > after)
     records = database.scalars(statement).all()

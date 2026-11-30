@@ -50,7 +50,44 @@ PYTHONPATH="$PWD/packages/engine:$PWD/packages/adapters:$PWD/packages/research" 
   --data var/session.zip --config tests/fixtures/hourly-backtest-config.json
 ```
 
-The import checks the original manifest and Parquet checksum. It requires a minute bar at every opening in the selected symbol's regular session, including shortened sessions. The report uses USD and whole shares. The historical feed has no receipt timestamps, so the model assumes availability at each minute close. A final signal remains pending. Multi-session import with declared corporate actions and equity walk-forward are subsequent research work.
+The import checks the original manifest and Parquet checksum. It requires a minute bar at every opening in the selected symbol's regular session, including shortened sessions. The report uses USD and whole shares. The historical feed has no receipt timestamps, so the model assumes availability at each minute close. A final signal remains pending. Equity walk-forward is subsequent research work.
+
+### Replay several US equity sessions
+
+Put each captured ZIP in one directory and name it after its New York market date, such as `2026-11-27.zip`. Prepare a `series.json` manifest using the regular sessions from your calendar source and corporate actions from your chosen reference. The following values illustrate the file format with synthetic events.
+
+```json
+{
+  "schema_version": 1,
+  "symbol": "AAPL",
+  "calendar_source": "Synthetic US regular sessions",
+  "sessions": ["2026-11-27", "2026-11-30"],
+  "corporate_actions": {
+    "source": "Synthetic fixture",
+    "splits": [{"effective_date": "2026-11-30", "new_shares": 2, "old_shares": 1}],
+    "dividends": [
+      {
+        "event_id": "fixture",
+        "ex_date": "2026-11-30",
+        "pay_date": "2026-12-01",
+        "amount_per_share": "1"
+      }
+    ]
+  }
+}
+```
+
+```sh
+export PYTHONPATH="$PWD/packages/engine:$PWD/packages/adapters:$PWD/packages/research"
+uv run --project apps/research-api --locked python -m qtrade_research.equity_series \
+  --instrument AAPL --manifest var/series.json --sessions var/equity-sessions \
+  --output var/equity-series.zip
+uv run --project apps/research-api --locked python -m qtrade_research \
+  --instrument AAPL --source-format us-equity-series \
+  --data var/equity-series.zip --config tests/fixtures/hourly-backtest-config.json
+```
+
+In the workbench, choose **US equity series ZIP** and upload the same file. The archive accepts up to 252 sessions subject to the 16 MiB upload limit. It must contain every declared session and use one provider and feed. Verify the calendar and corporate actions against their references before packing. Provide empty action lists only when the reference confirms there were no applicable events. Positions and pending signals carry into the next declared market session. Splits and dividend entitlements are applied before opening fills. A dividend on a split date uses the post-split share count.
 
 ## Register data for local research jobs
 

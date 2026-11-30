@@ -10,13 +10,14 @@ from threading import Event
 from duckdb import DuckDBPyConnection
 from qtrade_research.backtest import (
     EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
     create_manifest,
     encode_json,
+    load_equity_history,
     parse_parameters,
-    run_equity_session,
+    run_equity_sessions,
     run_normalized,
 )
-from qtrade_research.equity_snapshot import load_equity_session
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -67,15 +68,22 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
                 parse_parameters(run.parameters.encode()),
             )
             stored_manifest = run.manifest
-            if dataset.source_format == EQUITY_FORMAT:
+            if (
+                dataset.source_format == EQUITY_FORMAT
+                or dataset.source_format == EQUITY_SERIES_FORMAT
+            ):
                 raw = read_equity_bundle(database, dataset)
+                source_format = dataset.source_format
                 candles = None
             else:
                 candles = read_dataset(database, dataset, market)
                 raw = None
+                source_format = None
 
-        if raw is not None:
-            result = run_equity_session(load_equity_session(raw, manifest.instrument), manifest)
+        if raw is not None and source_format is not None:
+            result = run_equity_sessions(
+                load_equity_history(raw, manifest.instrument, source_format), manifest
+            )
         else:
             assert candles is not None
             result = run_normalized(candles, manifest)

@@ -12,8 +12,9 @@ from qtrade_engine.equity_replay import EquitySession, replay_equity
 SCHEMA_VERSION = 1
 MODEL_VERSION = "hourly-next-open-v1"
 EQUITY_FORMAT: Final = "us-equity-session"
+EQUITY_SERIES_FORMAT: Final = "us-equity-series"
 EQUITY_MODEL_VERSION = "us-equity-minute-next-open-v1"
-ResearchSourceFormat = SourceFormat | Literal["us-equity-session"]
+ResearchSourceFormat = SourceFormat | Literal["us-equity-session", "us-equity-series"]
 
 
 @dataclass(frozen=True)
@@ -87,10 +88,8 @@ def run_historical(
     raw: bytes, instrument: str, source_format: ResearchSourceFormat, parameters: Parameters
 ) -> Report:
     manifest = create_manifest(sha256(raw).hexdigest(), instrument, source_format, parameters)
-    if source_format == EQUITY_FORMAT:
-        from qtrade_research.equity_snapshot import load_equity_session
-
-        return run_equity_session(load_equity_session(raw, instrument), manifest)
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+        return run_equity_sessions(load_equity_history(raw, instrument, source_format), manifest)
     return run_normalized(load_hourly(raw, instrument, source_format), manifest)
 
 
@@ -115,23 +114,34 @@ def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
     )
 
 
-def run_equity_session(session: EquitySession, manifest: Manifest) -> Report:
+def load_equity_history(
+    raw: bytes, instrument: str, source_format: Literal["us-equity-session", "us-equity-series"]
+) -> tuple[EquitySession, ...]:
+    if source_format == EQUITY_SERIES_FORMAT:
+        from qtrade_research.equity_series import load_equity_series
+
+        return load_equity_series(raw, instrument)
+    from qtrade_research.equity_snapshot import load_equity_session
+
+    return (load_equity_session(raw, instrument),)
+
+
+def run_equity_sessions(sessions: tuple[EquitySession, ...], manifest: Manifest) -> Report:
     parameters = manifest.parameters
     result = replay_equity(
-        (session,),
+        sessions,
         parameters.strategy,
         parameters.costs,
         initial_cash=parameters.initial_cash,
         order_quantity=parameters.order_quantity,
     )
-    candles = session.candles
     return Report(
         SCHEMA_VERSION,
         identify_run(manifest),
         manifest,
-        len(candles),
-        candles[0].opened_at,
-        candles[-1].closed_at,
+        sum(len(session.candles) for session in sessions),
+        sessions[0].candles[0].opened_at,
+        sessions[-1].candles[-1].closed_at,
         0,
         result,
     )
@@ -143,7 +153,7 @@ def create_manifest(
     source_format: ResearchSourceFormat,
     parameters: Parameters,
 ) -> Manifest:
-    if source_format == EQUITY_FORMAT:
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
         if parameters.order_quantity != parameters.order_quantity.to_integral_value():
             raise ParameterValidationError("order_quantity", "Enter a whole-share quantity")
         return EquityManifest(

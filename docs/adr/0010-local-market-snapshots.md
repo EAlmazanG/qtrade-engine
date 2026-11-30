@@ -21,3 +21,5 @@ See the [database runbook](../runbooks/database-migrations.md) for migration and
 ## US equity session imports
 
 Register one symbol from a historical regular-session ZIP. Keep the provider, feed and session provenance in the original manifest inside the archived ZIP. The registry and run manifest pin the archive checksum. The worker verifies it before replay. The model requires complete minute coverage and records close-time availability as a historical assumption. An equity run uses USD and its own model version. Existing hourly Kraken identifiers and report bytes retain their format.
+
+A series ZIP records a declared calendar, corporate-action reference and individual historical session ZIPs. Registration checks that every declared session appears exactly once and that provider and feed stay constant. The same checksum pins the full series. The equity engine carries positions across those sessions and applies declared split and cash dividend events before the first fill of the affected session.

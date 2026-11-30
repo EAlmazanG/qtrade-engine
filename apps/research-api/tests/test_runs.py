@@ -3,11 +3,18 @@ import json
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from qtrade_adapters.equities import Observation, parse_minute_bar
+from qtrade_adapters.equities import Session as EquityCalendarSession
+from qtrade_research.alpaca_evidence import Snapshot, write_snapshot
+from qtrade_research.equity_series import pack_equity_series
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -247,30 +254,22 @@ async def test_cancelling_queued_and_active_experiments_is_terminal(
     assert (await api.get(second + "/report")).status_code == 409
 
 
-@pytest.mark.asyncio
-async def test_equity_session_report_matches_cli(environment: Environment, tmp_path: Path) -> None:
-    from datetime import UTC, date, datetime, timedelta
-    from io import BytesIO
-    from zipfile import ZipFile
-
-    from qtrade_adapters.equities import Observation, Session, parse_minute_bar
-    from qtrade_research.alpaca_evidence import Snapshot, write_snapshot
-
-    api, sessions = environment
-    day = date(2026, 11, 27)
-    opening = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
-    close = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
+def _session_zip(
+    tmp_path: Path, day: date, minutes: int, price: int, final: int
+) -> tuple[Path, Path]:
+    opening = datetime(day.year, day.month, day.day, 14, 30, tzinfo=UTC)
+    close = opening + timedelta(minutes=minutes)
     observations = []
-    for index in range(210):
+    for index in range(minutes):
         stamp = opening + timedelta(minutes=index)
-        price = 100 if index < 2 else 90
-        row = dict(t=stamp.isoformat(), o=price, h=price, l=price, c=price, v=20)
+        value = final if index == minutes - 1 else price
+        row = dict(t=stamp.isoformat(), o=value, h=value, l=value, c=value, v=20)
         observations.append(Observation("AAPL", parse_minute_bar(row), None))
-    folder = tmp_path / "snapshot"
+    folder = tmp_path / day.isoformat()
     write_snapshot(
         folder,
         Snapshot(
-            Session(day, opening, close),
+            EquityCalendarSession(day, opening, close),
             "sip",
             "history",
             ("AAPL",),
@@ -279,32 +278,86 @@ async def test_equity_session_report_matches_cli(environment: Environment, tmp_p
             close,
         ),
     )
-    bundle = tmp_path / "session.zip"
+    bundle = tmp_path / f"{day.isoformat()}.zip"
     with ZipFile(bundle, "w") as archive:
         for name in ("manifest.json", "bars.parquet"):
             archive.write(folder / name, name)
+    return bundle, folder
 
-    params = {"instrument": "AAPL", "source_format": "us-equity-session"}
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("series", [False, True])
+async def test_equity_report_matches_cli(
+    environment: Environment, tmp_path: Path, series: bool
+) -> None:
+    api, sessions = environment
+    bundle, folder = _session_zip(tmp_path, date(2026, 11, 27), 210, 100, 90)
+    source_format = "us-equity-series" if series else "us-equity-session"
     headers = {"Content-Type": "application/octet-stream"}
+    params = {"instrument": "AAPL", "source_format": source_format}
+    configuration = json.loads(CONFIG.read_bytes())
+    if series:
+        _session_zip(tmp_path, date(2026, 11, 30), 390, 50, 50)
+        metadata = {
+            "schema_version": 1,
+            "symbol": "AAPL",
+            "calendar_source": "Synthetic US regular sessions",
+            "sessions": ["2026-11-27", "2026-11-30"],
+            "corporate_actions": {
+                "source": "Synthetic regression fixture",
+                "splits": [{"effective_date": "2026-11-30", "new_shares": 2, "old_shares": 1}],
+                "dividends": [
+                    {
+                        "event_id": "fixture",
+                        "ex_date": "2026-11-30",
+                        "pay_date": "2026-12-01",
+                        "amount_per_share": "1",
+                    }
+                ],
+            },
+        }
+        definition = json.dumps(metadata).encode()
+        raw = pack_equity_series(definition, tmp_path, "AAPL")
+        assert pack_equity_series(definition, tmp_path, "AAPL") == raw
+        bundle = tmp_path / "series.zip"
+        bundle.write_bytes(raw)
+
+        missing = BytesIO()
+        with ZipFile(missing, "w") as archive:
+            archive.writestr("series.json", definition)
+            archive.write(tmp_path / "2026-11-27.zip", "sessions/2026-11-27.zip")
+        rejected = await api.post(
+            "/api/v1/datasets", params=params, headers=headers, content=missing.getvalue()
+        )
+        assert rejected.status_code == 422
+        assert "declared market calendar" in rejected.json()["detail"]["message"]
+
+        configuration["costs"] = {
+            "commission_bps": "0",
+            "minimum_fee": "1",
+            "spread_bps": "0",
+            "slippage_bps": "0",
+        }
+    else:
+        invalid = BytesIO()
+        with ZipFile(invalid, "w") as archive:
+            archive.writestr("../manifest.json", "{}")
+            archive.write(folder / "bars.parquet", "bars.parquet")
+        assert (
+            await api.post(
+                "/api/v1/datasets", params=params, headers=headers, content=invalid.getvalue()
+            )
+        ).status_code == 422
+
     for status in (201, 200):
         stored = await api.post(
             "/api/v1/datasets", params=params, headers=headers, content=bundle.read_bytes()
         )
         assert stored.status_code == status
     dataset = stored.json()
-    assert dataset["candle_count"] == 210
+    assert dataset["candle_count"] == (600 if series else 210)
     assert (await api.get("/api/v1/datasets?market=crypto")).json()["items"] == []
-    invalid = BytesIO()
-    with ZipFile(invalid, "w") as archive:
-        archive.writestr("../manifest.json", "{}")
-        archive.write(folder / "bars.parquet", "bars.parquet")
-    assert (
-        await api.post(
-            "/api/v1/datasets", params=params, headers=headers, content=invalid.getvalue()
-        )
-    ).status_code == 422
 
-    configuration = json.loads(CONFIG.read_bytes())
     payload = {
         "dataset_id": dataset["id"],
         "strategy": "close-threshold",
@@ -323,6 +376,8 @@ async def test_equity_session_report_matches_cli(environment: Environment, tmp_p
     assert queued.status_code == 202
     assert process_next(sessions)
     report = await api.get(queued.headers["Location"] + "/report")
+    config = tmp_path / "run.json"
+    config.write_text(json.dumps(configuration))
     cli = subprocess.run(
         [
             sys.executable,
@@ -331,15 +386,22 @@ async def test_equity_session_report_matches_cli(environment: Environment, tmp_p
             "--instrument",
             "AAPL",
             "--source-format",
-            "us-equity-session",
+            source_format,
             "--data",
             str(bundle),
             "--config",
-            str(CONFIG),
+            str(config),
         ],
         capture_output=True,
         check=True,
     )
     assert report.content == cli.stdout.rstrip(b"\n")
-    assert report.json()["manifest"]["currency"] == "USD"
-    assert report.json()["result"]["fills"][0]["filled_at"] == "2026-11-27T14:31:00+00:00"
+    output = report.json()
+    assert output["manifest"]["currency"] == "USD"
+    assert output["result"]["fills"][0]["filled_at"] == "2026-11-27T14:31:00+00:00"
+    if series:
+        sale = output["result"]["fills"][1]
+        assert sale["filled_at"] == "2026-11-30T14:30:00+00:00"
+        assert sale["quantity"] == "4"
+        assert output["result"]["cash"] == "998"
+        assert output["result"]["net_pnl"] == "2"

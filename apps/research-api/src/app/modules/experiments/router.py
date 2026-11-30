@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from qtrade_research.backtest import EQUITY_FORMAT, encode_json
+from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
 from qtrade_research.experiment import check_budget, digest, identify
 from qtrade_research.experiment_spec import parse_experiment
 from sqlalchemy import select, update
@@ -69,7 +69,7 @@ def submit_experiment(
     dataset = database.get(DatasetRecord, submission.dataset_id)
     if dataset is None:
         raise _error(404, "dataset_not_found", "Dataset not found")
-    if dataset.source_format == EQUITY_FORMAT:
+    if dataset.source_format == EQUITY_FORMAT or dataset.source_format == EQUITY_SERIES_FORMAT:
         raise _error(422, "invalid_experiment", "Equity datasets require a single backtest")
     try:
         spec = parse_experiment(submission.configuration)
