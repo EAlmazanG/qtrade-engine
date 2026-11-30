@@ -28,3 +28,16 @@ For a Kraken hourly archive, pass `--source-format kraken-ohlcvt` and the header
 The report writes JSON to stdout with strategy and cost versions and a run ID derived from the model, exact dataset bytes and parameters. Invalid arguments, datasets or configurations exit with code 2 and a JSON diagnostic on stderr. Returns and drawdown are ratios. Equity marks open positions at each candle close, and drawdown is measured over those marks and starting equity. Gross P&L marks the same fills at their reference prices before fees. Net P&L uses adjusted fills and commissions. A final signal remains pending when no following candle exists. Exchange-specific lot sizes, latency, price increments, and fee rounding require a later execution model.
 
 The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.
+
+## Register data for local research jobs
+
+The research API container applies pending SQLite migrations before starting. For a native API process, run `make api-migrate` with the same `DATABASE_URL` as the API. Register a local file and keep its returned dataset ID for job submission in the next delivery.
+
+```sh
+curl --fail-with-body --silent --show-error \
+  -H 'Content-Type: application/octet-stream' \
+  --data-binary @tests/fixtures/hourly-backtest.csv \
+  'http://127.0.0.1:8000/api/v1/datasets?instrument=BTC%2FEUR&source_format=kraken-ohlcvt'
+```
+
+The API validates hourly Kraken archive or saved REST input before storing it. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. Raw files stay in the local SQLite volume and are omitted from read responses.
