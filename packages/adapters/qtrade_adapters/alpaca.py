@@ -174,7 +174,11 @@ def capture_iex(
         while clock() < deadline:
             try:
                 with connect(
-                    IEX_URL, additional_headers=headers, open_timeout=10, close_timeout=2
+                    IEX_URL,
+                    additional_headers=headers,
+                    proxy=None,
+                    open_timeout=10,
+                    close_timeout=2,
                 ) as ws:
                     _subscribe(ws, symbols)
                     while (remaining := (deadline - clock()).total_seconds()) > 0:

@@ -1,5 +1,4 @@
 import argparse
-import os
 import sys
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
@@ -14,39 +13,35 @@ from qtrade_adapters.massive import historical_sip
 
 from qtrade_research.alpaca_evidence import Snapshot, compare, digest, read_snapshot, write_snapshot
 from qtrade_research.backtest import encode_json
+from qtrade_research.market_credentials import environment_credentials, read_credentials
 
 INTERVALS: dict[str, Literal[15, 60, "day"]] = {"15m": 15, "1h": 60, "1d": "day"}
 
 
-def _headers() -> dict[str, str]:
-    key = os.environ.get("APCA_API_KEY_ID")
-    secret = os.environ.get("APCA_API_SECRET_KEY")
-    if not key or not secret:
-        raise AlpacaError("Set APCA_API_KEY_ID and APCA_API_SECRET_KEY locally")
-    return {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}
-
-
 def _snapshot(arguments: argparse.Namespace) -> dict[str, object]:
     symbols = validate_symbols(arguments.symbols)
-    credentials = _headers()
-    with httpx.Client(headers=credentials, timeout=15, follow_redirects=False) as client:
+    needs_massive = arguments.command == "history" and arguments.provider == "massive"
+    if needs_massive and arguments.feed != "sip":
+        raise ValueError("Use --feed sip with --provider massive")
+    credentials = (
+        read_credentials(sys.stdin.buffer, massive=needs_massive)
+        if arguments.credentials_stdin
+        else environment_credentials(massive=needs_massive)
+    )
+    alpaca_headers = credentials.alpaca_headers()
+    with httpx.Client(headers=alpaca_headers, timeout=15, trust_env=False) as client:
         session = get_session(client, arguments.date)
         if arguments.command == "history":
             started = datetime.now(UTC)
             if started < session.closes_at:
                 raise AlpacaError("Download historical evidence after the regular session closes")
-            if arguments.provider == "massive":
-                if arguments.feed != "sip":
-                    raise ValueError("Use --feed sip with --provider massive")
+            if needs_massive:
                 if started.astimezone(MARKET_ZONE).date() <= session.day:
                     raise ValueError(
                         "Massive Basic history is available after midnight New York time"
                     )
-                key = os.environ.get("MASSIVE_API_KEY")
-                if not key:
-                    raise ValueError("Set MASSIVE_API_KEY locally")
                 with httpx.Client(
-                    headers={"Authorization": "Bearer " + key}, timeout=15, follow_redirects=False
+                    headers=credentials.massive_headers(), timeout=15, trust_env=False
                 ) as massive:
                     bars = historical_sip(massive, session, symbols)
             else:
@@ -62,7 +57,7 @@ def _snapshot(arguments: argparse.Namespace) -> dict[str, object]:
                 provider=arguments.provider,
             )
         else:
-            capture = capture_iex(session, symbols, credentials)
+            capture = capture_iex(session, symbols, alpaca_headers)
             snapshot = Snapshot(
                 session,
                 "iex",
@@ -130,6 +125,7 @@ def main() -> int:
         command.add_argument("--date", type=date.fromisoformat, required=True)
         command.add_argument("--symbols", nargs="+", required=True)
         command.add_argument("--output", type=Path, required=True)
+        command.add_argument("--credentials-stdin", action="store_true", help=argparse.SUPPRESS)
     comparison = commands.add_parser("compare", help="Compare IEX with a historical SIP snapshot")
     comparison.add_argument("--iex", type=Path, required=True)
     comparison.add_argument("--sip", type=Path, required=True)
@@ -141,7 +137,9 @@ def main() -> int:
     try:
         report = _compare(arguments) if arguments.command == "compare" else _snapshot(arguments)
     except httpx.RequestError:
-        print(encode_json({"error": "Alpaca request failed without a response"}), file=sys.stderr)
+        print(
+            encode_json({"error": "Market-data request failed without a response"}), file=sys.stderr
+        )
         return 2
     except (OSError, ValueError, KeyError, TypeError, DecimalException, duckdb.Error) as error:
         print(encode_json({"error": str(error)}), file=sys.stderr)
