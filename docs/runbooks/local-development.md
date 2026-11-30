@@ -31,7 +31,7 @@ The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qt
 
 ## Register data for local research jobs
 
-The research API container applies pending SQLite migrations before starting. For a native API process, run `make api-migrate` with the same `DATABASE_URL` as the API. Register a local file and keep its returned dataset ID for job submission in the next delivery.
+The research API container applies pending SQLite migrations before starting. For a native API process, run `make api-migrate` with the same `DATABASE_URL` as the API. Register a local file and use its returned dataset ID for job submission.
 
 ```sh
 curl --fail-with-body --silent --show-error \
@@ -41,3 +41,11 @@ curl --fail-with-body --silent --show-error \
 ```
 
 The API validates hourly Kraken archive or saved REST input before storing it. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. Raw files stay in the local SQLite volume and are omitted from read responses.
+
+## Run and reopen a backtest
+
+Open the research web, register or select a dataset, set the strategy and cost parameters, and run the backtest. The URL gains a run ID. Bookmark or reload that URL to recover the persisted report. The web shows net return, drawdown, costs, equity and executions. **Download JSON** preserves the full report.
+
+For CLI agents, read the field descriptors from `GET /api/v1/strategies`. Submit JSON to `POST /api/v1/runs` with `dataset_id`, `strategy` (currently `close-threshold`) and `parameters` matching the [CLI configuration](../../tests/fixtures/hourly-backtest-config.json). A queued or running submission returns HTTP 202. A repeat of a terminal run returns HTTP 200. Poll the `Location` URL for state and append `/report` to retrieve the CLI-equivalent document after completion. Failures include an `error_code`. Use `make dev-logs` to inspect worker failures by run ID.
+
+In Compose the worker starts automatically. For a native setup, use the same database URL for both processes, apply migrations, and launch the worker with `make research-worker`.

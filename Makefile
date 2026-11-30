@@ -12,7 +12,7 @@ VALIDATION_IMAGE = example.invalid/qtrade/ops-web@sha256:0123456789abcdef0123456
 .PHONY: help doctor setup hooks-install hooks-run docs-check docs-suggest quick-check \
 	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs \
 	lint format typecheck test ci api-lint api-format api-typecheck api-test api-migrate \
-	web-lint web-format web-typecheck web-test engine-test reference research-backtest
+	web-lint web-format web-typecheck web-test engine-test reference research-backtest research-worker
 
 help:
 	@echo "qtrade-engine"
@@ -117,6 +117,9 @@ web-typecheck:
 
 web-test:
 	@$(WEB) test -- --runInBand
+
+research-worker:
+	@$(PY_API) python -m app.modules.runs.worker
 
 engine-test:
 	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) -m unittest discover -s tests

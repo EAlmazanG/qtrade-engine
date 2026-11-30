@@ -1,0 +1,202 @@
+export type Dataset = {
+  id: string;
+  instrument: string;
+  candle_count: number;
+  first_opened_at: string;
+  last_closed_at: string;
+};
+export type Field = {
+  path: string;
+  label: string;
+  unit: string;
+  default: string;
+};
+export type Strategy = {
+  id: string;
+  name: string;
+  version: number;
+  fields: Field[];
+};
+export type Run = {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  error_code: string | null;
+};
+export type Equity = { closed_at: string; net_equity: string };
+export type Fill = {
+  filled_at: string;
+  signal: { side: 'buy' | 'sell'; available_at: string };
+  price: string;
+  reference_price: string;
+  quantity: string;
+  commission: string;
+  cash_after: string;
+};
+export type Report = {
+  run_id: string;
+  manifest: { instrument: string };
+  result: {
+    gross_pnl: string;
+    net_pnl: string;
+    total_cost: string;
+    net_return: string;
+    max_drawdown: string;
+    equity_curve: Equity[];
+    fills: Fill[];
+  };
+};
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function strings(value: Record<string, unknown>, keys: string[]) {
+  return keys.every((key) => typeof value[key] === 'string');
+}
+
+function dataset(value: unknown): value is Dataset {
+  return (
+    record(value) &&
+    strings(value, ['id', 'instrument', 'first_opened_at', 'last_closed_at']) &&
+    typeof value.candle_count === 'number'
+  );
+}
+
+function field(value: unknown): value is Field {
+  return record(value) && strings(value, ['path', 'label', 'unit', 'default']);
+}
+
+function strategy(value: unknown): value is Strategy {
+  return (
+    record(value) &&
+    strings(value, ['id', 'name']) &&
+    typeof value.version === 'number' &&
+    Array.isArray(value.fields) &&
+    value.fields.every(field)
+  );
+}
+
+function fill(value: unknown): value is Fill {
+  return (
+    record(value) &&
+    strings(value, [
+      'filled_at',
+      'price',
+      'reference_price',
+      'quantity',
+      'commission',
+      'cash_after',
+    ]) &&
+    record(value.signal) &&
+    (value.signal.side === 'buy' || value.signal.side === 'sell') &&
+    typeof value.signal.available_at === 'string'
+  );
+}
+
+function equity(value: unknown): value is Equity {
+  return record(value) && strings(value, ['closed_at', 'net_equity']);
+}
+
+export function report(value: unknown): Report {
+  if (
+    record(value) &&
+    typeof value.run_id === 'string' &&
+    record(value.manifest) &&
+    typeof value.manifest.instrument === 'string' &&
+    record(value.result) &&
+    strings(value.result, [
+      'gross_pnl',
+      'net_pnl',
+      'total_cost',
+      'net_return',
+      'max_drawdown',
+    ]) &&
+    Array.isArray(value.result.fills) &&
+    value.result.fills.every(fill) &&
+    Array.isArray(value.result.equity_curve) &&
+    value.result.equity_curve.every(equity)
+  ) {
+    return {
+      run_id: value.run_id,
+      manifest: { instrument: value.manifest.instrument },
+      result: {
+        gross_pnl: String(value.result.gross_pnl),
+        net_pnl: String(value.result.net_pnl),
+        total_cost: String(value.result.total_cost),
+        net_return: String(value.result.net_return),
+        max_drawdown: String(value.result.max_drawdown),
+        fills: value.result.fills,
+        equity_curve: value.result.equity_curve,
+      },
+    };
+  }
+  throw new Error('The API returned an invalid report');
+}
+
+export function run(value: unknown): Run {
+  if (
+    record(value) &&
+    typeof value.id === 'string' &&
+    (value.status === 'queued' ||
+      value.status === 'running' ||
+      value.status === 'completed' ||
+      value.status === 'failed') &&
+    (value.error_code === null || typeof value.error_code === 'string')
+  ) {
+    return { id: value.id, status: value.status, error_code: value.error_code };
+  }
+  throw new Error('The API returned an invalid run');
+}
+
+export function datasets(value: unknown): {
+  items: Dataset[];
+  next_cursor: string | null;
+} {
+  if (
+    record(value) &&
+    Array.isArray(value.items) &&
+    value.items.every(dataset) &&
+    (value.next_cursor === null || typeof value.next_cursor === 'string')
+  ) {
+    return { items: value.items, next_cursor: value.next_cursor };
+  }
+  throw new Error('The API returned an invalid dataset catalog');
+}
+
+export function strategies(value: unknown): Strategy[] {
+  if (
+    record(value) &&
+    Array.isArray(value.items) &&
+    value.items.every(strategy)
+  )
+    return value.items;
+  throw new Error('The API returned an invalid strategy catalog');
+}
+
+export class ResearchRequestError extends Error {
+  constructor(
+    message: string,
+    readonly field?: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function request(
+  path: string,
+  options?: RequestInit,
+): Promise<unknown> {
+  const response = await fetch('/api/research/' + path, options);
+  const value: unknown = await response.json();
+  if (response.ok) return value;
+  if (
+    record(value) &&
+    record(value.detail) &&
+    typeof value.detail.message === 'string'
+  ) {
+    const field =
+      typeof value.detail.field === 'string' ? value.detail.field : undefined;
+    throw new ResearchRequestError(value.detail.message, field);
+  }
+  throw new Error(`Research request failed (${response.status})`);
+}

@@ -17,7 +17,7 @@ except json.JSONDecodeError as error:
 services = config["services"]
 errors = []
 
-expected = {"research-api", "research-web"} if environment == "research" else {"ops-web"}
+expected = {"research-api", "research-web", "research-worker"} if environment == "research" else {"ops-web"}
 if set(services) != expected:
     errors.append(f"{environment}: expected services {sorted(expected)}")
 
@@ -27,6 +27,11 @@ for name, service in services.items():
     if environment == "research":
         if any(port.get("host_ip") != "127.0.0.1" for port in service.get("ports", [])):
             errors.append(f"{name}: research ports must bind to the loopback address")
+        if name == "research-worker":
+            if service.get("network_mode") != "none" or service.get("ports"):
+                errors.append("research-worker: run without a network or published ports")
+            if service.get("depends_on", {}).get("research-api", {}).get("condition") != "service_healthy":
+                errors.append("research-worker: wait for the research API migration")
         continue
 
     if service.get("ports") or "build" in service:

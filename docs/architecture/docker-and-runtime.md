@@ -8,3 +8,7 @@
 El entorno local guarda datos descargados y artefactos fuera de Git y de las imágenes. La configuración de operaciones se pasa por servicio. El despliegue usa un nombre de proyecto y una red distintos por entorno. El gateway de entrada es el único componente de qtrade-engine en esa red. La futura API operativa, su base y el runner usarán una red de aplicación propia. El acceso hacia proveedores se limita al componente que lo necesita.
 
 El frontend operativo actual es estático. La publicación de superficies privadas o de mutación requiere autorización de origen verificada, según el [runbook de despliegue](../runbooks/docker-deployment.md).
+
+## Local backtest worker
+
+The research worker uses the same build as the research API and joins the local SQLite volume. It starts after the API migrates the database and becomes healthy. Compose gives the worker no network and no published ports. The research web reaches the API on the Compose network. Both exposed research ports remain loopback-only. See [run durability](../adr/0007-durable-local-research-runs.md).
