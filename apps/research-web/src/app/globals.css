@@ -244,3 +244,165 @@ td {
   color: var(--accent);
   text-decoration: underline;
 }
+
+.workspace-header {
+  background: #10191a;
+  border-bottom: 1px solid #304248;
+}
+.workspace-header-inner {
+  width: min(1510px, 100%);
+  min-height: 65px;
+  margin: auto;
+  padding-inline: clamp(18px, 4vw, 55px);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: clamp(18px, 5vw, 72px);
+}
+.workspace-wordmark {
+  font:
+    600 14px 'SFMono-Regular',
+    Consolas,
+    monospace;
+  white-space: nowrap;
+}
+.workspace-wordmark span {
+  color: #b7ee94;
+}
+.workspace-nav {
+  display: flex;
+  height: 100%;
+  gap: clamp(9px, 2vw, 28px);
+}
+.workspace-nav a {
+  display: flex;
+  align-items: center;
+  padding-inline: 5px;
+  min-height: 48px;
+  color: #b9c9c4;
+  font-size: 13px;
+  font-weight: 650;
+  border-bottom: 2px solid transparent;
+}
+.workspace-nav a[aria-current='page'] {
+  color: #c8f7af;
+  border-color: #b7ee94;
+}
+.workspace-nav a:hover {
+  color: white;
+}
+.workspace-local {
+  color: #abbeb5;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.research {
+  padding-top: clamp(26px, 4vw, 50px);
+}
+.research-header h1 {
+  font-size: clamp(38px, 6vw, 61px);
+  margin: 0 0 10px;
+}
+.research-header .workspace-description {
+  color: #abbeb5;
+  font:
+    400 14px/1.5 'Avenir Next',
+    'Trebuchet MS',
+    sans-serif;
+}
+.connections-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 0.75fr);
+  align-items: start;
+  gap: 18px;
+  max-width: 1150px;
+}
+.connection-list {
+  display: grid;
+  gap: 12px;
+}
+.connection-card {
+  padding: clamp(16px, 3vw, 23px);
+  background: #162224;
+  border: 1px solid #34494c;
+  border-radius: 12px;
+}
+.connection-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 10px;
+  margin-bottom: 15px;
+  flex-wrap: wrap;
+}
+.connection-heading p,
+.connection-note {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+.connection-card form {
+  display: grid;
+  gap: 12px;
+}
+.connection-card input,
+.connection-card select,
+.connection-card button {
+  min-height: 42px;
+  border-radius: 6px;
+}
+.connection-state {
+  padding: 3px 8px;
+  border: 1px solid #486365;
+  border-radius: 20px;
+  font-size: 11px;
+  color: #cad7d6;
+}
+.connection-state.active {
+  border-color: #5c835b;
+  background: #243927;
+  color: #c9efbc;
+}
+.connection-actions {
+  display: flex;
+  gap: 8px;
+}
+.connection-feedback {
+  grid-column: 1 / -1;
+}
+.evidence-result {
+  display: grid;
+  gap: 8px;
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid #34494c;
+}
+.evidence-result a {
+  text-decoration: underline;
+  color: #c8f7af;
+}
+.evidence-result code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .workspace-header-inner {
+    grid-template-columns: 1fr auto;
+    gap: 0 9px;
+    padding-top: 13px;
+  }
+  .workspace-nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    gap: 11px;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .workspace-nav a {
+    white-space: nowrap;
+  }
+  .connections-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

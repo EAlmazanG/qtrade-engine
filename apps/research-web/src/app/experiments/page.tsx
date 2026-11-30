@@ -1,5 +1,3 @@
-import Link from 'next/link';
-
 import { ExperimentWorkbench } from './workbench';
 
 export default async function ExperimentsPage({
@@ -15,8 +13,10 @@ export default async function ExperimentsPage({
   return (
     <main className="research">
       <header className="research-header">
-        <Link href="/">Research workbench</Link>
         <h1>Walk-forward experiments</h1>
+        <p className="workspace-description">
+          Compare candidates across successive training and validation windows.
+        </p>
       </header>
       <ExperimentWorkbench initialId={initialId} />
     </main>

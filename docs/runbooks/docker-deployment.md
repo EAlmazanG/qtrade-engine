@@ -30,9 +30,9 @@ An operator submits JSON to `commands` with an opaque 64-character lowercase hex
 
 ## Reproduce a local staging check
 
-Run `make ops-stage-check` with a local Docker socket. It builds two releases, starts the web gateway and authorized API, and uses a separate connector on an isolated ingress network. A synthetic runner process exits after the private ledger accepts a fill and before the operational journal acknowledges it. The next process reconciles the same order. The check compares the signal, intent, fill, balance and CSV, verifies stale-feed behavior, swaps both image tags behind the same URL, rolls back and restores both databases into fresh volumes.
+Run `make stage` with a local Docker socket. It builds two releases, starts the web gateway and authorized API, and uses a separate connector on an isolated ingress network. A synthetic runner process exits after the private ledger accepts a fill and before the operational journal acknowledges it. The next process reconciles the same order. The check compares the signal, intent, fill, balance and CSV, verifies stale-feed behavior, swaps both image tags behind the same URL, rolls back and restores both databases into fresh volumes.
 
-Run `make ops-stage-live-check` to start the standard runner against Kraken's public feed, disconnect its network and confirm recovery. The live check keeps the disposable account paused. It needs public feed availability and is separate from deterministic CI.
+Run `make stage LIVE=1` to start the standard runner against Kraken's public feed, disconnect its network and confirm recovery. The live check keeps the disposable account paused. It needs public feed availability and is separate from deterministic CI.
 
 For an interactive staging check, follow the steps below.
 

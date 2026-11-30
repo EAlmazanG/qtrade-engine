@@ -1,8 +1,8 @@
 # Pruebas y criterios de avance
 
-`make ci` valida documentación, Compose, lint, tipos y suites de investigación y replay. GitHub CI también audita dependencias runtime y valida la imagen operativa. `make engine-test` comprueba el saldo calculado a mano, la repetibilidad, el orden temporal y la ausencia de influencia de velas posteriores sobre las primeras ejecuciones. `make reference` emite el caso en JSON.
+`make ci` checks documentation, Compose, lint, types and all test suites. GitHub CI also audits runtime dependencies and verifies the standalone operations image. `make test SCOPE=core` covers the reference and operations ledgers, deterministic replay and independence from future candles.
 
-`make research-backtest` runs the hourly fixture through the research CLI. The [local development runbook](local-development.md) documents the same path for a saved market data snapshot.
+`make demo` runs the hourly fixture through the research CLI. The [local development runbook](local-development.md) documents the same path for a saved market data snapshot.
 
 ## Investigación y optimización
 
@@ -19,10 +19,10 @@ Probar en orden replay, shadow con datos en directo, paper y sandbox del proveed
 Antes de habilitar órdenes reales, simular timeout tras aceptación, ejecución parcial durante cancelación, mensajes fuera de orden, pérdida de VPS y dos runners concurrentes. Verificar un único escritor por cuenta, deduplicación, límites y reconciliación de saldo y posiciones. Contrastar el diario y las exportaciones con extractos representativos, incluidas comisiones en distintas monedas y actividad externa cuando aplique.
 
 
-Walk-forward fixtures cover bounded work, causal training windows, deterministic ranking, rejected and failed trials, benchmark and stress outcomes, queue recovery and cancellation, and final-period reuse. Run `make engine-test api-test web-test`. The optional operator Docker check exercises an isolated evaluator with only synthetic inputs and a disposable receipt ledger.
+Walk-forward fixtures cover bounded work, causal training windows, deterministic ranking, rejected and failed trials, benchmark and stress outcomes, queue recovery and cancellation, and final-period reuse. Run `make test`. The optional operator Docker check exercises an isolated evaluator with only synthetic inputs and a disposable receipt ledger.
 
 
-Paper operations tests run with `make ops-test`. They exercise closed-candle isolation, reference ledger parity, lost acknowledgements, replay deduplication, stale feed and gap handling, risk limits, granular commands and signed Access assertions. The suite opens an ephemeral loopback port for HTTP tests. The deployment runbook describes the separate local ingress, backup and rollback checks.
+Paper operations tests run with `make test SCOPE=core`. They exercise closed-candle isolation, reference ledger parity, lost acknowledgements, replay deduplication, stale feed and gap handling, risk limits, granular commands and signed Access assertions. The suite opens an ephemeral loopback port for HTTP tests. The deployment runbook describes the separate local ingress, backup and rollback checks.
 
 ## Storage verification
 
@@ -33,3 +33,7 @@ Paper operations tests run with `make ops-test`. They exercise closed-candle iso
 ## Paper staging checks
 
 The deterministic Compose check covers authorization, one simulated fill across an abrupt runner exit, stale observations, a release and rollback through one connector, and restoration of both ledgers. The optional live check exercises Kraken connectivity without placing any orders. See the [deployment runbook](docker-deployment.md).
+
+## Equity accounting
+
+The offline equity ledger cases check a split with an open position, cash-dividend entitlement before ex-date fills, settlement on the first replayed session on or after payment, and preservation of net equity across the events. The first ledger slice supports whole shares and rejects fractional split entitlements that need cash-in-lieu data. The equity data and session replay still need to be connected before running an equity strategy.

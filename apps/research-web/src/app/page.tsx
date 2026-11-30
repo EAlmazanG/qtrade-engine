@@ -1,5 +1,3 @@
-import Link from 'next/link';
-
 import { ResearchWorkbench } from './research-workbench';
 
 export default async function HomePage({
@@ -13,12 +11,12 @@ export default async function HomePage({
   return (
     <main className="research">
       <header className="research-header">
-        <p>qtrade-engine</p>
         <h1>Research workbench</h1>
+        <p className="workspace-description">
+          Replay a strategy on versioned historical data and inspect its
+          execution.
+        </p>
       </header>
-      <p className="experiment-link">
-        <Link href="/experiments">Walk-forward experiments</Link>
-      </p>
       <ResearchWorkbench initialRunId={initialRunId} />
     </main>
   );

@@ -9,8 +9,8 @@ from docs_suggest import get_changed_files, infer_change_types, load_change_impa
 
 class MarkdownGuardrailsTest(TestCase):
     def test_checks_every_target_in_an_example(self) -> None:
-        text = "Run " + chr(96) + "make api-lint api-test FILES='a b'" + chr(96)
-        self.assertEqual(documented_make_targets(text), {"api-lint", "api-test"})
+        text = "Run " + chr(96) + "make lint typecheck test SCOPE=web FILES='a b'" + chr(96)
+        self.assertEqual(documented_make_targets(text), {"lint", "typecheck", "test"})
 
     def test_reports_broken_links_and_unknown_commands(self) -> None:
         with TemporaryDirectory() as directory:

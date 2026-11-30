@@ -17,7 +17,7 @@ except json.JSONDecodeError as error:
 services = config["services"]
 errors = []
 
-expected = {"research-api", "research-web", "research-worker"} if environment == "research" else {"ops-web", "ops-api", "paper-runner"}
+expected = {"research-api", "research-web", "research-worker", "research-capture", "paper-api", "paper-runner"} if environment == "research" else {"ops-web", "ops-api", "paper-runner"}
 if set(services) != expected:
     errors.append(f"{environment}: expected services {sorted(expected)}")
 
@@ -27,10 +27,28 @@ for name, service in services.items():
     if environment == "research":
         if any(port.get("host_ip") != "127.0.0.1" for port in service.get("ports", [])):
             errors.append(f"{name}: research ports must bind to the loopback address")
-        expected_mounts = (
-            {("volume", "research-data", "/data")}
-            if name in {"research-api", "research-worker"} else set()
-        )
+        expected_mounts = {
+            "research-api": {("volume", "research-data", "/data")},
+            "research-worker": {("volume", "research-data", "/data")},
+            "research-capture": {("volume", "capture-evidence", "/data")},
+            "paper-api": {("volume", "local-ops-data", "/data")},
+            "paper-runner": {("volume", "local-ops-data", "/data"),
+                             ("volume", "local-paper-data", "/paper")},
+        }.get(name, set())
+        if name in {"research-capture", "paper-api", "paper-runner"} and service.get("ports"):
+            errors.append(f"{name}: expose the service only through the workspace")
+        secrets_by_service = {"paper-api": {"local-paper-auth"}, "paper-runner": {"local-paper-config"}}
+        if {secret["source"] for secret in service.get("secrets", [])} != secrets_by_service.get(name, set()):
+            errors.append(f"{name}: mount only the designated secrets")
+        expected_networks = {
+            "research-web": {"default", "capture-link", "paper-link"},
+            "research-api": {"default"},
+            "research-capture": {"capture-link", "capture-egress"},
+            "paper-api": {"paper-link"},
+            "paper-runner": {"paper-feed"},
+        }
+        if name in expected_networks and set(service.get("networks", {})) != expected_networks[name]:
+            errors.append(f"{name}: attach only to the designated networks")
         mounts = {
             (mount.get("type"), mount.get("source"), mount.get("target"))
             for mount in service.get("volumes", [])
@@ -50,6 +68,11 @@ for name, service in services.items():
         errors.append(f"{name}: ops services must pin a SHA-256 image digest")
     if not service.get("read_only") or not service.get("healthcheck") or not service.get("mem_limit"):
         errors.append(f"{name}: ops web requires a read-only filesystem, healthcheck and RAM limit")
+
+if environment == "research":
+    for name in ("capture-link", "paper-link"):
+        if not config.get("networks", {}).get(name, {}).get("internal"):
+            errors.append(f"{name}: service links must be internal")
 
 if environment == "ops":
     networks = config["networks"]

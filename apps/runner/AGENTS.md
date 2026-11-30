@@ -4,4 +4,4 @@ The paper runner uses one effective writer per account. Restore strategy state a
 
 Pausing blocks new decisions and keeps reconciliation running. Keep cancellation and position closure explicit. Preserve limits and protection orders during rollback or downtime according to the documented policy. Keep broker credentials and execution dependencies in this runtime and use approved fixtures or paper environments for development.
 
-Use `make ops-test engine-test` for runner and shared reference behavior and the [failure scenarios](../../docs/runbooks/testing.md) when introducing or changing the runner.
+Use `make test SCOPE=core` for runner and shared reference behavior and the [failure scenarios](../../docs/runbooks/testing.md) when introducing or changing the runner.

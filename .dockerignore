@@ -25,3 +25,5 @@ exports
 **/*.parquet
 **/*.csv
 **/*.market
+
+apps/research-web/public/ops/

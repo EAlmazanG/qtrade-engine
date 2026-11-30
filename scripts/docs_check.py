@@ -13,28 +13,13 @@ CHANGE_IMPACT_PATH = REPO_ROOT / "docs/change-impact.json"
 
 REQUIRED_COMMANDS = {
     "README.md": {
-        "doctor",
-        "setup",
-        "dev-up",
-        "dev-down",
-        "reference",
-        "ops-config",
-        "compose-check",
-        "docs-check",
-        "docs-suggest",
-        "quick-check",
-        "ci",
+        "up", "down", "logs", "status", "setup", "demo", "ci", "stage",
+        "compose-check", "docs-check", "docs-suggest",
     },
-    "apps/research-api/AGENTS.md": {
-        "api-lint",
-        "api-format",
-        "api-typecheck",
-        "api-test",
-        "api-migrate",
-    },
-    "apps/research-web/AGENTS.md": {"web-lint", "web-format", "web-typecheck", "web-test"},
+    "apps/research-api/AGENTS.md": {"lint", "format", "typecheck", "test", "migrate"},
+    "apps/research-web/AGENTS.md": {"lint", "format", "typecheck", "test"},
 }
-MAKE_TARGET_PATTERN = re.compile(r"^([A-Za-z0-9_.-]+):", re.MULTILINE)
+MAKE_TARGET_PATTERN = re.compile(r"^([A-Za-z0-9_-]+(?:[ \t]+[A-Za-z0-9_-]+)*):", re.MULTILINE)
 MAKE_EXAMPLE_PATTERN = re.compile(r"(?:`|^\s*)(make [^`\n]+)", re.MULTILINE)
 LINK_PATTERN = re.compile(r"\]\((?:<([^>\n]+)>|([^\s()]+))\)")
 
@@ -145,10 +130,10 @@ def ensure_change_impact_manifest(make_targets: set[str]) -> list[str]:
                     continue
 
                 if key == "run_checks":
-                    if item not in make_targets:
+                    if not (targets := documented_make_targets(f"`make {item}`")) or targets - make_targets:
                         errors.append(
                             f"change_types.{change_name}.run_checks "
-                            f"references missing make target: {item}"
+                            f"references an invalid Make command: {item}"
                         )
                     continue
 
@@ -173,7 +158,11 @@ def ensure_change_impact_manifest(make_targets: set[str]) -> list[str]:
 
 
 def main() -> int:
-    make_targets = set(MAKE_TARGET_PATTERN.findall(MAKEFILE_PATH.read_text()))
+    make_targets = {
+        target
+        for declaration in MAKE_TARGET_PATTERN.findall(MAKEFILE_PATH.read_text())
+        for target in declaration.split()
+    }
     files = repository_markdown()
     errors = [
         *ensure_agent_entrypoints(REPO_ROOT),

@@ -12,3 +12,5 @@ El frontend operativo actual es estático. La publicación de superficies privad
 ## Local backtest worker
 
 The research worker uses the same build as the research API and joins the local SQLite volume. It starts after the API migrates the database and becomes healthy. Compose gives the worker no network and no published ports. The research web reaches the API on the Compose network. Both exposed research ports remain loopback-only. See [run durability](../adr/0007-durable-local-research-runs.md).
+
+The capture service uses the research API image with a separate entry point, evidence volume and network for provider calls. The optional local paper profile uses dedicated operations and venue volumes. The local web reaches both APIs through internal networks and publishes the unified workspace on loopback. The standalone operations deployment serves the same bot panel from its static image.
