@@ -38,6 +38,11 @@ def create_once(path: Path, value: object) -> bool:
 def provision(auth: Path, config: Path, directory: Path) -> str | None:
     default_auth = directory / "auth.json"
     default_config = directory / "config.json"
+    local_directory = directory.resolve()
+    if auth.name == default_auth.name and auth.parent.resolve() == local_directory:
+        auth = default_auth
+    if config.name == default_config.name and config.parent.resolve() == local_directory:
+        config = default_config
     for path, default in ((auth, default_auth), (config, default_config)):
         if path != default and not path.is_file():
             raise ValueError(f"Local paper input does not exist: {path}")

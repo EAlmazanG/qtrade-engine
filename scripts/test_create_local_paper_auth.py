@@ -8,6 +8,18 @@ from create_local_paper_auth import provision
 
 
 class LocalPaperSetupTest(TestCase):
+    def test_accepts_compose_paths_using_a_logical_checkout(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(checkout, target_is_directory=True)
+            directory = checkout / "var/local-paper"
+            logical = alias / "var/local-paper"
+            self.assertIsNotNone(provision(logical / "auth.json", logical / "config.json", directory))
+            self.assertTrue((directory / "auth.json").is_file())
+
     def test_creates_default_files_once_and_keeps_only_the_token_hash(self):
         with TemporaryDirectory() as temporary:
             directory = Path(temporary) / "var/local-paper"

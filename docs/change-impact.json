@@ -38,7 +38,7 @@
       "run_checks": ["docs-check", "test SCOPE=core", "typecheck SCOPE=python"]
     },
     "runtime_and_release": {
-      "match_paths": ["infra/**", "apps/ops-web/**", ".env.example", ".dockerignore", "Makefile", ".github/workflows/**", "scripts/check_compose.py", "scripts/evaluate_holdout.sh", "SECURITY.md"],
+      "match_paths": ["infra/**", "apps/ops-web/**", ".env.example", ".dockerignore", "Makefile", ".github/workflows/**", "scripts/check_compose.py", "scripts/create_local_paper_auth.py", "scripts/test_create_local_paper_auth.py", "scripts/evaluate_holdout.sh", "SECURITY.md"],
       "review_context": ["AGENTS.md", "infra/AGENTS.md", "SECURITY.md"],
       "update_docs": ["docs/architecture/docker-and-runtime.md", "docs/runbooks/docker-deployment.md"],
       "run_checks": ["compose-check", "docs-check"]
