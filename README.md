@@ -6,28 +6,23 @@ The first research iteration provides an hourly OHLC backtest from the CLI, with
 
 ## Local start
 
-Use Python 3.12, uv, Node 22, npm and Docker Compose.
+With Docker Compose running, start the workspace at [127.0.0.1:3000](http://127.0.0.1:3000).
 
 ```sh
-make doctor
-make setup
-make research-backtest
-make dev-up
+make up
 ```
-
-The research web listens at `http://127.0.0.1:3000` and the API health endpoint at `http://127.0.0.1:8000/api/v1/health`. Configure ports in `.env` using `.env.example`.
 
 | Command | Purpose |
 | --- | --- |
-| `make dev-down` | Stop the research services |
-| `make reference` | Emit the original synthetic replay |
-| `make research-backtest` | Backtest the hourly fixture and emit JSON |
-| `make docs-check` | Validate documentation references and change routes |
-| `make docs-suggest` | Find the checks relevant to a change |
-| `make compose-check` | Verify research and operations network boundaries |
-| `make quick-check` | Run the fast checks |
-| `make ci` | Run the local validation suite |
-| `make ops-config` | Validate an explicit operations image and network |
+| `make up PAPER=1` | Include the simulated bot. Save the operator token displayed on first use |
+| `make status` / `make logs` / `make down` | Inspect, follow or stop the local services |
+| `make setup` | Install locked development dependencies and Git hooks with Python 3.12, uv and Node 22 |
+| `make demo` | Run the hourly fixture and emit a reproducible backtest report |
+| `make ci` | Run the repository validation suite |
+| `make stage` | Validate the standalone operations deployment on disposable local Docker services |
+| `make docs-check` / `make docs-suggest` / `make compose-check` | Check documentation, find checks for a change or validate Compose boundaries |
+
+The workspace combines Backtesting, Experiments, Bots and Connections. Set alternate ports in `.env` using `.env.example`. See the [local runbook](docs/runbooks/local-development.md) for native development and focused checks.
 
 ## Repository map
 

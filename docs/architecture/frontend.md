@@ -1,11 +1,18 @@
 # Interfaces
 
-La web local utiliza Next.js y se sirve en loopback. Su primera pantalla identifica el entorno y indica el comando de referencia por terminal. La primera entrega de investigación añadirá el catálogo, el formulario derivado del esquema de hiperparámetros, la consulta de trabajos y el detalle de las operaciones.
+The loopback-only workspace groups Backtesting, Experiments, Bots and Connections under one navigation. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
 
-La web de operaciones tiene una imagen propia con una página de estado y una ruta de salud. La futura API operativa se publicará en el mismo origen mediante el gateway. El panel mostrará estados confirmados por el runner y paginará diario y logs. Un portal externo abre la URL estable del panel como módulo externo.
+The local facilities use distinct service boundaries. The research worker has no network. The browser sends provider credentials to the local workspace proxy and the dedicated capture service keeps them in process memory. The proxy checks loopback host and request origin for mutations. On the operations side, operators and auditors supply a scoped access token or use the configured access gateway. The browser keeps an entered operations token in component memory until disconnect or navigation.
 
 ## Local backtest workbench
 
 The workbench uploads and selects registered datasets, renders fields from the strategy schema, and follows persisted runs. The server route proxies the research endpoints to the configured internal API origin. The browser stores the run ID in the page URL and loads that report again after a reload. The downloaded JSON preserves the full ledger and decimal strings. The chart uses numeric projections for display.
 
 The experiments page configures development batches, follows progress and cancellation, and compares validation results under baseline and stressed costs. It reads versioned reports through the same-origin research proxy. Final evaluation runs outside this interface.
+
+
+## Connections and paper bots
+
+Connections lets the operator save or clear Alpaca Paper and Massive API credentials for the current capture-service session. It downloads completed regular equity sessions as a Parquet archive with a manifest. The equity capture store is separate from the current backtest registry. The operator can still use the [Keychain launcher](../runbooks/market-data-credentials.md) when onboarding provider credentials outside the web workspace.
+
+The Bots page shows confirmed runner mode, freshness, net account balances, granular commands and paginated audit events. A command retry after an uncertain response reuses the same command identifier. Live status uses bounded polling that pauses when the document is hidden. See the [local launch guide](../runbooks/local-development.md) and [independent deployment guide](../runbooks/docker-deployment.md).

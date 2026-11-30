@@ -50,3 +50,5 @@ apps/research-web/.turbo/
 *.csv
 !tests/fixtures/**/*.csv
 *.market/
+
+/apps/research-web/public/ops/

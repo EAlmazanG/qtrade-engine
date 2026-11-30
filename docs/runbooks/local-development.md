@@ -1,11 +1,21 @@
 # Local development
 
 1. Use Node 22 and Python 3.12. Run `make setup` to install locked dependencies.
-2. Run `make reference` for the original synthetic replay, or `make research-backtest` for the hourly research fixture.
-3. Run `make dev-up` to start the research web and API at `127.0.0.1:3000` and `127.0.0.1:8000`.
-4. Use `make dev-logs` for logs and `make dev-down` to stop the services. Compose preserves the local data volume.
+2. Run `make demo` for the hourly research fixture. The smaller replay is available with `PYTHONPATH=packages/engine python3 -m qtrade_engine tests/fixtures/next-bar-replay.json`.
+3. Run `make up` to start the research web and API at `127.0.0.1:3000` and `127.0.0.1:8000`.
+4. Use `make logs` for logs and `make down` to stop the services. Compose preserves the local data volume.
 
 Configure alternate ports in `.env` using `.env.example`. Keep research inputs and reports in ignored `var/`. Use synthetic fixtures in CI.
+
+## Use the local workspace
+
+Open the workspace at `http://127.0.0.1:3000`. Use **Backtesting** for registered replay datasets and **Experiments** for walk-forward jobs. **Connections** takes Alpaca Paper or Massive market-data credentials. It stores them in the capture service's process memory. Clear them from Connections or restart the capture service. The browser does not persist them in local storage. Downloaded evidence is available as a ZIP with Parquet and its manifest. The current backtester still uses its supported Kraken imports.
+
+To enable local paper operations, run `make up PAPER=1`. On first use, save the displayed operator token in your password manager. Its hash and the paper configuration stay in the ignored private `var/local-paper` directory. Enter the token on the **Bots** page. The bot starts paused on a clean paper volume. The standalone operations deployment serves the same bot controls with its existing authentication. Configure its identities independently.
+
+Use `make status` to see which services are running. To switch an active workspace back to research only, run `make down` followed by `make up`.
+
+Run `make ci` for the full check suite. For smaller edits, run `make lint typecheck SCOPE=python` or `make lint typecheck test SCOPE=web`. Use `make test SCOPE=api` for API tests or `make test SCOPE=core` for engine and paper operations tests. Run `make stage` to verify the standalone operations deployment in disposable containers.
 
 ## Run a local backtest
 
@@ -31,7 +41,7 @@ The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qt
 
 ## Register data for local research jobs
 
-The research API container applies pending SQLite migrations before starting. For a native API process, run `make api-migrate` with the same `DATABASE_URL` as the API. Register a local file and use its returned dataset ID for job submission.
+The research API container applies pending SQLite migrations before starting. For a native API process, run `make migrate` with the same `DATABASE_URL` as the API. Register a local file and use its returned dataset ID for job submission.
 
 ```sh
 curl --fail-with-body --silent --show-error \
@@ -40,15 +50,15 @@ curl --fail-with-body --silent --show-error \
   'http://127.0.0.1:8000/api/v1/datasets?instrument=BTC%2FEUR&source_format=kraken-ohlcvt'
 ```
 
-The API validates hourly Kraken archive or saved REST input before storing it. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. Raw files stay in the local SQLite volume and are omitted from read responses.
+The API validates hourly Kraken archive or saved REST input before storing it. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. New uploads store a private Parquet snapshot and gzip source archive beside SQLite. Dataset read responses contain metadata.
 
 ## Run and reopen a backtest
 
 Open the research web, register or select a dataset, set the strategy and cost parameters, and run the backtest. The URL gains a run ID. Bookmark or reload that URL to recover the persisted report. The web shows net return, drawdown, costs, equity and executions. **Download JSON** preserves the full report.
 
-For CLI agents, read the field descriptors from `GET /api/v1/strategies`. Submit JSON to `POST /api/v1/runs` with `dataset_id`, `strategy` (currently `close-threshold`) and `parameters` matching the [CLI configuration](../../tests/fixtures/hourly-backtest-config.json). A queued or running submission returns HTTP 202. A repeat of a terminal run returns HTTP 200. Poll the `Location` URL for state and append `/report` to retrieve the CLI-equivalent document after completion. Failures include an `error_code`. Use `make dev-logs` to inspect worker failures by run ID.
+For CLI agents, read the field descriptors from `GET /api/v1/strategies`. Submit JSON to `POST /api/v1/runs` with `dataset_id`, `strategy` (currently `close-threshold`) and `parameters` matching the [CLI configuration](../../tests/fixtures/hourly-backtest-config.json). A queued or running submission returns HTTP 202. A repeat of a terminal run returns HTTP 200. Poll the `Location` URL for state and append `/report` to retrieve the CLI-equivalent document after completion. Failures include an `error_code`. Use `make logs` to inspect worker failures by run ID.
 
-In Compose the worker starts automatically. For a native setup, use the same database URL for both processes, apply migrations, and launch the worker with `make research-worker`.
+In Compose the worker starts automatically. For a native setup, use the same database URL for both processes, apply migrations, and launch the worker with `make worker`.
 
 ## Walk-forward experiments
 

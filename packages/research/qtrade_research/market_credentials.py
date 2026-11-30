@@ -21,7 +21,7 @@ class MarketCredentials:
         return {"Authorization": "Bearer " + self.massive_key}
 
 
-def _token(value: object) -> str:
+def credential_token(value: object) -> str:
     if (
         not isinstance(value, str)
         or not 1 <= len(value) <= 1024
@@ -45,15 +45,15 @@ def read_credentials(source: BinaryIO, *, massive: bool) -> MarketCredentials:
     if not isinstance(payload, dict) or payload.keys() != expected:
         raise ValueError("Market-data credential bundle does not match the requested provider")
     return MarketCredentials(
-        _token(payload["alpaca_key"]),
-        _token(payload["alpaca_secret"]),
-        _token(payload["massive_key"]) if massive else None,
+        credential_token(payload["alpaca_key"]),
+        credential_token(payload["alpaca_secret"]),
+        credential_token(payload["massive_key"]) if massive else None,
     )
 
 
 def environment_credentials(*, massive: bool) -> MarketCredentials:
     return MarketCredentials(
-        _token(os.environ.get("APCA_API_KEY_ID")),
-        _token(os.environ.get("APCA_API_SECRET_KEY")),
-        _token(os.environ.get("MASSIVE_API_KEY")) if massive else None,
+        credential_token(os.environ.get("APCA_API_KEY_ID")),
+        credential_token(os.environ.get("APCA_API_SECRET_KEY")),
+        credential_token(os.environ.get("MASSIVE_API_KEY")) if massive else None,
     )

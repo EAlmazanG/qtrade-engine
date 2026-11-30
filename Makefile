@@ -10,64 +10,60 @@ RESEARCH_PYTHONPATH = $(CURDIR)/packages/engine:$(CURDIR)/packages/adapters:$(CU
 OPS_PYTHONPATH = $(RESEARCH_PYTHONPATH):$(CURDIR)/apps/runner:$(CURDIR)/apps/ops-api
 VALIDATION_IMAGE = example.invalid/qtrade/ops-web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
-.PHONY: help doctor setup hooks-install hooks-run docs-check docs-suggest quick-check \
-	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs ops-stage-check ops-stage-live-check \
-	lint format typecheck test ci api-lint api-format api-typecheck api-test api-migrate \
-	web-lint web-format web-typecheck web-test engine-test reference research-backtest research-worker research-backfill ops-test ops-lint ops-typecheck
+SCOPE ?= all
+PAPER ?= 0
+LIVE ?= 0
+
+.PHONY: help setup up down logs status demo ci lint typecheck format test \
+	docs-check docs-suggest compose-check stage ops-config ops-up ops-down ops-logs migrate worker backfill
 
 help:
-	@echo "qtrade-engine"
-	@echo "  make setup          Install local research dependencies and Git hooks"
-	@echo "  make dev-up         Start the loopback-only research stack"
-	@echo "  make reference      Run the synthetic replay and emit JSON"
-	@echo "  make research-backtest  Run the hourly research fixture and emit JSON"
-	@echo "  make ops-config     Validate an explicit operations image and network"
-	@echo "  make ops-stage-check  Verify disposable paper staging in Docker"
-	@echo "  make docs-check     Verify docs and change routing"
-	@echo "  make ci             Run all local checks"
+	@printf '%s\n' \
+	  'make up            Start the local workspace' \
+	  'make up PAPER=1    Also start paper bots and provision their local token on first use' \
+	  'make status        List local services' \
+	  'make logs          Follow local service logs' \
+	  'make down          Stop local services' \
+	  'make setup         Install locked dependencies and Git hooks' \
+	  'make demo          Run the hourly backtest fixture' \
+	  'make ci            Run all repository checks' \
+	  'make stage         Verify disposable Docker staging' \
+	  'make test          Run tests (SCOPE=core, api or web to focus)' \
+	  'make lint, typecheck or format (SCOPE=python or web to focus)'
 
-doctor:
-	@command -v uv >/dev/null
-	@command -v npm >/dev/null
-	@$(PYTHON) --version
-	@docker compose version
-
-setup: doctor
+setup:
 	@uv sync --directory apps/research-api --locked --extra dev
 	@$(WEB) ci
-	@$(MAKE) hooks-install
-
-hooks-install:
 	@uv tool run --from pre-commit pre-commit install
 
-hooks-run:
-	@uv tool run --from pre-commit pre-commit run --all-files
+up:
+	@$(if $(filter 0 1,$(PAPER)),:,$(error PAPER must be 0 or 1))
+	@$(RESEARCH) --profile paper config --format json | $(PYTHON) scripts/check_compose.py research
+ifeq ($(PAPER),1)
+	@$(RESEARCH) --profile paper config --format json | $(PYTHON) scripts/create_local_paper_auth.py
+	@$(RESEARCH) --profile paper up --build -d --wait
+else
+	@$(RESEARCH) up --build -d --wait
+endif
+
+down:
+	@$(RESEARCH) --profile paper down
+
+logs:
+	@$(RESEARCH) --profile paper logs -f
+
+status:
+	@$(RESEARCH) --profile paper ps
 
 docs-check:
 	@$(PYTHON) scripts/docs_check.py
-	@$(PYTHON) -m unittest discover -s scripts -p test_docs_guardrails.py
+	@$(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
 
 docs-suggest:
 	@$(PYTHON) scripts/docs_suggest.py $(FILES)
 
-quick-check: docs-check engine-test api-lint web-lint web-typecheck
-
-dev-up: compose-research-check
-	@$(RESEARCH) up --build -d --wait
-
-dev-down:
-	@$(RESEARCH) down
-
-dev-logs:
-	@$(RESEARCH) logs -f
-
-dev-ps:
-	@$(RESEARCH) ps
-
-compose-research-check:
-	@$(RESEARCH) config --format json | $(PYTHON) scripts/check_compose.py research
-
-compose-check: compose-research-check
+compose-check:
+	@$(RESEARCH) --profile paper config --format json | $(PYTHON) scripts/check_compose.py research
 	@QTRADE_OPS_WEB_IMAGE=$(VALIDATION_IMAGE) QTRADE_OPS_PY_IMAGE=$(VALIDATION_IMAGE) \
 		QTRADE_INGRESS_NETWORK=qtrade-validation QTRADE_OPS_AUTH_FILE=/tmp/qtrade-validation-auth \
 		QTRADE_PAPER_CONFIG_FILE=/tmp/qtrade-validation-config \
@@ -85,71 +81,50 @@ ops-down: ops-config
 ops-logs: ops-config
 	@$(OPS) logs -f
 
-ops-stage-check:
-	@$(PYTHON) tests/staging/paper.py
+stage:
+	@$(if $(filter 0 1,$(LIVE)),:,$(error LIVE must be 0 or 1))
+	@$(PYTHON) tests/staging/paper.py $(if $(filter 1,$(LIVE)),--live)
 
-ops-stage-live-check:
-	@$(PYTHON) tests/staging/paper.py --live
+ci: docs-check compose-check
+	@$(MAKE) lint typecheck test SCOPE=all
 
-lint: api-lint web-lint ops-lint
+lint typecheck format:
+	@$(if $(filter all python web,$(SCOPE)),:,$(error SCOPE must be all, python or web))
+ifneq ($(filter all python,$(SCOPE)),)
+	@$(PY_API) $(python_$@)
+endif
+ifneq ($(filter all web,$(SCOPE)),)
+	@$(WEB) run $@
+endif
 
-format: api-format web-format
+python_paths = src tests alembic/versions ../../packages ../../tests ../../apps/runner/qtrade_runner ../../apps/ops-api/qtrade_ops
+python_lint = ruff check $(python_paths)
+python_typecheck = mypy src ../../packages ../../apps/runner/qtrade_runner ../../apps/ops-api/qtrade_ops
+python_format = ruff format $(python_paths)
 
-typecheck: api-typecheck web-typecheck ops-typecheck
-
-test: engine-test api-test web-test ops-test
-
-ci: docs-check compose-check lint typecheck test
-
-api-lint:
-	@$(PY_API) ruff check src tests alembic/versions ../../packages ../../tests
-
-api-format:
-	@$(PY_API) ruff format src tests alembic/versions ../../packages ../../tests
-
-api-typecheck:
-	@$(PY_API) mypy src ../../packages
-
-api-test:
-	@$(PY_API) pytest
-
-api-migrate:
-	@$(PY_API) alembic upgrade head
-
-web-lint:
-	@$(WEB) run lint
-
-web-format:
-	@$(WEB) run format
-
-web-typecheck:
-	@$(WEB) run typecheck
-
-web-test:
-	@$(WEB) test -- --runInBand
-
-research-backfill:
-	@$(PY_API) python -m app.modules.datasets.backfill
-
-research-worker:
-	@$(PY_API) python -m app.modules.runs.worker
-
-ops-lint:
-	@$(PY_API) ruff check ../../apps/runner/qtrade_runner ../../apps/ops-api/qtrade_ops ../../tests/ops
-
-ops-typecheck:
-	@$(PY_API) mypy ../../apps/runner/qtrade_runner ../../apps/ops-api/qtrade_ops ../../packages
-
-ops-test:
-	@PYTHONPATH=$(OPS_PYTHONPATH) $(PYTHON) -m unittest discover -s tests/ops
-
-engine-test:
+test:
+	@$(if $(filter all core api web,$(SCOPE)),:,$(error SCOPE must be all, core, api or web))
+ifneq ($(filter all core,$(SCOPE)),)
 	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) -m unittest discover -s tests
+	@PYTHONPATH=$(OPS_PYTHONPATH) $(PYTHON) -m unittest discover -s tests/ops
+endif
+ifneq ($(filter all api,$(SCOPE)),)
+	@$(PY_API) pytest
+endif
+ifneq ($(filter all web,$(SCOPE)),)
+	@$(WEB) test -- --runInBand
+endif
 
-reference:
-	@PYTHONPATH=packages/engine $(PYTHON) -m qtrade_engine tests/fixtures/next-bar-replay.json
-
-research-backtest:
+demo:
 	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) -m qtrade_research \
 		--instrument BTC/EUR --source-format kraken-ohlcvt \
 		--data tests/fixtures/hourly-backtest.csv --config tests/fixtures/hourly-backtest-config.json
+
+migrate:
+	@$(PY_API) alembic upgrade head
+
+worker:
+	@$(PY_API) python -m app.modules.runs.worker
+
+backfill:
+	@$(PY_API) python -m app.modules.datasets.backfill

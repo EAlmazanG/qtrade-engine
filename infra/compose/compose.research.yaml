@@ -38,6 +38,25 @@ services:
         condition: service_healthy
     security_opt: [no-new-privileges:true]
 
+  research-capture:
+    build:
+      context: ../..
+      dockerfile: infra/docker/research-api.Dockerfile
+    command: ["/opt/venv/bin/uvicorn", "app.capture:app", "--host", "0.0.0.0", "--port", "8090", "--no-access-log"]
+    init: true
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - capture-evidence:/data
+    networks: [capture-link, capture-egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8090/health', headers={'Host': 'research-capture'}), timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   research-web:
     build:
       context: ../..
@@ -45,9 +64,76 @@ services:
     init: true
     environment:
       RESEARCH_API_ORIGIN: http://research-api:8000
+      RESEARCH_CAPTURE_ORIGIN: http://research-capture:8090
+      PAPER_API_ORIGIN: http://paper-api:8081
+    networks: [default, capture-link, paper-link]
     ports:
       - "127.0.0.1:${RESEARCH_WEB_PORT:-3000}:3000"
     security_opt: [no-new-privileges:true]
 
+  paper-api:
+    profiles: [paper]
+    build:
+      context: ../..
+      dockerfile: infra/docker/ops-python.Dockerfile
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      QTRADE_OPS_DB: /data/operations.sqlite3
+      QTRADE_OPS_AUTH: /run/secrets/local-paper-auth
+    secrets: [local-paper-auth]
+    volumes: [local-ops-data:/data]
+    networks: [paper-link]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  paper-runner:
+    profiles: [paper]
+    build:
+      context: ../..
+      dockerfile: infra/docker/ops-python.Dockerfile
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["python", "-m", "qtrade_runner.runner"]
+    environment:
+      QTRADE_OPS_DB: /data/operations.sqlite3
+      QTRADE_PAPER_DB: /paper/venue.sqlite3
+      QTRADE_PAPER_CONFIG: /run/secrets/local-paper-config
+    secrets: [local-paper-config]
+    volumes: [local-ops-data:/data, local-paper-data:/paper]
+    networks: [paper-feed]
+    depends_on:
+      paper-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "qtrade_runner.health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  local-paper-auth:
+    file: ${QTRADE_LOCAL_PAPER_AUTH_FILE:-../../var/local-paper/auth.json}
+  local-paper-config:
+    file: ${QTRADE_LOCAL_PAPER_CONFIG_FILE:-../../var/local-paper/config.json}
+
 volumes:
   research-data:
+  capture-evidence:
+  local-ops-data:
+  local-paper-data:
+
+networks:
+  capture-link:
+    internal: true
+  capture-egress:
+  paper-link:
+    internal: true
+  paper-feed:

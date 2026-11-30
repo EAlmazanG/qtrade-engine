@@ -4,4 +4,4 @@ Own the loopback-only research UI. Prefer server components and use client compo
 
 For jobs and results, show loading, empty, failed and cancelled states when relevant. Preserve run identifiers and units in comparisons. Test the behavior through visible controls and keyboard navigation when altering interactive UI.
 
-Checks: `make web-lint web-typecheck web-test`. Format touched files or use `make web-format` and review the resulting diff. See [frontend architecture](../../docs/architecture/frontend.md).
+Checks: `make lint typecheck test SCOPE=web`. Format touched files or use `make format SCOPE=web` and review the resulting diff. See [frontend architecture](../../docs/architecture/frontend.md).

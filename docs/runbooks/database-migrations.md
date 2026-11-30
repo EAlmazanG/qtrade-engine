@@ -2,12 +2,12 @@
 
 ## Local research
 
-Use `make api-migrate` from the repository root to upgrade the local SQLite database. Set `DATABASE_URL` to select the target file. Back up the database before applying a migration, and stop the local API and worker before copying or restoring the database and its sibling `*.market` directory. Both belong to the same backup.
+Use `make migrate` from the repository root to upgrade the local SQLite database. Set `DATABASE_URL` to select the target file. Back up the database before applying a migration, and stop the local API and worker before copying or restoring the database and its sibling `*.market` directory. Both belong to the same backup.
 
 The snapshot migration preserves established dataset IDs, reports and queued jobs. Existing payloads remain readable through the legacy adapter until they are backfilled. After migrating the schema, convert the old payloads with both services stopped:
 
 ```sh
-make research-backfill
+make backfill
 ```
 
 For Compose, stop the research API and worker, then run:

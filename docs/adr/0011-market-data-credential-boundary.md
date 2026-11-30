@@ -14,4 +14,8 @@ The host account, operating system, Keychain access controls and Docker daemon a
 
 The shell integration reads Keychain values only for the current capture. It does not persist them in the project or Docker configuration. Existing environment-variable access remains available for SDK-compatible local development. Use the Keychain launcher for account credentials. Rotation takes effect on the next launch. Cancel long captures before rotation if required and revoke old keys at the provider.
 
+## Local browser entry
+
+The loopback-only workspace also accepts session credentials for completed-session downloads. A separate capture service receives and retains the credentials in memory, and exposes only status, removal and evidence operations through a same-origin proxy. Its evidence volume is separate from the replay input volume. Startup and service restart begin with empty credential state. Browser-based entry assumes trusted local users and workspace code. Use the reviewed Keychain launcher for the isolated operator workflow.
+
 See the [local launch and rotation runbook](../runbooks/market-data-credentials.md).

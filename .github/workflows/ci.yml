@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: make docs-check compose-check engine-test ops-test
+      - run: make docs-check compose-check test SCOPE=core
 
   research-api:
     runs-on: ubuntu-latest
@@ -44,7 +44,8 @@ jobs:
           python-version: '3.12'
       - run: pip install uv
       - run: uv sync --directory apps/research-api --locked --extra dev
-      - run: make api-lint api-typecheck api-test ops-lint ops-typecheck
+      - run: make lint typecheck SCOPE=python
+      - run: make test SCOPE=api
       - name: Audit research API runtime dependencies
         run: |
           uv export --directory apps/research-api --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/research-requirements.txt" >/dev/null
@@ -63,7 +64,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: apps/research-web/package-lock.json
       - run: npm ci --prefix apps/research-web
-      - run: make web-lint web-typecheck web-test
+      - run: make lint typecheck test SCOPE=web
       - run: npm audit --prefix apps/research-web --omit=dev --audit-level=high
       - run: npm run --prefix apps/research-web build
 
@@ -73,4 +74,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: make ops-stage-check
+      - run: make stage

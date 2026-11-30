@@ -17,25 +17,25 @@
       "match_paths": ["packages/engine/**", "packages/research/**", "tests/**"],
       "review_context": ["packages/engine/AGENTS.md", "packages/research/AGENTS.md", "docs/architecture/qtrade-engine.md"],
       "update_docs": ["docs/runbooks/testing.md"],
-      "run_checks": ["engine-test", "api-lint", "api-typecheck"]
+      "run_checks": ["test SCOPE=core", "lint typecheck SCOPE=python"]
     },
     "research_api": {
       "match_paths": ["apps/research-api/**"],
       "review_context": ["apps/research-api/AGENTS.md"],
       "update_docs": ["docs/architecture/backend.md"],
-      "run_checks": ["api-lint", "api-typecheck", "api-test"]
+      "run_checks": ["lint typecheck SCOPE=python", "test SCOPE=api"]
     },
     "research_web": {
       "match_paths": ["apps/research-web/**"],
       "review_context": ["apps/research-web/AGENTS.md"],
       "update_docs": ["docs/architecture/frontend.md"],
-      "run_checks": ["web-lint", "web-typecheck", "web-test"]
+      "run_checks": ["lint typecheck test SCOPE=web"]
     },
     "adapters_and_execution": {
       "match_paths": ["packages/adapters/**", "apps/ops-api/**", "apps/runner/**", "tests/ops/**"],
       "review_context": ["packages/adapters/AGENTS.md", "apps/ops-api/AGENTS.md", "apps/runner/AGENTS.md", "SECURITY.md"],
       "update_docs": ["docs/architecture/qtrade-engine.md", "docs/runbooks/testing.md"],
-      "run_checks": ["docs-check", "engine-test", "ops-test", "ops-typecheck"]
+      "run_checks": ["docs-check", "test SCOPE=core", "typecheck SCOPE=python"]
     },
     "runtime_and_release": {
       "match_paths": ["infra/**", "apps/ops-web/**", ".env.example", ".dockerignore", "Makefile", ".github/workflows/**", "scripts/check_compose.py", "scripts/evaluate_holdout.sh", "SECURITY.md"],
