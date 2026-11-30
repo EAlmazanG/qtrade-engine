@@ -1,7 +1,7 @@
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from hashlib import sha256
 from typing import Literal
 
@@ -46,28 +46,31 @@ class Report:
 
 
 def parse_parameters(raw: bytes) -> Parameters:
+    return validate_parameters(json.loads(raw))
+
+
+def validate_parameters(value: object) -> Parameters:
     payload = _read_object(
-        json.loads(raw),
+        value,
         {"threshold", "initial_cash", "order_quantity", "costs"},
     )
     costs = _read_object(
         payload["costs"], {"commission_bps", "minimum_fee", "spread_bps", "slippage_bps"}
     )
-    initial_cash = _number(payload["initial_cash"], "initial_cash")
-    order_quantity = _number(payload["order_quantity"], "order_quantity")
-    if initial_cash <= 0 or order_quantity <= 0:
-        raise ValueError("Initial cash and order quantity must be positive")
-    return Parameters(
-        CloseThreshold(_number(payload["threshold"], "threshold")),
-        ExecutionCosts(
-            _number(costs["commission_bps"], "commission_bps"),
-            _number(costs["minimum_fee"], "minimum_fee"),
-            _number(costs["spread_bps"], "spread_bps"),
-            _number(costs["slippage_bps"], "slippage_bps"),
-        ),
-        initial_cash,
-        order_quantity,
-    )
+    initial_cash = _number(payload["initial_cash"], "initial_cash", positive=True)
+    order_quantity = _number(payload["order_quantity"], "order_quantity", positive=True)
+    threshold = _number(payload["threshold"], "threshold", positive=True)
+    commission = _number(costs["commission_bps"], "costs.commission_bps")
+    minimum = _number(costs["minimum_fee"], "costs.minimum_fee")
+    spread = _number(costs["spread_bps"], "costs.spread_bps")
+    slippage = _number(costs["slippage_bps"], "costs.slippage_bps")
+    try:
+        execution = ExecutionCosts(commission, minimum, spread, slippage)
+    except (ValueError, DecimalException) as error:
+        raise ParameterValidationError(
+            "costs.spread_bps", "Half-spread plus slippage must be below 10,000 basis points"
+        ) from error
+    return Parameters(CloseThreshold(threshold), execution, initial_cash, order_quantity)
 
 
 def run_historical(
@@ -81,21 +84,10 @@ def run_historical(
         initial_cash=parameters.initial_cash,
         order_quantity=parameters.order_quantity,
     )
-    manifest = Manifest(
-        MODEL_VERSION,
-        instrument,
-        sha256(raw).hexdigest(),
-        source_format,
-        60,
-        parameters.strategy.identifier,
-        parameters.strategy.version,
-        parameters.costs.version,
-        parameters,
-    )
-    run_id = sha256(encode_json({"schema_version": SCHEMA_VERSION, **asdict(manifest)}).encode())
+    manifest = create_manifest(sha256(raw).hexdigest(), instrument, source_format, parameters)
     return Report(
         SCHEMA_VERSION,
-        run_id.hexdigest(),
+        identify_run(manifest),
         manifest,
         len(dataset.candles),
         dataset.candles[0].opened_at,
@@ -103,6 +95,28 @@ def run_historical(
         dataset.skipped_open_candles,
         result,
     )
+
+
+def create_manifest(
+    dataset_sha256: str, instrument: str, source_format: SourceFormat, parameters: Parameters
+) -> Manifest:
+    return Manifest(
+        MODEL_VERSION,
+        instrument,
+        dataset_sha256,
+        source_format,
+        60,
+        parameters.strategy.identifier,
+        parameters.strategy.version,
+        parameters.costs.version,
+        parameters,
+    )
+
+
+def identify_run(manifest: Manifest) -> str:
+    return sha256(
+        encode_json({"schema_version": SCHEMA_VERSION, **asdict(manifest)}).encode()
+    ).hexdigest()
 
 
 def encode_json(value: object) -> str:
@@ -123,10 +137,20 @@ def _read_object(value: object, keys: set[str]) -> dict[str, object]:
     return {key: value[key] for key in keys}
 
 
-def _number(value: object, name: str) -> Decimal:
+class ParameterValidationError(ValueError):
+    def __init__(self, field: str, message: str) -> None:
+        self.field = field
+        super().__init__(message)
+
+
+def _number(value: object, name: str, *, positive: bool = False) -> Decimal:
     if not isinstance(value, str):
-        raise ValueError(f"{name} must be a decimal string")
-    number = Decimal(value)
-    if not number.is_finite():
-        raise ValueError(f"{name} must be finite")
+        raise ParameterValidationError(name, "Enter a decimal string")
+    try:
+        number = Decimal(value)
+    except DecimalException as error:
+        raise ParameterValidationError(name, "Enter a valid decimal") from error
+    if not number.is_finite() or number < 0 or (positive and number == 0):
+        message = "Enter a positive decimal" if positive else "Enter a non-negative decimal"
+        raise ParameterValidationError(name, message)
     return number

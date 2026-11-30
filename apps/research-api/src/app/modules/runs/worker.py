@@ -1,0 +1,117 @@
+import csv
+import logging
+import signal
+from dataclasses import asdict
+from decimal import DecimalException
+from fcntl import LOCK_EX, LOCK_NB, flock
+from pathlib import Path
+from threading import Event
+
+from qtrade_research.backtest import encode_json, parse_parameters, run_historical
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.db.session import SessionLocal, engine
+from app.modules.datasets.model import DatasetRecord
+from app.modules.runs.model import RunRecord
+
+logger = logging.getLogger(__name__)
+
+
+def recover_interrupted(sessions: sessionmaker[Session]) -> None:
+    with sessions.begin() as database:
+        database.execute(
+            update(RunRecord).where(RunRecord.status == "running").values(status="queued")
+        )
+
+
+def process_next(sessions: sessionmaker[Session]) -> bool:
+    queued = (
+        select(RunRecord.id)
+        .where(RunRecord.status == "queued")
+        .order_by(RunRecord.created_at, RunRecord.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    with sessions.begin() as database:
+        run_id = database.scalar(
+            update(RunRecord)
+            .where(RunRecord.id == queued)
+            .values(status="running")
+            .returning(RunRecord.id)
+        )
+    if run_id is None:
+        return False
+
+    report = None
+    error_code = None
+    try:
+        with sessions() as database:
+            run = database.get_one(RunRecord, run_id)
+            dataset = database.get_one(DatasetRecord, run.dataset_id)
+            raw, instrument, source_format = (
+                dataset.payload,
+                dataset.instrument,
+                dataset.source_format,
+            )
+            parameters = parse_parameters(run.parameters.encode())
+            stored_manifest = run.manifest
+
+        result = run_historical(raw, instrument, source_format, parameters)
+        if result.run_id == run_id and encode_json(asdict(result.manifest)) == stored_manifest:
+            report = encode_json(asdict(result))
+        else:
+            error_code = "run_identity_changed"
+    except (ValueError, DecimalException, csv.Error):
+        error_code = "invalid_run_data"
+    except Exception:
+        logger.exception("Research run failed: %s", run_id)
+        error_code = "run_failed"
+
+    with sessions.begin() as database:
+        database.execute(
+            update(RunRecord)
+            .where(RunRecord.id == run_id)
+            .values(
+                status="completed" if report is not None else "failed",
+                report=report,
+                error_code=error_code,
+            )
+        )
+    return True
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO)
+    database_file = engine.url.database
+    if (
+        engine.url.get_backend_name() != "sqlite"
+        or not database_file
+        or database_file == ":memory:"
+    ):
+        raise SystemExit("The research worker requires a local SQLite file")
+
+    shutdown = Event()
+
+    def stop(_signum: int, _frame: object) -> None:
+        shutdown.set()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    lock_path = Path(database_file).resolve().with_suffix(".worker.lock")
+    with lock_path.open("a") as lock:
+        try:
+            flock(lock, LOCK_EX | LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("A research worker already owns this SQLite file") from None
+
+        recover_interrupted(SessionLocal)
+        logger.info("Research worker ready")
+        while not shutdown.is_set():
+            if not process_next(SessionLocal):
+                shutdown.wait(0.5)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

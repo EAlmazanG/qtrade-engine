@@ -1,0 +1,357 @@
+'use client';
+
+import { type FormEvent, useEffect, useState } from 'react';
+import {
+  type Dataset,
+  type Report,
+  type Strategy,
+  ResearchRequestError,
+  datasets,
+  report,
+  request,
+  run,
+  strategies,
+} from './research-contract';
+import { ResearchReport } from './research-report';
+
+const explain = (cause: unknown) =>
+  cause instanceof Error ? cause.message : 'Research request failed';
+
+export function ResearchWorkbench({
+  initialRunId = '',
+}: {
+  initialRunId?: string;
+}) {
+  const [catalog, setCatalog] = useState<Dataset[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [strategy, setStrategy] = useState<Strategy>();
+  const [datasetId, setDatasetId] = useState('');
+  const [runId, setRunId] = useState(initialRunId);
+  const [pollAttempt, setPollAttempt] = useState(0);
+  const [result, setResult] = useState<Report>();
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState('Loading research catalog…');
+  const [error, setError] = useState('');
+  const [fieldError, setFieldError] = useState<{
+    field: string;
+    message: string;
+  }>();
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.all([
+      request('datasets', { signal: controller.signal }),
+      request('strategies', { signal: controller.signal }),
+    ])
+      .then(([saved, schema]) => {
+        const page = datasets(saved);
+        const first = strategies(schema)[0];
+        setCatalog(page.items);
+        setNextCursor(page.next_cursor);
+        setDatasetId((selected) => selected || page.items[0]?.id || '');
+        setStrategy(first);
+        setInputs(
+          Object.fromEntries(
+            first?.fields.map((field) => [field.path, field.default]) ?? [],
+          ),
+        );
+        setMessage('');
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(explain(cause));
+          setMessage('');
+        }
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!runId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const current = run(
+          await request('runs/' + runId, { signal: controller.signal }),
+        );
+        if (current.status === 'completed') {
+          setResult(
+            report(
+              await request('runs/' + runId + '/report', {
+                signal: controller.signal,
+              }),
+            ),
+          );
+          setMessage('Backtest complete.');
+        } else if (current.status === 'failed') {
+          setError(
+            `Backtest failed (${current.error_code ?? 'unknown error'}).`,
+          );
+          setMessage('');
+        } else {
+          setMessage(
+            current.status === 'queued'
+              ? 'Backtest queued…'
+              : 'Backtest running…',
+          );
+          timer = setTimeout(() => void load(), 600);
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setError(explain(cause));
+          setMessage('');
+        }
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [pollAttempt, runId]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!strategy || !datasetId) return;
+    setFieldError(undefined);
+    setError('');
+    setBusy(true);
+    const entries = Object.entries(inputs);
+    const parameters = {
+      ...Object.fromEntries(entries.filter(([name]) => !name.includes('.'))),
+      costs: Object.fromEntries(
+        entries
+          .filter(([name]) => name.startsWith('costs.'))
+          .map(([name, value]) => [name.slice('costs.'.length), value]),
+      ),
+    };
+    try {
+      const queued = run(
+        await request('runs', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            dataset_id: datasetId,
+            strategy: strategy.id,
+            parameters,
+          }),
+        }),
+      );
+      const url = new URL(window.location.href);
+      url.searchParams.set('run', queued.id);
+      window.history.replaceState(null, '', url);
+      if (queued.id === runId && queued.status === 'failed') {
+        setError(`Backtest failed (${queued.error_code ?? 'unknown error'}).`);
+      } else if (queued.id !== runId) {
+        setResult(undefined);
+        setMessage('Backtest queued…');
+        setRunId(queued.id);
+      } else if (queued.status === 'completed') {
+        setResult(report(await request('runs/' + queued.id + '/report')));
+        setMessage('Backtest complete.');
+      } else {
+        setPollAttempt((attempt) => attempt + 1);
+      }
+    } catch (cause) {
+      if (cause instanceof ResearchRequestError && cause.field) {
+        setFieldError({ field: cause.field, message: cause.message });
+      } else {
+        setError(explain(cause));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const file = values.get('file');
+    if (!(file instanceof File) || !file.size) return;
+    const query = new URLSearchParams({
+      instrument: String(values.get('instrument')),
+      source_format: String(values.get('format')),
+    });
+    setError('');
+    setBusy(true);
+    try {
+      const item = await request('datasets?' + query, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: file,
+      });
+      const saved = datasets({ items: [item], next_cursor: null }).items[0];
+      setCatalog((items) =>
+        items.some((existing) => existing.id === saved.id)
+          ? items
+          : [saved, ...items],
+      );
+      setDatasetId(saved.id);
+      form.reset();
+      setMessage('Dataset registered.');
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadDatasets() {
+    if (!nextCursor) return;
+    setBusy(true);
+    setError('');
+    try {
+      const page = datasets(
+        await request('datasets?after=' + encodeURIComponent(nextCursor)),
+      );
+      setCatalog((items) => [
+        ...items,
+        ...page.items.filter(
+          (item) => !items.some((existing) => existing.id === item.id),
+        ),
+      ]);
+      setNextCursor(page.next_cursor);
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const selected = catalog.find((item) => item.id === datasetId);
+  return (
+    <div className="workbench">
+      <aside className="controls" aria-label="Backtest configuration">
+        <form onSubmit={(event) => void upload(event)} className="panel">
+          <h2>Register dataset</h2>
+          <div className="field-grid">
+            <label>
+              Pair
+              <select name="instrument">
+                <option>BTC/EUR</option>
+                <option>ETH/EUR</option>
+                <option>SOL/EUR</option>
+              </select>
+            </label>
+            <label>
+              File format
+              <select name="format">
+                <option value="kraken-ohlcvt">Kraken archive CSV</option>
+                <option value="kraken-ohlc-rest">Kraken REST JSON</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Historical file
+            <input name="file" type="file" accept=".csv,.json" required />
+          </label>
+          <button disabled={busy}>Register file</button>
+        </form>
+        <form onSubmit={(event) => void submit(event)} className="panel">
+          <h2>Configure backtest</h2>
+          <label>
+            Dataset
+            <select
+              value={datasetId}
+              onChange={(event) => setDatasetId(event.target.value)}
+              required
+            >
+              <option value="">Select a dataset</option>
+              {catalog.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.instrument} · {item.candle_count} bars ·{' '}
+                  {item.id.slice(0, 8)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {nextCursor && (
+            <button
+              type="button"
+              onClick={() => void loadDatasets()}
+              disabled={busy}
+            >
+              Load more datasets
+            </button>
+          )}
+          {selected && (
+            <p className="dataset-period">
+              {selected.first_opened_at} → {selected.last_closed_at}
+            </p>
+          )}
+          {strategy && (
+            <>
+              <p className="strategy-name">
+                {strategy.name} <span>v{strategy.version}</span>
+              </p>
+              <div className="field-grid">
+                {strategy.fields.map((field) => (
+                  <label key={field.path}>
+                    {field.label} <span>{field.unit}</span>
+                    <input
+                      value={inputs[field.path] ?? ''}
+                      required
+                      inputMode="decimal"
+                      aria-invalid={
+                        fieldError?.field === field.path || undefined
+                      }
+                      aria-describedby={
+                        fieldError?.field === field.path
+                          ? 'parameter-error'
+                          : undefined
+                      }
+                      onChange={(event) =>
+                        setInputs({
+                          ...inputs,
+                          [field.path]: event.target.value,
+                        })
+                      }
+                    />
+                    {fieldError?.field === field.path && (
+                      <span
+                        id="parameter-error"
+                        className="field-error"
+                        role="alert"
+                      >
+                        {fieldError.message}
+                      </span>
+                    )}
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+          <button
+            className="primary"
+            disabled={busy || !datasetId || !strategy}
+          >
+            Run backtest
+          </button>
+        </form>
+      </aside>
+      <section aria-label="Research results" className="result-area">
+        <div aria-live="polite" role="status">
+          {message}
+        </div>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {result ? (
+          <ResearchReport report={result} />
+        ) : (
+          !message &&
+          !error && (
+            <p className="empty">
+              Register a dataset and run a backtest to see its report.
+            </p>
+          )
+        )}
+      </section>
+    </div>
+  );
+}

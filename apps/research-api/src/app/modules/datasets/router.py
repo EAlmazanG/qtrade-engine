@@ -1,0 +1,133 @@
+import csv
+import re
+from datetime import datetime
+from hashlib import sha256
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict
+from qtrade_adapters.kraken import SourceFormat, load_hourly
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.db.session import get_session
+from app.modules.datasets.model import DatasetRecord
+
+router = APIRouter(prefix="/datasets", tags=["datasets"])
+MAX_DATASET_BYTES = 16 * 1024 * 1024
+Instrument = Literal["BTC/EUR", "ETH/EUR", "SOL/EUR"]
+DatasetId = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
+Database = Annotated[Session, Depends(get_session)]
+
+
+class DatasetView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    sha256: str
+    instrument: Instrument
+    source_format: SourceFormat
+    candle_count: int
+    first_opened_at: datetime
+    last_closed_at: datetime
+
+
+class DatasetPage(BaseModel):
+    items: list[DatasetView]
+    next_cursor: str | None
+
+
+def _error(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(
+        status, detail={"code": code, "message": message, "request_id": uuid4().hex}
+    )
+
+
+async def _read_upload(request: Request) -> bytes:
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/octet-stream":
+        raise _error(
+            415, "unsupported_media_type", "Send dataset bytes as application/octet-stream"
+        )
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > MAX_DATASET_BYTES:
+            raise _error(413, "dataset_too_large", "The dataset exceeds 16 MiB")
+        payload.extend(chunk)
+    return bytes(payload)
+
+
+def _register(
+    payload: bytes, instrument: Instrument, source_format: SourceFormat, database: Session
+) -> tuple[DatasetView, bool]:
+    try:
+        dataset = load_hourly(payload, instrument, source_format)
+    except (ValueError, OSError, csv.Error) as error:
+        raise _error(422, "invalid_dataset", "The file is not valid hourly market data") from error
+    digest = sha256(payload).hexdigest()
+    dataset_id = sha256(f"{instrument}\n{source_format}\n{digest}".encode()).hexdigest()
+    statement = (
+        insert(DatasetRecord)
+        .values(
+            id=dataset_id,
+            sha256=digest,
+            instrument=instrument,
+            source_format=source_format,
+            candle_count=len(dataset.candles),
+            first_opened_at=dataset.candles[0].opened_at.isoformat(),
+            last_closed_at=dataset.candles[-1].closed_at.isoformat(),
+            payload=payload,
+        )
+        .on_conflict_do_nothing(index_elements=[DatasetRecord.id])
+        .returning(DatasetRecord.id)
+    )
+    created = database.scalar(statement) is not None
+    database.commit()
+    record = database.get_one(DatasetRecord, dataset_id)
+    return DatasetView.model_validate(record), created
+
+
+@router.post("", status_code=201, responses={200: {"model": DatasetView}})
+async def register_dataset(
+    request: Request,
+    response: Response,
+    instrument: Instrument,
+    source_format: SourceFormat,
+    database: Database,
+) -> DatasetView:
+    payload = await _read_upload(request)
+    result, created = await run_in_threadpool(
+        _register, payload, instrument, source_format, database
+    )
+    response.status_code = 201 if created else 200
+    response.headers["Location"] = request.url_for("get_dataset", dataset_id=result.id).path
+    return result
+
+
+@router.get("")
+def list_datasets(
+    database: Database,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    after: DatasetId | None = None,
+) -> DatasetPage:
+    statement = select(DatasetRecord).order_by(DatasetRecord.id).limit(limit + 1)
+    if after is not None:
+        statement = statement.where(DatasetRecord.id > after)
+    records = database.scalars(statement).all()
+    return DatasetPage(
+        items=[DatasetView.model_validate(record) for record in records[:limit]],
+        next_cursor=records[limit - 1].id if len(records) > limit else None,
+    )
+
+
+@router.get("/{dataset_id}")
+def get_dataset(dataset_id: str, database: Database) -> DatasetView:
+    if not re.fullmatch(r"[0-9a-f]{64}", dataset_id):
+        raise _error(404, "dataset_not_found", "Dataset not found")
+    record = database.get(DatasetRecord, dataset_id)
+    if record is None:
+        raise _error(404, "dataset_not_found", "Dataset not found")
+    return DatasetView.model_validate(record)

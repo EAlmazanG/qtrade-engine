@@ -4,15 +4,15 @@ PYTHON ?= python3
 RESEARCH_ENV = $(if $(wildcard .env),.env,.env.example)
 RESEARCH = docker compose --env-file $(RESEARCH_ENV) -f infra/compose/compose.research.yaml
 OPS = docker compose --project-name "$(or $(QTRADE_OPS_PROJECT),qtrade-ops)" -f infra/compose/compose.ops.yaml
-PY_API = uv run --directory apps/research-api --locked --extra dev
+PY_API = PYTHONPATH=$(RESEARCH_PYTHONPATH) uv run --directory apps/research-api --locked --extra dev
 WEB = npm --prefix apps/research-web
-RESEARCH_PYTHONPATH = packages/engine:packages/adapters:packages/research
+RESEARCH_PYTHONPATH = $(CURDIR)/packages/engine:$(CURDIR)/packages/adapters:$(CURDIR)/packages/research
 VALIDATION_IMAGE = example.invalid/qtrade/ops-web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 .PHONY: help doctor setup hooks-install hooks-run docs-check docs-suggest quick-check \
 	dev-up dev-down dev-logs dev-ps compose-research-check compose-check ops-config ops-up ops-down ops-logs \
 	lint format typecheck test ci api-lint api-format api-typecheck api-test api-migrate \
-	web-lint web-format web-typecheck web-test engine-test reference research-backtest
+	web-lint web-format web-typecheck web-test engine-test reference research-backtest research-worker
 
 help:
 	@echo "qtrade-engine"
@@ -92,10 +92,10 @@ test: engine-test api-test web-test
 ci: docs-check compose-check lint typecheck test
 
 api-lint:
-	@$(PY_API) ruff check src tests ../../packages ../../tests
+	@$(PY_API) ruff check src tests alembic/versions ../../packages ../../tests
 
 api-format:
-	@$(PY_API) ruff format src tests ../../packages ../../tests
+	@$(PY_API) ruff format src tests alembic/versions ../../packages ../../tests
 
 api-typecheck:
 	@$(PY_API) mypy src ../../packages
@@ -117,6 +117,9 @@ web-typecheck:
 
 web-test:
 	@$(WEB) test -- --runInBand
+
+research-worker:
+	@$(PY_API) python -m app.modules.runs.worker
 
 engine-test:
 	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) -m unittest discover -s tests

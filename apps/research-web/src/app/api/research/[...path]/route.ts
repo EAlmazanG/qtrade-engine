@@ -1,0 +1,71 @@
+import type { NextRequest } from 'next/server';
+
+const maxUpload = 16 * 1024 * 1024;
+
+function error(status: number, message: string) {
+  return Response.json({ detail: { message } }, { status });
+}
+
+async function forward(request: NextRequest): Promise<Response> {
+  const resource = request.nextUrl.pathname.slice('/api/research/'.length);
+  const write = request.method === 'POST';
+  const allowed = write
+    ? /^(datasets|runs)$/.test(resource)
+    : /^(strategies|datasets|runs|runs\/[a-f0-9]{64}(\/report)?)$/.test(
+        resource,
+      );
+  if (!allowed) return error(404, 'Research endpoint not found');
+
+  const origin = process.env.RESEARCH_API_ORIGIN ?? 'http://127.0.0.1:8000';
+  const url = new URL('/api/v1/' + resource + request.nextUrl.search, origin);
+  const headers = new Headers();
+  const contentType = request.headers.get('content-type');
+  if (contentType) headers.set('content-type', contentType);
+
+  const reader = request.body?.getReader();
+  const limit = resource === 'datasets' ? maxUpload : 32 * 1024;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return error(413, 'The request exceeds the upload limit');
+      }
+      chunks.push(value);
+    }
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const upstream = await fetch(url, {
+      method: request.method,
+      headers,
+      body: write ? body : undefined,
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(60_000),
+    });
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: {
+        'content-type':
+          upstream.headers.get('content-type') ?? 'application/json',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    });
+  } catch {
+    return error(502, 'The local research API is unavailable');
+  }
+}
+
+export { forward as GET, forward as POST };

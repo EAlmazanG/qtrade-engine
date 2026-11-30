@@ -21,11 +21,30 @@ services:
       retries: 5
     security_opt: [no-new-privileges:true]
 
+  research-worker:
+    build:
+      context: ../..
+      dockerfile: infra/docker/research-api.Dockerfile
+    command: ["/opt/venv/bin/python", "-m", "app.modules.runs.worker"]
+    init: true
+    restart: on-failure
+    network_mode: none
+    environment:
+      DATABASE_URL: sqlite:////data/research.sqlite3
+    volumes:
+      - research-data:/data
+    depends_on:
+      research-api:
+        condition: service_healthy
+    security_opt: [no-new-privileges:true]
+
   research-web:
     build:
       context: ../..
       dockerfile: infra/docker/research-web.Dockerfile
     init: true
+    environment:
+      RESEARCH_API_ORIGIN: http://research-api:8000
     ports:
       - "127.0.0.1:${RESEARCH_WEB_PORT:-3000}:3000"
     security_opt: [no-new-privileges:true]
