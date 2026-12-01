@@ -18,7 +18,7 @@ from qtrade_adapters.kraken import PAIR_KEYS, PAPER_MAX_LOOKBACK
 from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts
 from qtrade_engine.moving_average import MovingAverage
 
-from qtrade_runner.feed import Snapshot, latest_hour
+from qtrade_runner.feed import HourlyFeed, Snapshot
 from qtrade_runner.store import audit, connect, migrate
 from qtrade_runner.venue import Order, Outcome, PaperVenue, Side
 
@@ -523,9 +523,10 @@ def main() -> int:
         runner = Runner(
             path, config, PaperVenue(Path(os.environ["QTRADE_PAPER_DB"]), config.initial_cash)
         )
+        feed = HourlyFeed(config.instrument, config.history_length)
         while not shutdown.is_set():
             try:
-                snapshot = latest_hour(config.instrument, config.history_length)
+                snapshot = feed.sample(datetime.now(UTC))
             except (OSError, ValueError, DecimalException, KeyError, StopIteration):
                 snapshot = None
             runner.cycle(datetime.now(UTC), snapshot)

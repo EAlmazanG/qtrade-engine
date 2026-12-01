@@ -1,5 +1,5 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -45,4 +45,29 @@ def latest_hour(instrument: str, closed_bars: int = 2) -> Snapshot:
     )
     with urlopen(f"https://api.kraken.com/0/public/OHLC?{query}", timeout=10) as response:
         raw = response.read(200_000)
-    return decode_snapshot(raw, instrument, datetime.now(UTC))
+    snapshot = decode_snapshot(raw, instrument, datetime.now(UTC))
+    return replace(snapshot, history=snapshot.history[-closed_bars:])
+
+
+class HourlyFeed:
+    def __init__(self, instrument: str, closed_bars: int) -> None:
+        self.instrument = instrument
+        self.closed_bars = closed_bars
+        self._cached: Snapshot | None = None
+
+    def sample(self, now: datetime) -> Snapshot:
+        cached = self._cached
+        if cached is not None and cached.open_time <= now < cached.open_time + HOUR:
+            quote = latest_hour(self.instrument)
+            if (
+                quote.open_time == cached.open_time
+                and len(quote.history) == 2
+                and quote.history == cached.history[-2:]
+            ):
+                return replace(quote, history=cached.history)
+        snapshot = latest_hour(self.instrument, self.closed_bars)
+        if self.closed_bars > 2 and len(snapshot.history) == self.closed_bars:
+            self._cached = snapshot
+        else:
+            self._cached = None
+        return snapshot

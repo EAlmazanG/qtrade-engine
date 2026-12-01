@@ -6,11 +6,12 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import call, patch
 
-from qtrade_adapters.kraken import load_hourly
+from qtrade_adapters.kraken import PAPER_MAX_LOOKBACK, load_hourly
 from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts, run_backtest
 from qtrade_engine.moving_average import MovingAverage
-from qtrade_runner.feed import Snapshot, decode_snapshot
+from qtrade_runner.feed import HourlyFeed, Snapshot, decode_snapshot, latest_hour
 from qtrade_runner.paper_review import review
 from qtrade_runner.runner import Configuration, Runner, load_config
 from qtrade_runner.store import audit, connect, migrate
@@ -188,6 +189,13 @@ class PaperRunnerTest(TestCase):
         config = load_config(path)
         self.assertEqual(config.moving_average, MovingAverage(6, 24))
         self.assertEqual(config.history_length, 24)
+        raw["moving_average"]["slow_period"] = PAPER_MAX_LOOKBACK
+        path.write_text(json.dumps(raw))
+        self.assertEqual(load_config(path).history_length, 719)
+        raw["moving_average"]["slow_period"] += 1
+        path.write_text(json.dumps(raw))
+        with self.assertRaisesRegex(ValueError, "exceeds the supported feed lookback"):
+            load_config(path)
 
     def test_accepted_then_timeout_is_reconciled_without_resubmission(self) -> None:
         self.command("resume", 1)
@@ -356,6 +364,60 @@ class PaperRunnerTest(TestCase):
         self.assertEqual(snapshot.opening, 103)
         with self.assertRaisesRegex(ValueError, "current UTC hour"):
             decode_snapshot(raw, "BTC/EUR", now + HOUR)
+
+    def test_feed_requests_capacity_without_committing_the_open_bar(self) -> None:
+        now = self.quote(0).observed_at
+        epoch = int(now.timestamp())
+        rows = [
+            [epoch - hours * 3600, "100", "100", "100", "100", "100", "1", 1]
+            for hours in range(PAPER_MAX_LOOKBACK, 0, -1)
+        ]
+        rows.append([epoch, "120", "140", "120", "135", "130", "2", 2])
+        raw = json.dumps({"error": [], "result": {"last": epoch, "XXBTZEUR": rows}}).encode()
+        with (
+            patch("qtrade_runner.feed.datetime", wraps=datetime) as clock,
+            patch("qtrade_runner.feed.urlopen") as open_url,
+        ):
+            clock.now.return_value = now
+            open_url.return_value.__enter__.return_value.read.return_value = raw
+            snapshot = latest_hour("BTC/EUR", PAPER_MAX_LOOKBACK)
+            self.assertIn(f"since={epoch - 720 * 3600}", open_url.call_args.args[0])
+        self.assertEqual(len(snapshot.history), 719)
+        self.assertEqual(snapshot.history[0].opened_at, now - 719 * HOUR)
+        self.assertEqual((snapshot.closed.closing, snapshot.latest), (100, 135))
+
+    def test_feed_reuses_matching_history_and_refreshes_for_revisions_and_new_hours(self) -> None:
+        full = replace(self.quote(1), history=self.candles[:2])
+        first = full.history[0]
+        earlier = replace(first, opened_at=first.opened_at - HOUR, closed_at=first.opened_at)
+        full = replace(full, history=(earlier, *full.history))
+        short = replace(full, history=full.history[-2:], latest=Decimal(102))
+        revised = replace(short.history[0], volume=short.history[0].volume + 1)
+        changed = replace(short, history=(revised, short.closed))
+        refreshed = replace(changed, history=(earlier, *changed.history))
+        later = full.open_time + HOUR
+        next_hour = Snapshot(self.candles[-1], later, Decimal(95), Decimal(95), later, self.candles)
+        feed = HourlyFeed("BTC/EUR", 3)
+        with patch(
+            "qtrade_runner.feed.latest_hour",
+            side_effect=(full, short, changed, refreshed, next_hour),
+        ) as fetch:
+            self.assertEqual(feed.sample(full.open_time), full)
+            matched = feed.sample(full.open_time + timedelta(seconds=15))
+            self.assertEqual(matched.history, full.history)
+            self.assertEqual(matched.latest, Decimal(102))
+            self.assertEqual(feed.sample(full.open_time + timedelta(seconds=30)), refreshed)
+            self.assertEqual(feed.sample(later), next_hour)
+            self.assertEqual(
+                fetch.call_args_list,
+                [
+                    call("BTC/EUR", 3),
+                    call("BTC/EUR"),
+                    call("BTC/EUR"),
+                    call("BTC/EUR", 3),
+                    call("BTC/EUR", 3),
+                ],
+            )
 
 
 class ExecutionProjectionTest(TestCase):

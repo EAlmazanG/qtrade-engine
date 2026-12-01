@@ -30,7 +30,7 @@ PYTHONPATH=packages/engine:packages/adapters:packages/research \
   > var/paper-candidate.json
 ```
 
-The generator reads the ledger in read-only mode. It copies the validated parameters and associates the candidate, experiment and evaluation IDs with the configuration. Review the data provenance and explicit risk limits before supplying the file through `QTRADE_LOCAL_PAPER_CONFIG_FILE`. Use a fresh local paper account volume for a different configuration. It starts paused. The hourly Kraken paper runner accepts the threshold and moving average strategies. Synthetic receipt fixtures verify the handoff during development.
+The generator reads the ledger in read-only mode. It copies the validated parameters and associates the candidate, experiment and evaluation IDs with the configuration. Review the data provenance and explicit risk limits before supplying the file through `QTRADE_LOCAL_PAPER_CONFIG_FILE`. Use a fresh local paper account volume for a different configuration. It starts paused. The hourly Kraken paper runner accepts threshold and moving average strategies with up to 719 closed bars of lookback. Synthetic receipt fixtures verify the handoff during development.
 
 Run `make ci` for the full check suite. For smaller edits, run `make lint typecheck SCOPE=python` or `make lint typecheck test SCOPE=web`. Use `make test SCOPE=api` for API tests or `make test SCOPE=core` for engine and paper operations tests. Run `make stage` to verify the standalone operations deployment in disposable containers.
 
