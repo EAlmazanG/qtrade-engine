@@ -59,7 +59,27 @@ class KrakenHistoryTest(TestCase):
             ]
             encoded = subprocess.check_output(args)
             self.assertEqual(encoded, subprocess.check_output(args))
+            gated = subprocess.check_output([*args, "--minimum-retained-coverage", "0.9"])
+            gated_result = json.loads(gated)
+            self.assertEqual(gated_result["identity"]["minimum_retained_coverage"], "0.9")
+            self.assertEqual(
+                gated_result["coverage"],
+                {
+                    "scheduled_hours": 66,
+                    "shared_hours": 62,
+                    "retained_hours": 60,
+                    "scheduled_validation_hours": 36,
+                },
+            )
+            blocked = subprocess.run(
+                [*args, "--minimum-retained-coverage", "0.92"], capture_output=True, check=False
+            )
+            self.assertEqual(blocked.returncode, 2)
+            self.assertFalse(blocked.stdout)
+            self.assertIn("60 of 66 scheduled hours", json.loads(blocked.stderr)["error"])
         result = json.loads(encoded)
+        self.assertNotIn("coverage", result)
+        self.assertNotEqual(gated_result["batch_id"], result["batch_id"])
         self.assertEqual(result["planned_replays"], 42)
         self.assertEqual(result["skipped"][0]["reason"], "insufficient_bars")
         self.assertEqual(len(result["segments"]), 2)

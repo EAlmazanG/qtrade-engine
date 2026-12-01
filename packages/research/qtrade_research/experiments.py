@@ -27,6 +27,7 @@ def main() -> int:
     prepared.add_argument("--max-replays", required=True, type=int)
     prepared.add_argument("--max-bar-work", required=True, type=int)
     prepared.add_argument("--segment-notional")
+    prepared.add_argument("--minimum-retained-coverage", metavar="RATIO")
     sensitivity = commands.add_parser("sensitivity", help="Replay fixed development grid settings")
     sensitivity.add_argument("--report", type=Path, required=True)
     sensitivity.add_argument("--scenario", default="base")
@@ -81,6 +82,9 @@ def main() -> int:
                 Budget(args.max_replays, args.max_bar_work),
                 segment_notional=Decimal(args.segment_notional)
                 if args.segment_notional is not None
+                else None,
+                minimum_retained_coverage=Decimal(args.minimum_retained_coverage)
+                if args.minimum_retained_coverage is not None
                 else None,
             )
         elif args.command == "diagnose":

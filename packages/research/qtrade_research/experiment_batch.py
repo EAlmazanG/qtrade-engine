@@ -30,7 +30,7 @@ def _read(archive: ZipFile, name: str) -> bytes:
     return archive.read(entry)
 
 
-def _segments(archive: ZipFile, instrument: str) -> list[Segment]:
+def _segments(archive: ZipFile, instrument: str) -> tuple[int, list[Segment]]:
     if len(set(archive.namelist())) != len(archive.infolist()):
         raise ValueError("Prepared Kraken archive has duplicate entries")
     manifest = json.loads(_read(archive, "manifest.json"))
@@ -39,6 +39,8 @@ def _segments(archive: ZipFile, instrument: str) -> list[Segment]:
     if instrument not in {source["instrument"] for source in manifest["sources"]}:
         raise ValueError("The instrument is missing from this archive")
     start, end = (datetime.fromisoformat(manifest[field]) for field in ("start", "end"))
+    if start.utcoffset() is None or end.utcoffset() is None or end <= start or (end - start) % HOUR:
+        raise ValueError("The study interval must contain a positive whole number of hours")
     previous = start
     segments = []
     for row in manifest["segments"]:
@@ -63,7 +65,7 @@ def _segments(archive: ZipFile, instrument: str) -> list[Segment]:
         if len(selected) != 1 or selected[0]["member"] != expected:
             raise ValueError("Segment archive file does not match the selected instrument")
         segments.append(Segment(opened_at, closed_at, count, expected, selected[0]["sha256"]))
-    return segments
+    return (end - start) // HOUR, segments
 
 
 def run_prepared_batch(
@@ -73,6 +75,7 @@ def run_prepared_batch(
     budget: Budget,
     *,
     segment_notional: Decimal | None = None,
+    minimum_retained_coverage: Decimal | None = None,
 ) -> dict[str, object]:
     if instrument not in INSTRUMENTS:
         raise ValueError("Select a supported Kraken instrument")
@@ -82,8 +85,14 @@ def run_prepared_batch(
         not segment_notional.is_finite() or not 0 < segment_notional <= spec.parameters.initial_cash
     ):
         raise ValueError("Segment notional must be positive and fit the starting cash")
+    if minimum_retained_coverage is not None and (
+        not minimum_retained_coverage.is_finite() or not 0 < minimum_retained_coverage <= 1
+    ):
+        raise ValueError(
+            "Minimum retained coverage must be a ratio greater than zero and at most one"
+        )
 
-    identity = {
+    identity: dict[str, object] = {
         "schema_version": 1,
         "protocol": "independent-kraken-segments-v1",
         "archive_sha256": sha256(raw).hexdigest(),
@@ -92,23 +101,40 @@ def run_prepared_batch(
         "budget": asdict(budget),
         "segment_notional_eur": segment_notional,
     }
+    if minimum_retained_coverage is not None:
+        identity["minimum_retained_coverage"] = minimum_retained_coverage
     window = spec.windows
     minimum = window.warmup_bars + window.training_bars + window.gap_bars + 2 * window.test_bars
     try:
         with ZipFile(BytesIO(raw)) as archive, localcontext(Context(prec=34)):
-            segments = _segments(archive, instrument)
+            scheduled_hours, segments = _segments(archive, instrument)
             skipped = []
-            planned_replays = planned_bar_work = 0
+            planned_replays = planned_bar_work = scheduled_validation_hours = 0
             planned = []
             for segment in segments:
                 reason = "not_exported" if segment.member is None else "insufficient_bars"
                 if segment.member is None or segment.bar_count < minimum:
                     skipped.append({**asdict(segment), "reason": reason})
                     continue
-                _, replays, work = check_budget(segment.bar_count, spec)
+                folds, replays, work = check_budget(segment.bar_count, spec)
                 planned_replays += replays
                 planned_bar_work += work
+                scheduled_validation_hours += len(folds) * window.test_bars
                 planned.append(segment)
+            coverage: dict[str, object] = {}
+            if minimum_retained_coverage is not None:
+                retained_hours = sum(segment.bar_count for segment in planned)
+                if retained_hours < minimum_retained_coverage * scheduled_hours:
+                    raise ValueError(
+                        f"Retained coverage is below {minimum_retained_coverage}: "
+                        f"{retained_hours} of {scheduled_hours} scheduled hours"
+                    )
+                coverage["coverage"] = {
+                    "scheduled_hours": scheduled_hours,
+                    "shared_hours": sum(segment.bar_count for segment in segments),
+                    "retained_hours": retained_hours,
+                    "scheduled_validation_hours": scheduled_validation_hours,
+                }
             if not planned:
                 raise ValueError("No exported segment has two full validation windows")
             if planned_replays > budget.max_replays or planned_bar_work > budget.max_bar_work:
@@ -160,4 +186,5 @@ def run_prepared_batch(
         "planned_bar_work": planned_bar_work,
         "skipped": skipped,
         "segments": reports,
+        **coverage,
     }
