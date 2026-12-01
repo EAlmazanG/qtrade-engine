@@ -137,6 +137,42 @@ class ExperimentTest(TestCase):
         with self.assertRaisesRegex(ValueError, "original development data and configuration"):
             compare_fixed_grid(raw, "ETH/EUR", "kraken-ohlcvt", specification, saved, "base")
 
+    def test_fixed_grid_notional_uses_the_open_without_future_prices(self) -> None:
+        specification = parse_experiment(json.loads(CONFIG.read_bytes()))
+
+        def replay(raw: bytes, scenario: str, notional: str = "500") -> dict[str, object]:
+            return compare_fixed_grid(
+                raw,
+                "BTC/EUR",
+                "kraken-ohlcvt",
+                specification,
+                json.loads(encode_json(asdict(self.run_model(raw)))),
+                scenario,
+                window_notional=Decimal(notional),
+            )
+
+        raw = DATA.read_bytes()
+        original = json.loads(encode_json(replay(raw, "base")))
+        stressed = json.loads(encode_json(replay(raw, "double_costs")))
+        self.assertEqual(original["quote_currency"], "EUR")
+        self.assertEqual(Decimal(original["folds"][0]["order_quantity"]), Decimal("5.55555555"))
+        self.assertEqual(
+            [fold["order_quantity"] for fold in original["folds"]],
+            [fold["order_quantity"] for fold in stressed["folds"]],
+        )
+        rows = raw.splitlines()
+        row = rows[12].split(b",")
+        rows[12] = b",".join([row[0], row[1], b"110", row[3], b"110", *row[5:]])
+        changed = json.loads(encode_json(replay(b"\n".join(rows) + b"\n", "base")))
+        self.assertEqual(
+            original["folds"][0]["order_quantity"], changed["folds"][0]["order_quantity"]
+        )
+        self.assertNotEqual(original["folds"][0]["trials"], changed["folds"][0]["trials"])
+        with self.assertRaisesRegex(ValueError, "positive and fit"):
+            replay(raw, "base", "NaN")
+        with self.assertRaisesRegex(ValueError, "too small"):
+            replay(raw, "base", "0.00000001")
+
     def test_budget_and_failed_trial_are_enforced(self) -> None:
         config = json.loads(CONFIG.read_bytes())
         config["budget"]["max_replays"] = 27

@@ -639,11 +639,16 @@ async def test_equity_experiment_and_frozen_sample(
                 "AAPL",
                 "--source-format",
                 source_format,
+                "--window-notional",
+                "500",
             ]
         )
     )
     assert fixed["experiment_id"] == output["experiment_id"]
     assert len(fixed["parameters"]) == 2
+    assert fixed["quote_currency"] == "USD"
+    assert fixed["quantity_increment"] == "1"
+    assert all(fold["order_quantity"].isdigit() for fold in fixed["folds"])
     assert fixed["folds"][0]["opened_at"] == output["folds"][0]["validation_opened_at"]
     assert fixed["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
     with pytest.raises(ValueError, match="original equity research archive"):

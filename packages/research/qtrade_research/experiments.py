@@ -3,7 +3,7 @@ import json
 import sqlite3
 import sys
 from dataclasses import asdict
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from pathlib import Path
 
 from qtrade_research.__main__ import BacktestArguments
@@ -24,6 +24,9 @@ def main() -> int:
     sensitivity = commands.add_parser("sensitivity", help="Replay fixed development grid settings")
     sensitivity.add_argument("--report", type=Path, required=True)
     sensitivity.add_argument("--scenario", default="base")
+    sensitivity.add_argument(
+        "--window-notional", help="Quote currency amount per validation window"
+    )
     for command in (batch, sensitivity):
         command.add_argument("--instrument", required=True)
         command.add_argument("--config", type=Path, required=True)
@@ -74,6 +77,9 @@ def main() -> int:
                 parse_experiment(json.loads(args.config.read_bytes())),
                 json.loads(args.report.read_bytes()),
                 args.scenario,
+                window_notional=Decimal(args.window_notional)
+                if args.window_notional is not None
+                else None,
             )
         elif args.command == "evaluate":
             output = evaluate_final(

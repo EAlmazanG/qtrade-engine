@@ -1,7 +1,7 @@
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from decimal import Context, Decimal, localcontext
+from decimal import ROUND_DOWN, Context, Decimal, localcontext
 from functools import partial
 from hashlib import sha256
 from math import prod
@@ -43,6 +43,8 @@ def compare_fixed_grid(
     spec: ExperimentSpec,
     report: object,
     scenario: str,
+    *,
+    window_notional: Decimal | None = None,
 ) -> dict[str, object]:
     identity = digest(asdict(identify(sha256(raw).hexdigest(), instrument, source_format, spec)))
     if (
@@ -62,7 +64,13 @@ def compare_fixed_grid(
     )
     if costs is None:
         raise ValueError("Scenario is not part of the experiment")
+    if window_notional is not None and (
+        not window_notional.is_finite()
+        or not Decimal(0) < window_notional <= spec.parameters.initial_cash
+    ):
+        raise ValueError("Window notional must be positive and fit the starting cash")
     read_window: Callable[[Window], CandleWindow]
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
         if spec.parameters.order_quantity != spec.parameters.order_quantity.to_integral_value():
             raise ValueError("Equity experiments require a whole-share order quantity")
@@ -80,17 +88,40 @@ def compare_fixed_grid(
         raise ValueError("Fixed-grid comparison exceeds the configured replay or bar budget")
 
     with localcontext(Context(prec=34)):
-        results = []
+        results: list[FixedFold] = []
+        quantities: list[Decimal] = []
+        quantum = Decimal(1) if equity else Decimal("0.00000001")
         for fold in folds:
             window = read_window(fold.validation)
+            parameters = spec.parameters
+            if window_notional is not None:
+                quantity = (window_notional / window.scored[0].opening).quantize(
+                    quantum, rounding=ROUND_DOWN
+                )
+                if quantity == 0:
+                    raise ValueError(
+                        "Window notional is too small for the replay quantity increment"
+                    )
+                quantities.append(quantity)
+                parameters = replace(parameters, order_quantity=quantity)
             results.append(
                 FixedFold(
                     window.scored[0].opened_at,
                     window.scored[-1].closed_at,
-                    score(window, spec.parameters, None, costs),
-                    tuple(score(window, spec.parameters, item, costs) for item in spec.candidates),
+                    score(window, parameters, None, costs),
+                    tuple(score(window, parameters, item, costs) for item in spec.candidates),
                 )
             )
+        entries = [asdict(fold) for fold in results]
+        sizing = {}
+        if window_notional is not None:
+            for entry, quantity in zip(entries, quantities, strict=True):
+                entry["order_quantity"] = quantity
+            sizing = {
+                "window_notional": window_notional,
+                "quote_currency": "USD" if equity else "EUR",
+                "quantity_increment": quantum,
+            }
         return {
             "schema_version": 1,
             "method": "fixed-grid-development-only-v1",
@@ -104,7 +135,8 @@ def compare_fixed_grid(
                 _summary(candidate, tuple(fold.trials[index] for fold in results))
                 for index, candidate in enumerate(spec.candidates)
             ],
-            "folds": [asdict(fold) for fold in results],
+            "folds": entries,
+            **sizing,
         }
 
 
