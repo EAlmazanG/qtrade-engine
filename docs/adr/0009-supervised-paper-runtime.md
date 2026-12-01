@@ -10,6 +10,8 @@ Separate the paper venue ledger from the operational journal. The runner records
 
 A decision uses closed candles only. With a fresh snapshot received within the next-open tolerance, the model simulates execution at the reported opening with configured costs. This is a paper convention. Record when the opening was observed. Skip a missed opening and the first observation after an hourly gap. Treat the current candle's latest trade as the manual simulated close reference. Risk checks enforce cash, quantity, notional and loss limits on the one account.
 
+An operator records the quality criteria and observation interval before a supervised trial. The local review binds them to the evidence-linked configuration and checks the journal against the simulated fills. A period becomes eligible for acceptance after its exclusive end.
+
 The API stores authorized commands before the runner consumes them. Pause blocks automatic decisions while reconciliation continues. Cancel applies to unsubmitted intents. Close is a separate simulated sell command and skips the automatic signal for that cycle. Resume requires a fresh feed, reconciled state and valid exposure limits. The panel reads confirmed modes and command outcomes.
 
 ## Deployment

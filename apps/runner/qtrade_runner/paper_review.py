@@ -4,25 +4,36 @@ import sqlite3
 import sys
 from collections import Counter
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Context, Decimal, DecimalException, localcontext
 from pathlib import Path
+from typing import TypedDict
 
 from qtrade_engine.backtest import Side
 
+from qtrade_runner.paper_protocol import HOUR, PaperProtocol, parse_hour, read_protocol
 from qtrade_runner.runner import Configuration, load_config
 
-HOUR = timedelta(hours=1)
 
-
-def _hour(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.utcoffset() is None:
-        raise ValueError("Paper review bounds require explicit offsets")
-    parsed = parsed.astimezone(UTC)
-    if parsed.minute or parsed.second or parsed.microsecond:
-        raise ValueError("Paper review bounds must align to UTC hours")
-    return parsed
+class ObservationReview(TypedDict):
+    config_id: str
+    instrument: str
+    research_evidence: dict[str, str]
+    start: str
+    end: str
+    expected_hours: int
+    observed_hours: int
+    missing_hours: int
+    decisions: dict[str, int]
+    executions_reviewed: int
+    matched_executions: int
+    unmatched_signals: dict[str, int]
+    mismatches: dict[str, int]
+    first_issues: list[dict[str, object]]
+    total_recorded_friction: str
+    currency: str
+    max_feed_lag_ms: int | None
+    max_decision_lag_ms: int | None
 
 
 def _target(config: Configuration, values: list[str]) -> int | None:
@@ -41,8 +52,8 @@ def _target(config: Configuration, values: list[str]) -> int | None:
     return target
 
 
-def review(path: Path, config: Configuration, start: datetime, end: datetime) -> dict[str, object]:
-    first, last = _hour(start.isoformat()), _hour(end.isoformat())
+def review(path: Path, config: Configuration, start: datetime, end: datetime) -> ObservationReview:
+    first, last = parse_hour(start.isoformat()), parse_hour(end.isoformat())
     if last <= first or not config.research_evidence:
         raise ValueError("Use an evidence-linked paper configuration and an increasing date range")
 
@@ -77,7 +88,7 @@ def review(path: Path, config: Configuration, start: datetime, end: datetime) ->
         )
         for row in rows:
             observation = json.loads(row["payload"])
-            opened = _hour(observation["open_at"])
+            opened = parse_hour(observation["open_at"])
             if opened in observed:
                 raise ValueError("Duplicate opening in the paper evidence")
             observed.add(opened)
@@ -90,7 +101,7 @@ def review(path: Path, config: Configuration, start: datetime, end: datetime) ->
             received = datetime.fromisoformat(observation["observed_at"])
             decided = datetime.fromisoformat(row["time"])
             if (
-                _hour(observation["closed_at"]) != opened
+                parse_hour(observation["closed_at"]) != opened
                 or int((received - opened).total_seconds() * 1000)
                 != observation["observed_delay_ms"]
                 or int((decided - opened).total_seconds() * 1000)
@@ -100,6 +111,10 @@ def review(path: Path, config: Configuration, start: datetime, end: datetime) ->
                 issues.append("timing")
             if target != observation["target"]:
                 issues.append("target")
+            if reason == "position_unchanged" and target != int(
+                Decimal(observation["position"]) > 0
+            ):
+                issues.append("position")
             if reason == "signal":
                 position = Decimal(observation["position"])
                 if target is None or target == int(position > 0):
@@ -156,15 +171,63 @@ def review(path: Path, config: Configuration, start: datetime, end: datetime) ->
     }
 
 
+def review_protocol(
+    path: Path, config: Configuration, protocol: PaperProtocol, *, as_of: datetime
+) -> dict[str, object]:
+    if protocol.config_id != config.id:
+        raise ValueError("The paper protocol belongs to a different bot configuration")
+    if as_of.utcoffset() is None:
+        raise ValueError("The protocol review clock requires an offset")
+    report = review(path, config, protocol.start, protocol.end)
+    decisions = report["decisions"]
+    usable = decisions.get("signal", 0) + decisions.get("position_unchanged", 0)
+    expected = report["expected_hours"]
+    feed_lag, decision_lag = report["max_feed_lag_ms"], report["max_decision_lag_ms"]
+    with localcontext(Context(prec=34)):
+        coverage_met = usable > 0 and usable >= protocol.minimum_decision_coverage * expected
+    checks = {
+        "decision_coverage": coverage_met,
+        "execution_count": report["matched_executions"] >= protocol.minimum_matched_executions,
+        "feed_lag": feed_lag is not None and feed_lag <= protocol.maximum_feed_lag_ms,
+        "decision_lag": decision_lag is not None
+        and decision_lag <= protocol.maximum_decision_lag_ms,
+        "matched_signals": not report["unmatched_signals"],
+        "replay_parity": not report["mismatches"],
+    }
+    if as_of < protocol.end:
+        status = "collecting"
+    else:
+        status = "accepted" if all(checks.values()) else "rejected"
+    return {
+        **report,
+        "acceptance": {
+            "protocol": protocol.document(),
+            "status": status,
+            "usable_decision_hours": usable,
+            "checks": checks,
+        },
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Review a supervised paper period")
     parser.add_argument("--ledger", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--start", type=_hour, required=True)
-    parser.add_argument("--end", type=_hour, required=True)
+    parser.add_argument("--start", type=parse_hour)
+    parser.add_argument("--end", type=parse_hour)
+    parser.add_argument("--protocol", type=Path)
     args = parser.parse_args()
     try:
-        report = review(args.ledger, load_config(args.config), args.start, args.end)
+        config = load_config(args.config)
+        report: dict[str, object]
+        if args.protocol is not None and args.start is None and args.end is None:
+            report = review_protocol(
+                args.ledger, config, read_protocol(args.protocol), as_of=datetime.now(UTC)
+            )
+        elif args.protocol is None and args.start is not None and args.end is not None:
+            report = dict(review(args.ledger, config, args.start, args.end))
+        else:
+            raise ValueError("Provide either an acceptance protocol or both observation bounds")
     except (OSError, ValueError, DecimalException, KeyError, TypeError, sqlite3.Error) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 2

@@ -12,7 +12,8 @@ from qtrade_adapters.kraken import PAPER_MAX_LOOKBACK, load_hourly
 from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts, run_backtest
 from qtrade_engine.moving_average import MovingAverage
 from qtrade_runner.feed import HourlyFeed, Snapshot, decode_snapshot, latest_hour
-from qtrade_runner.paper_review import review
+from qtrade_runner.paper_protocol import PaperProtocol, read_protocol
+from qtrade_runner.paper_review import review, review_protocol
 from qtrade_runner.runner import Configuration, Runner, load_config
 from qtrade_runner.store import audit, connect, migrate
 from qtrade_runner.venue import Order, Outcome, PaperVenue
@@ -148,11 +149,38 @@ class PaperRunnerTest(TestCase):
         self.assertEqual(summary["matched_executions"], 2)
         self.assertEqual(summary["mismatches"], {})
         self.assertEqual(Decimal(str(summary["total_recorded_friction"])), reference.total_cost)
+        protocol = PaperProtocol(
+            config.id,
+            first_open - HOUR,
+            first_open,
+            first_open + HOUR * 3,
+            Decimal("0.60"),
+            2,
+            1000,
+            1000,
+        )
+        protocol_file = self.path.with_name("protocol.json")
+        protocol_file.write_text(json.dumps(protocol.document()))
+        loaded = read_protocol(protocol_file)
+        pending = review_protocol(self.path, config, loaded, as_of=first_open + 2 * HOUR)
+        accepted = review_protocol(self.path, config, loaded, as_of=protocol.end)
+        self.assertEqual(pending["acceptance"]["status"], "collecting")
+        self.assertEqual(accepted["acceptance"]["status"], "accepted")
+        self.assertEqual(accepted["acceptance"]["usable_decision_hours"], 2)
+        with self.assertRaisesRegex(ValueError, "different bot"):
+            review_protocol(self.path, self.config, loaded, as_of=protocol.end)
+        altered = {**protocol.document(), "minimum_matched_executions": 1}
+        protocol_file.write_text(json.dumps(altered))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            read_protocol(protocol_file)
         with connect(self.path) as db, db:
             db.execute("UPDATE executions SET price='1' WHERE side='sell'")
         changed = review(self.path, config, first_open, first_open + HOUR * 3)
         self.assertEqual(changed["mismatches"], {"execution": 1})
         self.assertEqual(changed["matched_executions"], 1)
+        rejected = review_protocol(self.path, config, loaded, as_of=protocol.end)
+        self.assertEqual(rejected["acceptance"]["status"], "rejected")
+        self.assertFalse(rejected["acceptance"]["checks"]["replay_parity"])
 
     def test_incomplete_closed_history_prevents_resume(self) -> None:
         config = replace(self.config, threshold=None, moving_average=MovingAverage(1, 2))

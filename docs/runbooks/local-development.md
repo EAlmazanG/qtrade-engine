@@ -229,3 +229,19 @@ PYTHONPATH=apps/runner:packages/engine:packages/adapters \
 ```
 
 The report covers the observed hour count, gaps, skip reasons, feed and decision delays, unmatched signals and recorded friction for automatic orders. It recomputes the target from the prices the strategy saw and checks matched fills against the expected simulated opening price, quantity and fee. Manual commands remain in the operations journal. Set the observation window and acceptance criteria before starting a candidate in paper. The panel highlights held states such as stale data, insufficient warm-up, reconciliation and active risk limits.
+
+For a supervised trial, record the dates and limits before the start. Choose the minimum execution count for the expected strategy frequency. Keep the protocol and evidence with the operator.
+
+```sh
+export PYTHONPATH=apps/runner:packages/engine:packages/adapters
+python3 -m qtrade_runner.paper_protocol --config var/paper-candidate.json \
+  --start 2026-12-03T00:00:00Z --end 2026-12-17T00:00:00Z \
+  --minimum-decision-coverage 0.95 --minimum-matched-executions 3 \
+  --maximum-feed-lag-ms 45000 --maximum-decision-lag-ms 60000 \
+  --output /operator/private/paper-protocol.json
+python3 -m qtrade_runner.paper_review \
+  --ledger /operator/private/operations.sqlite3 --config var/paper-candidate.json \
+  --protocol /operator/private/paper-protocol.json
+```
+
+Protocol review counts running decisions and unchanged positions toward coverage. Paused, missed and held hours reduce decision coverage. The gate checks latency, execution count, unmatched signals and replay discrepancies. It reports `collecting` until the end of the declared interval and then reports `accepted` or `rejected` with the individual checks.
