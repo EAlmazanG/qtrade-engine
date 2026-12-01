@@ -134,6 +134,19 @@ uv run --project apps/research-api --locked python -m qtrade_research \
 
 In the workbench, choose **US equity series ZIP** and upload the same file. The archive accepts up to 252 sessions subject to the 16 MiB upload limit. It must contain every declared session and use one provider and feed. Verify the calendar and corporate actions against their references before packing. Provide empty action lists only when the reference confirms there were no applicable events. Positions and pending signals carry into the next declared market session. Splits and dividend entitlements are applied before opening fills. A dividend on a split date uses the post-split share count.
 
+### Import LEAN equity history
+
+Use an authorized raw QuantConnect LEAN US equity minute trade ZIP for one symbol and market date. Supply the verified regular session boundaries with UTC offsets.
+
+```sh
+python3 -m qtrade_research.lean_import \
+  --data var/market-data/20140609_trade.zip --instrument AAPL \
+  --session-open 2014-06-09T09:30:00-04:00 --session-close 2014-06-09T16:00:00-04:00 \
+  --output var/market-data/2014-06-09.zip
+```
+
+The importer checks the member name and minute coverage, converts the scaled prices and records the original ZIP digest with the `quantconnect` provider and `lean-us-equity` feed. Register the result as **US equity session ZIP** or combine it with other LEAN sessions using the series workflow above. Supply split and dividend events from an independent reference when packing a series. [LEAN US equity format](https://www.quantconnect.com/docs/v2/lean-engine/data-format/us-equity).
+
 ## Register data for local research jobs
 
 The research API container applies pending SQLite migrations before starting. For a native API process, run `make migrate` with the same `DATABASE_URL` as the API. Register a local file and use its returned dataset ID for job submission.

@@ -6,10 +6,10 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 import duckdb
-from qtrade_adapters.equities import MINUTE, Feed, validate_symbols
+from qtrade_adapters.equities import MINUTE, validate_symbols
 from qtrade_engine.equity_replay import EquitySession
 
-from qtrade_research.alpaca_evidence import Provider, read_snapshot
+from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider, read_snapshot
 
 MAX_BUNDLE_BYTES = 16 * 1024 * 1024
 MEMBERS = {"manifest.json": 64 * 1024, "bars.parquet": MAX_BUNDLE_BYTES}
@@ -19,7 +19,9 @@ def load_equity_session(raw: bytes, symbol: str) -> EquitySession:
     return load_equity_evidence(raw, symbol)[0]
 
 
-def load_equity_evidence(raw: bytes, symbol: str) -> tuple[EquitySession, Provider, Feed]:
+def load_equity_evidence(
+    raw: bytes, symbol: str
+) -> tuple[EquitySession, SnapshotProvider, SnapshotFeed]:
     if len(raw) > MAX_BUNDLE_BYTES:
         raise ValueError("The equity session bundle exceeds 16 MiB")
     validate_symbols([symbol])

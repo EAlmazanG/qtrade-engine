@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +23,8 @@ from qtrade_engine.backtest import Candle, CloseThreshold
 
 Origin = Literal["history", "stream"]
 Provider = Literal["alpaca", "massive"]
+SnapshotProvider = Literal[Provider, "quantconnect"]
+SnapshotFeed = Literal[Feed, "lean-us-equity"]
 COLUMNS = {
     "sequence": "INTEGER",
     "symbol": "VARCHAR",
@@ -38,7 +41,7 @@ COLUMNS = {
 @dataclass(frozen=True)
 class Snapshot:
     session: Session
-    feed: Feed
+    feed: SnapshotFeed
     origin: Origin
     symbols: tuple[str, ...]
     observations: tuple[Observation, ...]
@@ -46,7 +49,8 @@ class Snapshot:
     ended_at: datetime
     reconnects: int = 0
     interrupted: bool = False
-    provider: Provider = "alpaca"
+    provider: SnapshotProvider = "alpaca"
+    source_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -54,12 +58,21 @@ class Snapshot:
             or self.ended_at.utcoffset() != timedelta(0)
             or self.started_at > self.ended_at
             or self.reconnects < 0
-            or self.provider not in ("alpaca", "massive")
-            or self.feed not in ("iex", "sip")
+            or self.provider not in ("alpaca", "massive", "quantconnect")
+            or self.feed not in ("iex", "sip", "lean-us-equity")
             or self.origin not in ("history", "stream")
             or tuple(self.symbols) != validate_symbols(list(self.symbols))
         ):
-            raise ValueError("Invalid Alpaca snapshot metadata")
+            raise ValueError("Invalid equity snapshot metadata")
+        if self.provider == "quantconnect":
+            if (
+                (self.feed, self.origin) != ("lean-us-equity", "history")
+                or not self.source_sha256
+                or not re.fullmatch(r"[a-f0-9]{64}", self.source_sha256)
+            ):
+                raise ValueError("LEAN history requires its original archive digest")
+        elif self.feed == "lean-us-equity" or self.source_sha256 is not None:
+            raise ValueError("LEAN provenance requires a QuantConnect historical snapshot")
         if self.provider == "massive" and (self.feed, self.origin) != ("sip", "history"):
             raise ValueError("Massive is supported only as a historical SIP reference")
         if self.origin == "stream" and self.feed != "iex":
@@ -149,6 +162,8 @@ def write_snapshot(output: Path, snapshot: Snapshot) -> str:
             "observation_count": len(snapshot.observations),
             "parquet_sha256": digest(parquet),
         }
+        if snapshot.source_sha256 is not None:
+            metadata["source_sha256"] = snapshot.source_sha256
         manifest = stage / "manifest.json"
         manifest.write_text(json.dumps(metadata, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         identifier = digest(manifest)
@@ -162,7 +177,7 @@ def read_snapshot(folder: Path, *, max_observations: int | None = None) -> Snaps
     if (
         not isinstance(metadata, dict)
         or metadata.get("schema_version") != 1
-        or metadata.get("provider") not in ("alpaca", "massive")
+        or metadata.get("provider") not in ("alpaca", "massive", "quantconnect")
         or metadata.get("interval_minutes") != 1
         or metadata.get("currency") != "USD"
         or metadata.get("adjustment") != "raw"
@@ -172,12 +187,16 @@ def read_snapshot(folder: Path, *, max_observations: int | None = None) -> Snaps
         or type(metadata.get("interrupted")) is not bool
         or type(metadata.get("observation_count")) is not int
         or (
+            metadata.get("source_sha256") is not None
+            and not isinstance(metadata["source_sha256"], str)
+        )
+        or (
             max_observations is not None
             and not 0 <= metadata["observation_count"] <= max_observations
         )
         or digest(parquet) != metadata.get("parquet_sha256")
     ):
-        raise ValueError("Invalid Alpaca snapshot manifest or checksum")
+        raise ValueError("Invalid equity snapshot manifest or checksum")
     with duckdb.connect(config={"threads": "1"}) as database:
         observations = (
             database.read_parquet(str(parquet))
@@ -188,7 +207,7 @@ def read_snapshot(folder: Path, *, max_observations: int | None = None) -> Snaps
             observations = observations.limit(max_observations + 1)
         rows = observations.fetchall()
     if len(rows) != metadata.get("observation_count"):
-        raise ValueError("Alpaca snapshot row count differs from its manifest")
+        raise ValueError("Equity snapshot row count differs from its manifest")
     decoded = []
     for _, symbol, timestamp, opening, high, low, closing, volume, receipt in rows:
         if not isinstance(timestamp, datetime) or (
@@ -220,6 +239,7 @@ def read_snapshot(folder: Path, *, max_observations: int | None = None) -> Snaps
         metadata["reconnects"],
         metadata["interrupted"],
         metadata["provider"],
+        metadata.get("source_sha256"),
     )
 
 

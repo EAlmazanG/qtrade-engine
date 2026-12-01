@@ -10,11 +10,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-from qtrade_adapters.equities import Feed, validate_symbols
+from qtrade_adapters.equities import validate_symbols
 from qtrade_engine.equity_ledger import Dividend, Split
 from qtrade_engine.equity_replay import EquitySession
 
-from qtrade_research.alpaca_evidence import Provider
+from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
 from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES, load_equity_evidence, read_zip_member
 
 MANIFEST = "series.json"
@@ -114,7 +114,7 @@ def load_equity_series(raw: bytes, symbol: str) -> tuple[EquitySession, ...]:
 
 def load_equity_series_evidence(
     raw: bytes, symbol: str
-) -> tuple[tuple[EquitySession, ...], Provider, Feed]:
+) -> tuple[tuple[EquitySession, ...], SnapshotProvider, SnapshotFeed]:
     validate_symbols([symbol])
     if len(raw) > MAX_BUNDLE_BYTES:
         raise ValueError("The equity series exceeds 16 MiB")
@@ -129,7 +129,7 @@ def load_equity_series_evidence(
                 raise ValueError("Archive sessions must match the declared market calendar exactly")
             if sum(entry.file_size for entry in entries) > MAX_BUNDLE_BYTES:
                 raise ValueError("The expanded equity series exceeds 16 MiB")
-            venue: tuple[Provider, Feed] | None = None
+            venue: tuple[SnapshotProvider, SnapshotFeed] | None = None
             sessions = []
             for day, name in zip(days, names, strict=True):
                 session, provider, feed = load_equity_evidence(

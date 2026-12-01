@@ -6,7 +6,10 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -15,6 +18,8 @@ from qtrade_adapters.alpaca import get_session, history
 from qtrade_adapters.equities import MINUTE, Observation, Session, parse_minute_bar
 from qtrade_adapters.massive import historical_sip
 from qtrade_research.alpaca_evidence import Snapshot, compare, read_snapshot, write_snapshot
+from qtrade_research.equity_snapshot import load_equity_evidence
+from qtrade_research.lean_import import import_lean_session
 
 OPEN = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
 CLOSE = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
@@ -27,6 +32,42 @@ THRESHOLDS = {"AAPL": Decimal("100")}
 
 def bar(timestamp: datetime, closing: str) -> dict[str, str | int]:
     return {"t": timestamp.isoformat(), "o": "100", "h": "105", "l": "95", "c": closing, "v": 500}
+
+
+def test_lean_import_pins_source_and_requires_complete_trade_minutes() -> None:
+    summer_open = datetime(2014, 6, 9, 13, 30, tzinfo=UTC)
+    session = Session(summer_open.date(), summer_open, summer_open + 2 * MINUTE)
+
+    def archive(rows: str) -> bytes:
+        output = BytesIO()
+        with ZipFile(output, "w") as data:
+            data.writestr("20140609_aapl_minute_trade.csv", rows)
+        return output.getvalue()
+
+    raw = archive(
+        "34140000,1000000,1010000,990000,1000000,15\n"
+        "34200000,1021234,1030000,1020000,1030000,42\n"
+        "34260000,1030000,1040000,1020000,1020000,80\n"
+    )
+    converted = import_lean_session(raw, "AAPL", session, session.closes_at)
+    assert converted == import_lean_session(raw, "AAPL", session, session.closes_at)
+    loaded, provider, feed = load_equity_evidence(converted, "AAPL")
+    assert (provider, feed) == ("quantconnect", "lean-us-equity")
+    assert loaded.candles[0].opened_at == summer_open
+    assert loaded.candles[0].opening == Decimal("102.1234")
+    assert loaded.candles[0].volume == 42
+    with ZipFile(BytesIO(converted)) as data:
+        manifest = json.loads(data.read("manifest.json"))
+    assert manifest["source_sha256"] == sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match="every minute"):
+        import_lean_session(
+            archive("34260000,1030000,1040000,1020000,1020000,80\n"),
+            "AAPL",
+            session,
+            session.closes_at,
+        )
+    with pytest.raises(ValueError, match="matching the symbol"):
+        import_lean_session(raw, "SPY", session, session.closes_at)
 
 
 def test_history_uses_calendar_pagination_raw_prices_and_feed() -> None:

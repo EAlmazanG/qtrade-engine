@@ -7,7 +7,6 @@ from decimal import Context, Decimal, localcontext
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 
-from qtrade_adapters.equities import Feed
 from qtrade_adapters.kraken import PAIR_KEYS, load_hourly
 from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
 from qtrade_engine.equity_replay import EquitySession
@@ -37,7 +36,7 @@ from qtrade_research.experiment_metrics import BuyAndHold
 from qtrade_research.experiment_spec import Candidate, CostScenario
 
 if TYPE_CHECKING:
-    from qtrade_research.alpaca_evidence import Provider
+    from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
 
 
 def freeze_candidate(report: object, *, research_data: bytes | None = None) -> dict[str, object]:
@@ -106,7 +105,7 @@ def _equity_evidence(
     raw: bytes,
     instrument: str,
     source_format: Literal["us-equity-session", "us-equity-series"],
-) -> tuple[tuple[EquitySession, ...], Provider, Feed]:
+) -> tuple[tuple[EquitySession, ...], SnapshotProvider, SnapshotFeed]:
     if source_format == EQUITY_SERIES_FORMAT:
         from qtrade_research.equity_series import load_equity_series_evidence
 
