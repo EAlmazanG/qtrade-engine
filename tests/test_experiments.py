@@ -12,6 +12,7 @@ from qtrade_research.backtest import encode_json
 from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import ExperimentReport, digest, plan_folds, run_experiment
 from qtrade_research.experiment_spec import WindowPlan, parse_experiment
+from qtrade_research.fixed_grid import compare_fixed_grid
 from qtrade_research.fold_uncertainty import diagnose_folds
 from qtrade_research.holdout import evaluate_final, freeze_candidate
 from qtrade_research.paper_candidate import prepare
@@ -109,6 +110,32 @@ class ExperimentTest(TestCase):
         self.assertEqual(original.folds[0].trials, changed.folds[0].trials)
         self.assertEqual(original.folds[0].selected, changed.folds[0].selected)
         self.assertNotEqual(original.folds[0].validation, changed.folds[0].validation)
+
+    def test_fixed_grid_compares_all_settings_on_the_original_validation_windows(self) -> None:
+        raw = DATA.read_bytes()
+        specification = parse_experiment(json.loads(CONFIG.read_bytes()))
+        original = self.run_model()
+        saved = json.loads(encode_json(asdict(original)))
+        output = compare_fixed_grid(raw, "BTC/EUR", "kraken-ohlcvt", specification, saved, "base")
+        self.assertEqual(output["experiment_id"], original.experiment_id)
+        self.assertEqual(output["replays"], 16)
+        self.assertEqual(
+            output["compounded_benchmark_return"], original.compounded_benchmark_return
+        )
+        report = json.loads(encode_json(output))
+        for fixed, selected in zip(report["folds"], original.folds, strict=True):
+            self.assertEqual(fixed["opened_at"], selected.validation_opened_at.isoformat())
+            self.assertEqual(fixed["closed_at"], selected.validation_closed_at.isoformat())
+            self.assertEqual(len(fixed["trials"]), 3)
+            self.assertIn(
+                json.loads(encode_json(asdict(selected.validation[0].strategy))),
+                fixed["trials"],
+            )
+        self.assertNotIn("candidate_id", report)
+        with self.assertRaisesRegex(ValueError, "original development data and configuration"):
+            compare_fixed_grid(raw[:-1], "BTC/EUR", "kraken-ohlcvt", specification, saved, "base")
+        with self.assertRaisesRegex(ValueError, "original development data and configuration"):
+            compare_fixed_grid(raw, "ETH/EUR", "kraken-ohlcvt", specification, saved, "base")
 
     def test_budget_and_failed_trial_are_enforced(self) -> None:
         config = json.loads(CONFIG.read_bytes())

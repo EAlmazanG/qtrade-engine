@@ -12,6 +12,7 @@ from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import run_experiment
 from qtrade_research.experiment_client import queue_request
 from qtrade_research.experiment_spec import parse_experiment
+from qtrade_research.fixed_grid import compare_fixed_grid
 from qtrade_research.fold_uncertainty import diagnose_folds
 from qtrade_research.holdout import evaluate_final, freeze_candidate
 
@@ -20,8 +21,12 @@ def main() -> int:
     parser = BacktestArguments(description="Run and audit a local walk-forward experiment.")
     commands = parser.add_subparsers(dest="command", required=True)
     batch = commands.add_parser("run", help="Run a development-only experiment")
-    batch.add_argument("--instrument", required=True)
-    batch.add_argument("--config", type=Path, required=True)
+    sensitivity = commands.add_parser("sensitivity", help="Replay fixed development grid settings")
+    sensitivity.add_argument("--report", type=Path, required=True)
+    sensitivity.add_argument("--scenario", default="base")
+    for command in (batch, sensitivity):
+        command.add_argument("--instrument", required=True)
+        command.add_argument("--config", type=Path, required=True)
     freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
     freeze.add_argument("--report", type=Path, required=True)
     freeze.add_argument("--research-data", type=Path, help="Original research archive for equities")
@@ -31,7 +36,7 @@ def main() -> int:
     evaluate = commands.add_parser("evaluate", help="Run a fixed candidate on the final sample")
     evaluate.add_argument("--candidate", type=Path, required=True)
     evaluate.add_argument("--ledger", type=Path, required=True)
-    for command in (batch, evaluate):
+    for command in (batch, sensitivity, evaluate):
         command.add_argument("--data", type=Path, required=True)
         command.add_argument(
             "--source-format",
@@ -61,6 +66,15 @@ def main() -> int:
             )
         elif args.command == "diagnose":
             output = diagnose_folds(json.loads(args.report.read_bytes()), args.scenario)
+        elif args.command == "sensitivity":
+            output = compare_fixed_grid(
+                args.data.read_bytes(),
+                args.instrument,
+                args.source_format,
+                parse_experiment(json.loads(args.config.read_bytes())),
+                json.loads(args.report.read_bytes()),
+                args.scenario,
+            )
         elif args.command == "evaluate":
             output = evaluate_final(
                 args.data.read_bytes(), args.source_format, json.loads(args.candidate.read_bytes())

@@ -620,13 +620,37 @@ async def test_equity_experiment_and_frozen_sample(
     output = report.json()
     assert output["identity"]["protocol"] == "equity-minute-moving-average-walk-forward-v1"
     assert output["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
+    report_path = tmp_path / "report.json"
+    report_path.write_bytes(report.content)
+    fixed = json.loads(
+        subprocess.check_output(
+            [
+                sys.executable,
+                "-m",
+                "qtrade_research.experiments",
+                "sensitivity",
+                "--report",
+                str(report_path),
+                "--data",
+                str(data_path),
+                "--config",
+                str(config_path),
+                "--instrument",
+                "AAPL",
+                "--source-format",
+                source_format,
+            ]
+        )
+    )
+    assert fixed["experiment_id"] == output["experiment_id"]
+    assert len(fixed["parameters"]) == 2
+    assert fixed["folds"][0]["opened_at"] == output["folds"][0]["validation_opened_at"]
+    assert fixed["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
     with pytest.raises(ValueError, match="original equity research archive"):
         freeze_candidate(output)
     with pytest.raises(ValueError, match="original equity research archive"):
         freeze_candidate(output, research_data=final)
     frozen = freeze_candidate(output, research_data=development)
-    report_path = tmp_path / "report.json"
-    report_path.write_bytes(report.content)
     frozen_cli = subprocess.check_output(
         [
             sys.executable,

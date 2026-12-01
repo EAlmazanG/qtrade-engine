@@ -207,7 +207,7 @@ def run_normalized_experiment(
     checkpoint: Callable[[], None] | None = None,
 ) -> ExperimentReport:
     return _run_walk_forward(
-        dataset.candles, identity, lambda window: _window(dataset.candles, window), checkpoint
+        dataset.candles, identity, lambda window: candle_window(dataset.candles, window), checkpoint
     )
 
 
@@ -316,7 +316,7 @@ class CandleWindow:
     fingerprint: str
 
 
-def _window(candles: Sequence[Candle], window: Window) -> CandleWindow:
+def candle_window(candles: Sequence[Candle], window: Window) -> CandleWindow:
     warmup = candles[window.warmup_start : window.start]
     scored = candles[window.start : window.stop]
     fingerprint = digest(

@@ -106,6 +106,8 @@ A new development grid tested 24/120, 24/168, 48/120 and 48/168 hourly periods a
 
 Both exploratory bootstrap intervals for the slower grid's excess return included zero for ETH/EUR and stayed below zero for BTC/EUR and SOL/EUR, at base and double costs. None qualified under the existing rules. The protocol and complete reports are retained locally under the ignored research directory. No final sample was consumed.
 
+The fixed-grid diagnostic evaluated each of the four period pairs across all 14 development validation windows. Every fixed setting trailed equal-notional buy and hold at base and double costs. The 48/168 pair had the smallest losses at base costs, with compounded returns of −14.66% for BTC/EUR, −7.66% for ETH/EUR and −3.82% for SOL/EUR. This retrospective comparison identifies parameter sensitivity after the rolling test. [Diagnostic workflow](../runbooks/local-development.md#walk-forward-experiments).
+
 ## Hourly reversal development study
 
 A research-only study tested long entries after hourly close-to-close drops of 2% or 3%, with holding periods of six or twelve hours. It reused the known 2026 Q1–Q3 Kraken bars and fifteen forward folds per instrument. The cost model used the published entry-tier 80 bp taker fee, a 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× cost stress. Protocol, source digests and complete reports are retained under the ignored local research directory. [Intraday cryptocurrency return research](https://www.sciencedirect.com/science/article/pii/S1062940822000833) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
