@@ -56,6 +56,8 @@ A complete historical US equity minute session can run from a captured ZIP in th
 
 On 1 December 2026, a local smoke test loaded 3,720 one-minute AAPL bars from ten regular sessions from 16 to 30 November, including the 13:00 New York close on 27 November. It normalized the provider sample directly into engine sessions and replayed 240 simulated fills and seven walk-forward folds. Repeat runs matched and verified next-open prices, commissions and adverse execution adjustments. Replay and walk-forward took 0.175 seconds with the normalized bars already in memory. This technical check used illustrative costs and omitted corporate actions. The provider API, live feed comparison and strategy qualification remain separate checks. [FirstRate Data sample](https://firstratedata.com/i/stock/AAPL) · [Nasdaq market calendar](https://www.nasdaq.com/market-activity/stock-market-holiday-schedule).
 
+The sample's minute file has no adjustment identifier. Use it for format and replay checks. Import an explicitly unadjusted file for accounting or strategy evidence, since the equity engine applies corporate actions separately. [FirstRate Data adjustment conventions](https://firstratedata.com/about/price_adjustment).
+
 Three public LEAN AAPL minute-trade samples from 5, 6 and 9 June 2014 went through the LEAN importer, series packer, local registration API and replay worker. The API and CLI returned identical reports for 1,170 bars. An existing position advanced from one share to seven on the split effective date. The equity mark changed by USD 3.47 from the last pre-split close to the first post-split minute close, matching the underlying prices. [QuantConnect samples](https://github.com/QuantConnect/Lean/tree/master/Data/equity/usa/minute/aapl) · [Apple corporate-action history](https://investor.apple.com/dividend-history/).
 
 ## Local strategy catalog
@@ -129,6 +131,15 @@ BTC/EUR and SOL/EUR had eligible training selections in 10 and 14 of 15 folds, r
 A research-only long-or-flat rule entered when the closing price exceeded the preceding 7- or 14-day high and exited below the preceding 2- or 4-day low. The current candle was excluded from each reference channel, and fills used the next opening. Four combinations were fixed before testing five known development segments, with 53 validation folds scheduled per instrument. The strategy and benchmark used the same EUR 500 reference amount per validation window and the same base and stressed costs. [Technical trading research](https://doi.org/10.1007/s10479-019-03357-1) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
 
 The preregistered rules yielded zero accepted candidates. SOL/EUR in 2026 Q1–Q3 beat buy and hold at base costs (+23.21% versus +11.40%) and double costs (+15.97% versus +4.60%). It was profitable in four of 14 folds and had zero fills in six. Every other complete segment-level comparison trailed buy and hold. The study, including the candidate grid and failed folds, is retained locally. The independent final sample remains reserved.
+
+A separate development study applied the same four settings and cost assumptions to BTC/EUR and ETH/EUR in 2019–2020. A segment needed two full validation folds. Two segments retained 15,902 of 17,544 hours (90.64%) and supplied 36 paired folds per market. The study required 60% interval coverage, at least 12 paired folds, 16 fills and four folds ahead of the benchmark per market and cost scenario. Each fold needed zero rejected strategy orders and drawdown at or below 20%. At every cost level, compounded strategy return needed to be positive and beat the benchmark.
+
+| Market | Base strategy | Base buy and hold | Double-cost strategy | Double-cost buy and hold |
+| --- | ---: | ---: | ---: | ---: |
+| BTC/EUR | +34.79% | +96.85% | +6.63% | +67.56% |
+| ETH/EUR | +19.50% | +122.78% | −7.93% | +89.72% |
+
+Both markets fell short of the benchmark at all three cost levels. The original SOL/EUR observation remains an isolated development result. The preregistered protocol, code and reports are retained locally under the ignored research directory. The protocol SHA-256 is `5317268fdca2ff5784119364005f2deffd6d0fca75d1fb441ec7777997c34f26`.
 
 ## Aggregate acceptance on 2021–2022 Kraken data
 
