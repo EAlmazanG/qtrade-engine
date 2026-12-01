@@ -226,3 +226,56 @@ def test_massive_reference_keeps_provider_and_unadjusted_minutes(tmp_path: Path)
     assert loaded == snapshot
     assert loaded.provider == "massive"
     assert loaded.observations[0].candle.closing == Decimal("100.123456789")
+
+
+def test_collect_series_uses_one_calendar_and_preserves_a_shortened_session() -> None:
+    from qtrade_research.alpaca import collect_series
+    from qtrade_research.equity_series import load_equity_series
+
+    calendar = [
+        {"date": "2026-11-27", "open": "09:30", "close": "13:00"},
+        {"date": "2026-11-30", "open": "09:30", "close": "16:00"},
+    ]
+    paths = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        params = request.url.params
+        if request.url.path == "/v2/calendar":
+            assert params["start"] == "2026-11-27"
+            assert params["end"] == "2026-11-30"
+            return httpx.Response(200, json=calendar)
+        begin = datetime.fromisoformat(params["start"])
+        end = datetime.fromisoformat(params["end"])
+        assert params["feed"] == "sip"
+        assert params["adjustment"] == "raw"
+        return httpx.Response(
+            200,
+            json={
+                "bars": {
+                    "AAPL": [
+                        bar(begin + MINUTE * i, "100") for i in range((end - begin) // MINUTE + 1)
+                    ]
+                }
+            },
+        )
+
+    actions = {
+        "source": "fixture",
+        "splits": [{"effective_date": "2026-11-30", "old_shares": 1, "new_shares": 2}],
+        "dividends": [],
+    }
+    start, end = SESSION.day, date(2026, 11, 30)
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        raw, count = collect_series(client, start, end, "AAPL", "sip", actions)
+        assert count == 2
+        sessions = load_equity_series(raw, "AAPL")
+        assert [len(session.candles) for session in sessions] == [210, 390]
+        assert sessions[0].candles[-1].closed_at == CLOSE
+        assert sessions[1].split is not None
+        assert sessions[1].split.new_shares == 2
+        assert paths.count("/v2/calendar") == 1
+        assert paths.count("/v2/stocks/bars") == 2
+        calendar.reverse()
+        with pytest.raises(ValueError, match="unordered"):
+            collect_series(client, start, end, "AAPL", "sip", actions)

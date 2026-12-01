@@ -43,6 +43,14 @@ uv run --project apps/research-api --locked python -m qtrade_research.alpaca his
 
 Every snapshot pairs Zstandard Parquet with a manifest containing the session, feed, raw adjustment policy, collection interval and checksum. REST downloads page through one regular session at a time. IEX capture records the receipt time of each minute bar and revision and resubscribes after a transient disconnect. A graceful interrupt saves a marked partial capture. After a reconnect the collector leaves any gap visible. [Historical bars](https://docs.alpaca.markets/us/reference/stockbars) · [Real-time bar and revision channels](https://docs.alpaca.markets/us/docs/real-time-stock-pricing-data)
 
+For an authorized local CLI process, `history-series` bundles one symbol across an inclusive date range of up to 31 calendar days. It uses Alpaca's regular-session calendar, including shortened sessions, and stores the original session evidence inside the output ZIP. Supply `--actions` as a JSON file containing the `corporate_actions` object described in the [series replay workflow](local-development.md#replay-several-us-equity-sessions). The collector leaves the destination uncreated if any declared market session lacks complete minute coverage. Select **US equity series ZIP** to register the output in the workbench. [Alpaca Paper market calendar](https://docs.alpaca.markets/us/v1.4.2/reference/getcalendar-1)
+
+```sh
+uv run --project apps/research-api --locked python -m qtrade_research.alpaca history-series \
+  --start 2026-11-27 --end 2026-11-30 --symbol AAPL --feed sip \
+  --actions var/equity-actions.json --output var/aapl-series.zip
+```
+
 Compare `15m`, `1h` or `1d` windows anchored at the session open. The last window ends at the market close. A signal uses the last minute of the window if present. For live IEX it uses the newest revision received by the decision time, five seconds after the window by default. Missing minutes remain visible and may reflect no trades, feed coverage or connection gaps. Historical bars have no observed receipt time. The consolidated comparison describes the archived SIP result and cannot establish what SIP had published at the decision time. Using the historical IEX snapshot instead gives a separate archived feed comparison.
 
 Review sample coverage, close differences and comparable windows before interpreting signal disagreement. Keep provider data and derived reports local, and confirm the applicable licence before reusing the feed for execution.

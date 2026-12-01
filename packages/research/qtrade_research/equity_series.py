@@ -7,6 +7,7 @@ from datetime import date
 from decimal import Decimal, DecimalException
 from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from qtrade_adapters.equities import Feed, validate_symbols
@@ -43,7 +44,7 @@ def _reference(value: object) -> str:
     return value
 
 
-def _manifest(
+def parse_series_metadata(
     raw: bytes, symbol: str
 ) -> tuple[tuple[date, ...], dict[date, Split], dict[date, list[Dividend]]]:
     metadata = _object(
@@ -113,7 +114,7 @@ def load_equity_series(raw: bytes, symbol: str) -> tuple[EquitySession, ...]:
         raise ValueError("The equity series exceeds 16 MiB")
     try:
         with ZipFile(BytesIO(raw)) as archive:
-            days, splits, dividends = _manifest(
+            days, splits, dividends = parse_series_metadata(
                 read_zip_member(archive, MANIFEST, MAX_MANIFEST_BYTES), symbol
             )
             names = tuple(_members(days))
@@ -144,7 +145,7 @@ def load_equity_series(raw: bytes, symbol: str) -> tuple[EquitySession, ...]:
 def pack_equity_series(metadata: bytes, directory: Path, symbol: str) -> bytes:
     if len(metadata) > MAX_MANIFEST_BYTES:
         raise ValueError("The equity series metadata exceeds 64 KiB")
-    days, _, _ = _manifest(metadata, symbol)
+    days, _, _ = parse_series_metadata(metadata, symbol)
     members = tuple(_members(days))
     paths = [directory / Path(member).name for member in members]
     if len(metadata) + sum(path.stat().st_size for path in paths) > MAX_BUNDLE_BYTES:
@@ -163,6 +164,13 @@ def pack_equity_series(metadata: bytes, directory: Path, symbol: str) -> bytes:
     return raw
 
 
+def write_series(path: Path, raw: bytes) -> None:
+    with NamedTemporaryFile(dir=path.parent) as stage:
+        stage.write(raw)
+        stage.flush()
+        path.hardlink_to(stage.name)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pack historical equity sessions for local replay")
     parser.add_argument("--instrument", required=True)
@@ -175,8 +183,7 @@ def main() -> int:
             raw = pack_equity_series(
                 metadata.read(MAX_MANIFEST_BYTES + 1), args.sessions, args.instrument
             )
-        with args.output.open("xb") as target:
-            target.write(raw)
+        write_series(args.output, raw)
     except (OSError, ValueError, DecimalException) as error:
         print(str(error), file=sys.stderr)
         return 2

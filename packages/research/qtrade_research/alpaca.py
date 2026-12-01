@@ -1,14 +1,17 @@
 import argparse
+import json
 import sys
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
+from zipfile import ZipFile
 
 import duckdb
 import httpx
-from qtrade_adapters.alpaca import AlpacaError, capture_iex, get_session, history
-from qtrade_adapters.equities import MARKET_ZONE, Feed, validate_symbols
+from qtrade_adapters.alpaca import AlpacaError, capture_iex, get_session, get_sessions, history
+from qtrade_adapters.equities import MARKET_ZONE, Feed, Session, validate_symbols
 from qtrade_adapters.massive import historical_sip
 
 from qtrade_research.alpaca_evidence import (
@@ -20,6 +23,12 @@ from qtrade_research.alpaca_evidence import (
     write_snapshot,
 )
 from qtrade_research.backtest import encode_json
+from qtrade_research.equity_series import (
+    MAX_MANIFEST_BYTES,
+    pack_equity_series,
+    parse_series_metadata,
+    write_series,
+)
 from qtrade_research.market_credentials import (
     MarketCredentials,
     environment_credentials,
@@ -41,8 +50,7 @@ def collect_history(
     started = datetime.now(UTC)
     with httpx.Client(headers=credentials.alpaca_headers(), timeout=15, trust_env=False) as client:
         session = get_session(client, day)
-        if started < session.closes_at:
-            raise AlpacaError("Download historical evidence after the regular session closes")
+        _require_completed(session, started)
         if provider == "massive":
             if started.astimezone(MARKET_ZONE).date() <= session.day:
                 raise ValueError("Massive Basic history is available after midnight New York time")
@@ -55,6 +63,70 @@ def collect_history(
     return Snapshot(
         session, feed, "history", symbols, bars, started, datetime.now(UTC), provider=provider
     )
+
+
+def _require_completed(session: Session, started: datetime) -> None:
+    if started < session.closes_at:
+        raise AlpacaError("Download historical evidence after the regular session closes")
+
+
+def collect_series(
+    client: httpx.Client, start: date, end: date, symbol: str, feed: Feed, actions: object
+) -> tuple[bytes, int]:
+    symbols = validate_symbols([symbol])
+    if not 0 <= (end - start).days < 31:
+        raise ValueError("An equity series download requires a date range of at most 31 days")
+    sessions = get_sessions(client, start, end)
+    if not sessions:
+        raise ValueError("No regular US equity sessions in the requested range")
+    _require_completed(sessions[-1], datetime.now(UTC))
+    metadata = encode_json(
+        {
+            "schema_version": 1,
+            "symbol": symbol,
+            "calendar_source": "Alpaca Paper regular market calendar",
+            "sessions": [session.day.isoformat() for session in sessions],
+            "corporate_actions": actions,
+        }
+    ).encode()
+    parse_series_metadata(metadata, symbol)
+    with TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        for session in sessions:
+            started = datetime.now(UTC)
+            bars = history(client, session, symbols, feed)
+            snapshot = Snapshot(session, feed, "history", symbols, bars, started, datetime.now(UTC))
+            folder = root / session.day.isoformat()
+            write_snapshot(folder, snapshot)
+            with ZipFile(folder.with_suffix(".zip"), "w") as archive:
+                for name in ("manifest.json", "bars.parquet"):
+                    archive.write(folder / name, name)
+        return pack_equity_series(metadata, root, symbol), len(sessions)
+
+
+def _series(arguments: argparse.Namespace) -> dict[str, object]:
+    credentials = (
+        read_credentials(sys.stdin.buffer, massive=False)
+        if arguments.credentials_stdin
+        else environment_credentials(massive=False)
+    )
+    with arguments.actions.open("rb") as source:
+        payload = source.read(MAX_MANIFEST_BYTES + 1)
+    if len(payload) > MAX_MANIFEST_BYTES:
+        raise ValueError("Corporate action metadata exceeds 64 KiB")
+    actions = json.loads(payload)
+    with httpx.Client(headers=credentials.alpaca_headers(), timeout=15, trust_env=False) as client:
+        raw, sessions = collect_series(
+            client, arguments.start, arguments.end, arguments.symbol, arguments.feed, actions
+        )
+    write_series(arguments.output, raw)
+    return {
+        "output": str(arguments.output),
+        "sessions": sessions,
+        "symbol": arguments.symbol,
+        "feed": arguments.feed,
+        "sha256": digest(arguments.output),
+    }
 
 
 def _snapshot(arguments: argparse.Namespace) -> dict[str, object]:
@@ -142,6 +214,14 @@ def main() -> int:
         command.add_argument("--symbols", nargs="+", required=True)
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--credentials-stdin", action="store_true", help=argparse.SUPPRESS)
+    series = commands.add_parser("history-series", help="Download a closed market date range")
+    series.add_argument("--start", type=date.fromisoformat, required=True)
+    series.add_argument("--end", type=date.fromisoformat, required=True)
+    series.add_argument("--symbol", required=True)
+    series.add_argument("--feed", choices=("iex", "sip"), required=True)
+    series.add_argument("--actions", type=Path, required=True)
+    series.add_argument("--output", type=Path, required=True)
+    series.add_argument("--credentials-stdin", action="store_true", help=argparse.SUPPRESS)
     comparison = commands.add_parser("compare", help="Compare IEX with a historical SIP snapshot")
     comparison.add_argument("--iex", type=Path, required=True)
     comparison.add_argument("--sip", type=Path, required=True)
@@ -151,7 +231,12 @@ def main() -> int:
 
     arguments = parser.parse_args()
     try:
-        report = _compare(arguments) if arguments.command == "compare" else _snapshot(arguments)
+        if arguments.command == "compare":
+            report = _compare(arguments)
+        elif arguments.command == "history-series":
+            report = _series(arguments)
+        else:
+            report = _snapshot(arguments)
     except httpx.RequestError:
         print(
             encode_json({"error": "Market-data request failed without a response"}), file=sys.stderr
