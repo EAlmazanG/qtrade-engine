@@ -1,6 +1,7 @@
 'use client';
 
 import { type FormEvent, useEffect, useState } from 'react';
+import { KrakenFeeReference } from './kraken-fee-reference';
 import {
   type Dataset,
   type Report,
@@ -396,6 +397,18 @@ export function ResearchWorkbench({
                   </label>
                 ))}
               </div>
+              <KrakenFeeReference
+                dataset={selected}
+                apply={(commissionBps) => {
+                  setInputs((previous) => ({
+                    ...previous,
+                    'costs.commission_bps': commissionBps,
+                  }));
+                  if (fieldError?.field === 'costs.commission_bps') {
+                    setFieldError(undefined);
+                  }
+                }}
+              />
             </>
           )}
           <button

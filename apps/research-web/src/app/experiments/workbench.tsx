@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useState } from 'react';
 
+import { KrakenFeeReference } from '../kraken-fee-reference';
 import { type Dataset, datasets, request } from '../research-contract';
 import {
   type ExperimentReport,
@@ -45,6 +46,10 @@ const movingTemplate = {
 const template = JSON.stringify(thresholdTemplate, null, 2);
 const explain = (cause: unknown) =>
   cause instanceof Error ? cause.message : 'Experiment request failed';
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 export function ExperimentWorkbench({ initialId }: { initialId: string }) {
   const [catalog, setCatalog] = useState<Dataset[]>([]);
@@ -147,6 +152,24 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     }
   }
 
+  function applyCommission(commissionBps: string) {
+    try {
+      const config: unknown = JSON.parse(configuration);
+      if (
+        !isObject(config) ||
+        !isObject(config.parameters) ||
+        !isObject(config.parameters.costs)
+      ) {
+        throw new Error('Add a parameters.costs object before applying a fee.');
+      }
+      config.parameters.costs.commission_bps = commissionBps;
+      setConfiguration(JSON.stringify(config, null, 2));
+      setError('');
+    } catch (cause) {
+      setError(explain(cause));
+    }
+  }
+
   async function cancel() {
     setBusy(true);
     setError('');
@@ -216,6 +239,10 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
           >
             Load moving average example
           </button>
+          <KrakenFeeReference
+            dataset={catalog.find((item) => item.id === dataset)}
+            apply={applyCommission}
+          />
           <label>
             Experiment configuration (JSON)
             <textarea

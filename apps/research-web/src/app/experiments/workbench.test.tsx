@@ -18,6 +18,7 @@ const catalog = {
     {
       id: datasetId,
       instrument: 'BTC/EUR',
+      source_format: 'kraken-ohlcvt',
       candle_count: 36,
       first_opened_at: '2026-01-01T00:00:00Z',
       last_closed_at: '2026-01-02T12:00:00Z',
@@ -114,6 +115,16 @@ test('loads a moving average configuration and displays the proposed periods', a
     name: 'Experiment configuration (JSON)',
   });
   expect((editor as HTMLTextAreaElement).value).toContain('"period_grid"');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Apply 80 bps taker commission' }),
+  );
+  expect(JSON.parse((editor as HTMLTextAreaElement).value)).toMatchObject({
+    period_grid: [
+      { fast_period: 2, slow_period: 4 },
+      { fast_period: 3, slow_period: 6 },
+    ],
+    parameters: { costs: { commission_bps: '80', spread_bps: '10' } },
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
   expect(await screen.findByText('Proposed periods')).toBeVisible();
   expect(screen.getByText('2 / 4')).toBeVisible();

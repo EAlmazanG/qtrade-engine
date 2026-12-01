@@ -11,6 +11,8 @@ Configure alternate ports in `.env` using `.env.example`. Keep research inputs a
 
 Open the workspace at `http://127.0.0.1:3000`. Use **Backtesting** for registered replay datasets and **Experiments** for walk-forward jobs. **Connections** takes Alpaca Paper or Massive market-data credentials. It stores them in the capture service's process memory. Clear them from Connections or restart the capture service. The browser does not persist them in local storage. Download the ZIP containing Parquet and its manifest to import a complete equity session into Backtesting.
 
+For Kraken data, both research forms can apply the published Kraken Pro Spot entry-tier taker commission to the draft. The control updates the percentage commission only. Set the minimum commission, spread and slippage for the scenario, and confirm the applicable pair, account tier and fee schedule date. Run separately priced scenarios when comparing historical fees with current fees. [Kraken Pro fees](https://www.kraken.com/pro/fees) · [Platform cost comparison](../product/platform-costs.md).
+
 To enable local paper operations, run `make up PAPER=1`. On first use, save the displayed operator token in your password manager. Its hash and the paper configuration stay in the ignored private `var/local-paper` directory. Enter the token on the **Bots** page. The bot starts paused on a clean paper volume. The standalone operations deployment serves the same bot controls with its existing authentication. Configure its identities independently.
 
 Use `make status` to see which services are running. To switch an active workspace back to research only, run `make down` followed by `make up`.

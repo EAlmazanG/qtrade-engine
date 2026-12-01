@@ -15,6 +15,7 @@ beforeEach(() => {
           {
             id,
             instrument: 'BTC/EUR',
+            source_format: 'kraken-ohlcvt',
             candle_count: 3,
             first_opened_at: '2026-01-01T09:00:00Z',
             last_closed_at: '2026-01-01T12:00:00Z',
@@ -34,6 +35,18 @@ beforeEach(() => {
                 label: 'Close threshold',
                 unit: 'EUR',
                 default: '100',
+              },
+              {
+                path: 'costs.commission_bps',
+                label: 'Commission',
+                unit: 'bps',
+                default: '50',
+              },
+              {
+                path: 'costs.spread_bps',
+                label: 'Spread',
+                unit: 'bps',
+                default: '10',
               },
             ],
           },
@@ -73,6 +86,18 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
   });
   expect(threshold).toHaveValue('100');
   fireEvent.change(threshold, { target: { value: '101' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /spread/i }), {
+    target: { value: '7' },
+  });
+  expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
+    '50',
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Apply 80 bps taker commission' }),
+  );
+  expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
+    '80',
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
 
   expect(
@@ -87,7 +112,10 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
       body: JSON.stringify({
         dataset_id: id,
         strategy: 'close-threshold',
-        parameters: { threshold: '101', costs: {} },
+        parameters: {
+          threshold: '101',
+          costs: { commission_bps: '80', spread_bps: '7' },
+        },
       }),
     }),
   );

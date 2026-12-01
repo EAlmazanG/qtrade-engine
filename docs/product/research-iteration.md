@@ -90,6 +90,8 @@ The longer development study combined Kraken's 2026 Q1–Q3 archives and verifie
 
 No candidate qualified and no final evaluation was consumed. [Kraken quarterly archives](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data)
 
+A sensitivity run kept the same data, grid, windows and non-commission assumptions and reselected each fold using the published 80 bp entry-tier taker fee in place of the illustrative 50 bp. At 80 bp, the compounded strategy returns for BTC/EUR, ETH/EUR and SOL/EUR were −23.06%, −23.88% and −19.26%, respectively. The same-cost benchmarks returned +0.99%, +4.79% and +6.52%. The 80 bp scenario applies the rate across the full development interval to measure its impact. [Kraken Pro fees](https://www.kraken.com/pro/fees).
+
 ## Hourly reversal development study
 
 A research-only study tested long entries after hourly close-to-close drops of 2% or 3%, with holding periods of six or twelve hours. It reused the known 2026 Q1–Q3 Kraken bars and fifteen forward folds per instrument. The cost model used the published entry-tier 80 bp taker fee, a 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× cost stress. Protocol, source digests and complete reports are retained under the ignored local research directory. [Intraday cryptocurrency return research](https://www.sciencedirect.com/science/article/pii/S1062940822000833) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
