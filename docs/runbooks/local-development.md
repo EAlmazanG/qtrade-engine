@@ -152,6 +152,8 @@ To use the durable worker from an agent, run `python3 -m qtrade_research.experim
 
 For an experiment requested from an agent, write down the hypothesis and allowed development dataset before choosing the grid, objective, costs and replay budget. Keep the report ID, failed trials, benchmark, fold results and stress comparisons in the proposal. Report **no candidate** when the gates fail. The synthetic fixture is for checking behavior. It is not market evidence.
 
+Run `python3 -m qtrade_research.experiments diagnose --report var/experiments/report.json` to measure the mean difference between the paired strategy and benchmark net returns per validation fold. Use `--scenario NAME` for one configured cost stress. Starting at 12 consecutive equal-size folds with complete comparisons, the command returns 95% percentile bootstrap intervals for two- and three-fold moving blocks. Both lengths use 4,000 deterministic draws. Review both intervals for sensitivity to the resampling assumption. This diagnostic assumes weak dependence and a sufficiently stable distribution across folds. It leaves out uncertainty from searching across experiments and market regimes. Use it as development evidence and keep the independent final sample reserved. [Moving-block bootstrap](https://doi.org/10.1214/aos/1176347265).
+
 ### Operator-only final validation
 
 Freeze a proposal from a trusted completed report. Keep the real final sample and receipt directory under the operator's account outside the research volume, repository and agent sandbox.

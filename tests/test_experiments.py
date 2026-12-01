@@ -12,6 +12,7 @@ from qtrade_research.backtest import encode_json
 from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import ExperimentReport, digest, plan_folds, run_experiment
 from qtrade_research.experiment_spec import WindowPlan, parse_experiment
+from qtrade_research.fold_uncertainty import diagnose_folds
 from qtrade_research.holdout import evaluate_final, freeze_candidate
 from qtrade_research.paper_candidate import prepare
 
@@ -44,6 +45,53 @@ class ExperimentTest(TestCase):
         self.assertLess(stressed.strategy.metrics.net_return, base.strategy.metrics.net_return)
         self.assertEqual(base.strategy.metrics.exposure, Decimal("0.5"))
         self.assertEqual(report.folds[0].trials[-1].status, "rejected")
+
+    def test_paired_diagnostic_refuses_small_and_incomplete_fold_samples(self) -> None:
+        report = json.loads(encode_json(asdict(self.run_model())))
+        small = diagnose_folds(report, "base")
+        self.assertEqual(small["paired_fold_count"], 4)
+        self.assertEqual(small["interval_unavailable_reason"], "insufficient_folds")
+        self.assertEqual(small["intervals"], [])
+        report["folds"][1]["validation"] = []
+        missing = diagnose_folds(report, "base")
+        self.assertEqual(missing["paired_fold_count"], 3)
+        self.assertEqual(missing["interval_unavailable_reason"], "incomplete_paired_folds")
+        self.assertIsNone(missing["mean_net_excess_return"])
+        report["folds"][2]["window"]["validation"]["start"] -= 1
+        with self.assertRaisesRegex(ValueError, "equally sized and contiguous"):
+            diagnose_folds(report, "base")
+
+    def test_paired_bootstrap_preserves_equal_excess_returns_and_cli_output(self) -> None:
+        report = json.loads(encode_json(asdict(self.run_model())))
+        example = report["folds"][0]
+        width = report["identity"]["specification"]["windows"]["test_bars"]
+        report["folds"] = []
+        for index in range(13):
+            fold = json.loads(json.dumps(example))
+            fold["window"]["validation"] = {"start": width * index, "stop": width * (index + 1)}
+            baseline = Decimal(index) / 100
+            fold["validation"][0]["benchmark"]["metrics"]["net_return"] = str(baseline)
+            fold["validation"][0]["strategy"]["metrics"]["net_return"] = str(
+                baseline + Decimal("0.01")
+            )
+            report["folds"].append(fold)
+        result = diagnose_folds(report, "base")
+        self.assertEqual(result["mean_net_excess_return"], Decimal("0.01"))
+        self.assertEqual(result["positive_excess_folds"], 13)
+        self.assertEqual(
+            result["intervals"],
+            [
+                {"block_length": length, "lower_95": Decimal("0.01"), "upper_95": Decimal("0.01")}
+                for length in (2, 3)
+            ],
+        )
+        with TemporaryDirectory() as scratch:
+            path = Path(scratch) / "report.json"
+            path.write_text(encode_json(report))
+            output = subprocess.check_output(
+                [sys.executable, "-m", "qtrade_research.experiments", "diagnose", "--report", path]
+            )
+            self.assertEqual(output.decode(), encode_json(result) + "\n")
 
     def test_walk_forward_does_not_train_on_its_scored_future(self) -> None:
         folds = plan_folds(48, WindowPlan(12, 6, 2, 3))

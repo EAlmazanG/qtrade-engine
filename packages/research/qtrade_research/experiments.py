@@ -12,6 +12,7 @@ from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import run_experiment
 from qtrade_research.experiment_client import queue_request
 from qtrade_research.experiment_spec import parse_experiment
+from qtrade_research.fold_uncertainty import diagnose_folds
 from qtrade_research.holdout import evaluate_final, freeze_candidate
 
 
@@ -24,6 +25,9 @@ def main() -> int:
     freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
     freeze.add_argument("--report", type=Path, required=True)
     freeze.add_argument("--research-data", type=Path, help="Original research archive for equities")
+    diagnose = commands.add_parser("diagnose", help="Estimate paired walk-forward uncertainty")
+    diagnose.add_argument("--report", type=Path, required=True)
+    diagnose.add_argument("--scenario", default="base")
     evaluate = commands.add_parser("evaluate", help="Run a fixed candidate on the final sample")
     evaluate.add_argument("--candidate", type=Path, required=True)
     evaluate.add_argument("--ledger", type=Path, required=True)
@@ -55,6 +59,8 @@ def main() -> int:
                 json.loads(args.report.read_bytes()),
                 research_data=args.research_data.read_bytes() if args.research_data else None,
             )
+        elif args.command == "diagnose":
+            output = diagnose_folds(json.loads(args.report.read_bytes()), args.scenario)
         elif args.command == "evaluate":
             output = evaluate_final(
                 args.data.read_bytes(), args.source_format, json.loads(args.candidate.read_bytes())
