@@ -43,6 +43,20 @@ export type ExperimentReport = {
   proposed_threshold: string | null;
   proposed_periods?: Periods | null;
   folds: Fold[];
+  scenarios: string[];
+};
+
+export type FoldDiagnostic = {
+  experiment_id: string;
+  scenario: string;
+  fold_count: number;
+  paired_fold_count: number;
+  mean_net_excess_return: string | null;
+  interval_unavailable_reason:
+    | 'incomplete_paired_folds'
+    | 'insufficient_folds'
+    | null;
+  intervals: { block_length: number; lower_95: string; upper_95: string }[];
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -142,9 +156,17 @@ export function readReport(value: unknown): ExperimentReport {
     Array.isArray(value.folds) &&
     value.folds.every(fold)
   ) {
-    const source = record(value.identity)
-      ? value.identity.source_format
-      : undefined;
+    const identity = record(value.identity) ? value.identity : {};
+    const source = identity.source_format;
+    const specification = identity.specification;
+    const stress = record(specification) ? specification.stress : undefined;
+    const scenarios = ['base'];
+    if (Array.isArray(stress)) {
+      for (const row of stress) {
+        if (record(row) && typeof row.name === 'string')
+          scenarios.push(row.name);
+      }
+    }
     return {
       currency:
         source === 'us-equity-session' || source === 'us-equity-series'
@@ -156,7 +178,62 @@ export function readReport(value: unknown): ExperimentReport {
       proposed_threshold: value.proposed_threshold,
       proposed_periods: value.proposed_periods,
       folds: value.folds,
+      scenarios,
     };
   }
   throw new Error('The API returned an invalid experiment report');
+}
+
+function decimal(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim() !== '' &&
+    Number.isFinite(Number(value))
+  );
+}
+
+function interval(
+  value: unknown,
+): value is FoldDiagnostic['intervals'][number] {
+  return (
+    record(value) &&
+    (value.block_length === 2 || value.block_length === 3) &&
+    decimal(value.lower_95) &&
+    decimal(value.upper_95) &&
+    Number(value.lower_95) <= Number(value.upper_95)
+  );
+}
+
+export function readFoldDiagnostic(
+  value: unknown,
+  experimentId: string,
+  scenario: string,
+): FoldDiagnostic {
+  if (
+    record(value) &&
+    value.schema_version === 1 &&
+    value.method === 'paired-moving-block-bootstrap-v1' &&
+    value.experiment_id === experimentId &&
+    value.scenario === scenario &&
+    typeof value.fold_count === 'number' &&
+    typeof value.paired_fold_count === 'number' &&
+    (value.mean_net_excess_return === null ||
+      decimal(value.mean_net_excess_return)) &&
+    (value.interval_unavailable_reason === null ||
+      value.interval_unavailable_reason === 'incomplete_paired_folds' ||
+      value.interval_unavailable_reason === 'insufficient_folds') &&
+    Array.isArray(value.intervals) &&
+    value.intervals.every(interval)
+  ) {
+    return {
+      experiment_id: experimentId,
+      scenario,
+      fold_count: value.fold_count,
+      paired_fold_count: value.paired_fold_count,
+      mean_net_excess_return: value.mean_net_excess_return,
+      interval_unavailable_reason: value.interval_unavailable_reason,
+      intervals: value.intervals,
+    };
+  }
+  throw new Error('The API returned an invalid walk-forward diagnostic');
 }

@@ -88,6 +88,57 @@ test('cancels a running batch and renders its terminal status', async () => {
   ).toBeNull();
 });
 
+test('shows paired return uncertainty for the selected cost scenario', async () => {
+  const path = jobPath + '/report/uncertainty?scenario=double_costs';
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => {
+      if (url.endsWith('/datasets')) return catalog;
+      if (url.endsWith('/experiments')) return { items: [] };
+      if (url === jobPath) return job;
+      if (url === path) {
+        return {
+          schema_version: 1,
+          method: 'paired-moving-block-bootstrap-v1',
+          experiment_id: experimentId,
+          scenario: 'double_costs',
+          fold_count: 15,
+          paired_fold_count: 15,
+          mean_net_excess_return: '-0.018',
+          interval_unavailable_reason: null,
+          intervals: [{ block_length: 2, lower_95: '-0.03', upper_95: '0.01' }],
+        };
+      }
+      return {
+        schema_version: 1,
+        experiment_id: experimentId,
+        identity: { specification: { stress: [{ name: 'double_costs' }] } },
+        compounded_net_return: '-0.02',
+        compounded_benchmark_return: '0.01',
+        proposed_threshold: null,
+        folds: [],
+      };
+    },
+  }));
+  render(<ExperimentWorkbench initialId={experimentId} />);
+  const scenario = await screen.findByRole('combobox', {
+    name: 'Cost scenario',
+  });
+  fireEvent.change(scenario, { target: { value: 'double_costs' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Estimate uncertainty' }));
+  expect(
+    await screen.findByText(/Mean net excess return -1.8 pp/),
+  ).toBeVisible();
+  expect(screen.getByRole('cell', { name: '-3 pp' })).toBeVisible();
+  expect(screen.getByRole('cell', { name: '1 pp' })).toBeVisible();
+  expect(mockFetch).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({ signal: expect.anything() }),
+  );
+  fireEvent.change(scenario, { target: { value: 'base' } });
+  expect(screen.queryByText(/Mean net excess return/)).toBeNull();
+});
+
 test('loads a moving average configuration and displays the proposed periods', async () => {
   mockFetch.mockImplementation(async (url: string) => ({
     ok: true,

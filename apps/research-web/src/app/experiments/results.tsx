@@ -1,4 +1,5 @@
 import type { ExperimentReport } from './contract';
+import { FoldUncertainty } from './fold-diagnostic';
 
 const percentage = new Intl.NumberFormat('en', {
   style: 'percent',
@@ -49,6 +50,11 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
           </dd>
         </div>
       </dl>
+      <FoldUncertainty
+        key={id}
+        experimentId={id}
+        scenarios={report.scenarios}
+      />
       <h3>Validation by window and cost scenario</h3>
       <div
         className="table-scroll"

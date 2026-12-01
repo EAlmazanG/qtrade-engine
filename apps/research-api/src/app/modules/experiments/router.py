@@ -1,3 +1,4 @@
+import json
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import DecimalException
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
 from qtrade_research.experiment import check_budget, digest, identify
 from qtrade_research.experiment_spec import parse_experiment
+from qtrade_research.fold_uncertainty import diagnose_folds
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -121,12 +123,28 @@ def get_experiment(experiment_id: Identifier, database: Database) -> ExperimentV
     return ExperimentView.model_validate(_get(experiment_id, database))
 
 
-@router.get("/{experiment_id}/report")
-def get_experiment_report(experiment_id: Identifier, database: Database) -> Response:
+def _report(experiment_id: str, database: Session) -> str:
     record = _get(experiment_id, database)
     if record.report is None:
         raise _error(409, "report_unavailable", "This experiment has no completed report")
-    return Response(content=record.report, media_type="application/json")
+    return record.report
+
+
+@router.get("/{experiment_id}/report")
+def get_experiment_report(experiment_id: Identifier, database: Database) -> Response:
+    return Response(content=_report(experiment_id, database), media_type="application/json")
+
+
+@router.get("/{experiment_id}/report/uncertainty")
+def get_experiment_uncertainty(
+    experiment_id: Identifier, database: Database, scenario: str = "base"
+) -> Response:
+    report = _report(experiment_id, database)
+    try:
+        diagnostic = diagnose_folds(json.loads(report), scenario)
+    except (ValueError, DecimalException) as error:
+        raise _error(422, "invalid_experiment_diagnostic", str(error)) from error
+    return Response(content=encode_json(diagnostic), media_type="application/json")
 
 
 @router.post("/{experiment_id}/cancel")

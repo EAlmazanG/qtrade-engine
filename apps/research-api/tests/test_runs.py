@@ -204,6 +204,8 @@ async def test_persisted_experiment_matches_offline_cli(
     assert first.json()["id"] == duplicate.json()["id"]
     location = first.headers["Location"]
     experiment_id = first.json()["id"]
+    uncertainty = location + "/report/uncertainty"
+    assert (await api.get(uncertainty)).status_code == 409
     with sessions.begin() as database:
         database.execute(
             update(ExperimentRecord)
@@ -239,6 +241,17 @@ async def test_persisted_experiment_matches_offline_cli(
     )
     assert report.content == cli.rstrip(b"\n")
     assert ("proposed_periods" in report.json()) == moving
+    report_path = tmp_path / "report.json"
+    report_path.write_bytes(report.content)
+    diagnostic = await api.get(uncertainty)
+    assert diagnostic.status_code == 200
+    assert diagnostic.json()["interval_unavailable_reason"] == "insufficient_folds"
+    assert diagnostic.content == subprocess.check_output(
+        [sys.executable, "-m", "qtrade_research.experiments", "diagnose", "--report", report_path],
+    ).rstrip(b"\n")
+    invalid = await api.get(uncertainty, params={"scenario": "unknown"})
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["code"] == "invalid_experiment_diagnostic"
 
 
 @pytest.mark.asyncio
