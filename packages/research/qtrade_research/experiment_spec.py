@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from decimal import Context, Decimal, DecimalException, localcontext
 
+from qtrade_engine.moving_average import MAX_AVERAGE_PERIOD, MovingAverage
+
 from qtrade_research.backtest import Parameters, validate_parameters
 
 
@@ -30,6 +32,9 @@ class CostScenario:
     multiplier: Decimal
 
 
+Candidate = Decimal | MovingAverage
+
+
 @dataclass(frozen=True)
 class ExperimentSpec:
     parameters: Parameters
@@ -39,18 +44,30 @@ class ExperimentSpec:
     budget: Budget
     stress: tuple[CostScenario, ...]
 
+    @property
+    def candidates(self) -> tuple[Candidate, ...]:
+        return self.thresholds
+
+
+@dataclass(frozen=True)
+class MovingAverageExperimentSpec(ExperimentSpec):
+    period_grid: tuple[MovingAverage, ...]
+
+    @property
+    def candidates(self) -> tuple[Candidate, ...]:
+        return self.period_grid
+
 
 def parse_experiment(value: object) -> ExperimentSpec:
-    fields = _fields(value, {"parameters", "thresholds", "windows", "rules", "budget", "stress"})
+    moving = isinstance(value, dict) and "period_grid" in value
+    selection = "period_grid" if moving else "thresholds"
+    fields = _fields(value, {"parameters", selection, "windows", "rules", "budget", "stress"})
     window = _fields(fields["windows"], {"training_bars", "test_bars", "gap_bars", "warmup_bars"})
     rules = _fields(fields["rules"], {"minimum_fills", "maximum_drawdown"})
     budget = _fields(fields["budget"], {"max_replays", "max_bar_work"})
-    thresholds = fields["thresholds"]
-    if not isinstance(thresholds, list) or not 1 <= len(thresholds) <= 100:
-        raise ValueError("Enter between 1 and 100 thresholds")
-    grid = sorted(
-        {_decimal(threshold, "threshold", Decimal("0.00000001")) for threshold in thresholds}
-    )
+    grid = fields[selection]
+    if not isinstance(grid, list) or not 1 <= len(grid) <= 100:
+        raise ValueError(f"Enter between 1 and 100 values in {selection}")
     stress = fields["stress"]
     if not isinstance(stress, list) or not 1 <= len(stress) <= 5:
         raise ValueError("Enter between 1 and 5 stress scenarios")
@@ -70,24 +87,55 @@ def parse_experiment(value: object) -> ExperimentSpec:
     if len({scenario.name for scenario in scenarios}) != len(scenarios):
         raise ValueError("Stress names must be unique")
 
+    windows = WindowPlan(
+        _integer(window["training_bars"], "training_bars", 2),
+        _integer(window["test_bars"], "test_bars", 2),
+        _integer(window["gap_bars"], "gap_bars", 0),
+        _integer(window["warmup_bars"], "warmup_bars", 0),
+    )
+    limits = Rules(
+        _integer(rules["minimum_fills"], "minimum_fills", 1),
+        _decimal(rules["maximum_drawdown"], "maximum_drawdown", Decimal(0), Decimal(1)),
+    )
+    work = Budget(
+        _integer(budget["max_replays"], "max_replays", 1, 10_000),
+        _integer(budget["max_bar_work"], "max_bar_work", 1, 10_000_000),
+    )
+    ordered_stress = tuple(sorted(scenarios, key=lambda scenario: scenario.name))
+    if moving:
+        periods = tuple(
+            sorted(
+                {_periods(item) for item in grid},
+                key=lambda item: (item.fast_period, item.slow_period),
+            )
+        )
+        if windows.warmup_bars < max(item.slow_period for item in periods) - 1:
+            raise ValueError("Warm-up must cover the longest slow period minus one bar")
+        shared = _fields(fields["parameters"], {"initial_cash", "order_quantity", "costs"})
+        parameters = validate_parameters(
+            {
+                **shared,
+                "fast_period": str(periods[0].fast_period),
+                "slow_period": str(periods[0].slow_period),
+            },
+            "moving-average",
+        )
+        return MovingAverageExperimentSpec(
+            parameters, (), windows, limits, work, ordered_stress, periods
+        )
+    thresholds = tuple(
+        sorted({_decimal(threshold, "threshold", Decimal("0.00000001")) for threshold in grid})
+    )
     return ExperimentSpec(
-        validate_parameters(fields["parameters"]),
-        tuple(grid),
-        WindowPlan(
-            _integer(window["training_bars"], "training_bars", 2),
-            _integer(window["test_bars"], "test_bars", 2),
-            _integer(window["gap_bars"], "gap_bars", 0),
-            _integer(window["warmup_bars"], "warmup_bars", 0),
-        ),
-        Rules(
-            _integer(rules["minimum_fills"], "minimum_fills", 1),
-            _decimal(rules["maximum_drawdown"], "maximum_drawdown", Decimal(0), Decimal(1)),
-        ),
-        Budget(
-            _integer(budget["max_replays"], "max_replays", 1, 10_000),
-            _integer(budget["max_bar_work"], "max_bar_work", 1, 10_000_000),
-        ),
-        tuple(sorted(scenarios, key=lambda scenario: scenario.name)),
+        validate_parameters(fields["parameters"]), thresholds, windows, limits, work, ordered_stress
+    )
+
+
+def _periods(value: object) -> MovingAverage:
+    item = _fields(value, {"fast_period", "slow_period"})
+    return MovingAverage(
+        _integer(item["fast_period"], "fast_period", 1, MAX_AVERAGE_PERIOD),
+        _integer(item["slow_period"], "slow_period", 2, MAX_AVERAGE_PERIOD),
     )
 
 

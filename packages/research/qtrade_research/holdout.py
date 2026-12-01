@@ -6,11 +6,12 @@ from hashlib import sha256
 
 from qtrade_adapters.kraken import PAIR_KEYS, SourceFormat, load_hourly
 from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
+from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import MODEL_VERSION, validate_parameters
-from qtrade_research.experiment import PROTOCOL, CandleWindow, Trial, digest, score
+from qtrade_research.experiment import MOVING_PROTOCOL, PROTOCOL, CandleWindow, Trial, digest, score
 from qtrade_research.experiment_metrics import BuyAndHold
-from qtrade_research.experiment_spec import CostScenario
+from qtrade_research.experiment_spec import Candidate, CostScenario
 
 
 def freeze_candidate(report: object) -> dict[str, object]:
@@ -19,10 +20,23 @@ def freeze_candidate(report: object) -> dict[str, object]:
     identity = report.get("identity")
     if not isinstance(identity, dict) or digest(identity) != report.get("experiment_id"):
         raise ValueError("Experiment identity does not match the report")
-    selected = report.get("proposed_threshold")
-    if not isinstance(selected, str):
-        raise ValueError("This experiment did not qualify a candidate")
     spec = identity["specification"]
+    moving = identity["protocol"] == MOVING_PROTOCOL
+    warmup = {}
+    if moving:
+        selected = report.get("proposed_periods")
+        if not isinstance(selected, dict) or selected not in spec["period_grid"]:
+            raise ValueError("This experiment did not qualify a candidate")
+        strategy_parameters = {
+            "fast_period": str(selected["fast_period"]),
+            "slow_period": str(selected["slow_period"]),
+        }
+        warmup = {"warmup_bars": spec["windows"]["warmup_bars"]}
+    else:
+        selected = report.get("proposed_threshold")
+        if not isinstance(selected, str):
+            raise ValueError("This experiment did not qualify a candidate")
+        strategy_parameters = {"threshold": selected}
     parameters = spec["parameters"]
     proposal = {
         "source_experiment_id": report["experiment_id"],
@@ -35,11 +49,12 @@ def freeze_candidate(report: object) -> dict[str, object]:
         "cost_model_version": identity["cost_model_version"],
         "benchmark_version": identity["benchmark_version"],
         "parameters": {
-            "threshold": selected,
+            **strategy_parameters,
             "initial_cash": parameters["initial_cash"],
             "order_quantity": parameters["order_quantity"],
             "costs": parameters["costs"],
         },
+        **warmup,
         "rules": spec["rules"],
         "stress": spec["stress"],
     }
@@ -52,10 +67,11 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
     candidate = frozen["candidate"]
     if frozen.get("candidate_id") != digest(candidate):
         raise ValueError("Frozen candidate identity does not match")
+    moving = candidate.get("protocol") == MOVING_PROTOCOL
     expected = (
-        PROTOCOL,
+        MOVING_PROTOCOL if moving else PROTOCOL,
         MODEL_VERSION,
-        CloseThreshold.version,
+        MovingAverage.version if moving else CloseThreshold.version,
         ExecutionCosts.version,
         BuyAndHold.version,
     )
@@ -83,9 +99,23 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
     candles = load_hourly(raw, instrument, source_format).candles
     if len(candles) < 2 or candles[0].opened_at < closed_at:
         raise ValueError("Final sample must contain at least two bars after the research cutoff")
-    parameters = validate_parameters(candidate["parameters"])
-    assert isinstance(parameters.strategy, CloseThreshold)
-    threshold = parameters.strategy.threshold
+    parameters = validate_parameters(
+        candidate["parameters"], "moving-average" if moving else "close-threshold"
+    )
+    selected: Candidate
+    warmup = 0
+    if isinstance(parameters.strategy, MovingAverage):
+        warmup = candidate.get("warmup_bars")
+        if (
+            type(warmup) is not int
+            or not parameters.strategy.slow_period - 1 <= warmup <= len(candles) - 2
+        ):
+            raise ValueError(
+                "Final sample must contain the declared warm-up and at least two scored bars"
+            )
+        selected = parameters.strategy
+    else:
+        selected = parameters.strategy.threshold
     data_id = sha256(raw).hexdigest()
     basis = {
         "schema_version": 1,
@@ -93,12 +123,12 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
         "data_sha256": data_id,
         "source_format": source_format,
     }
-    window = CandleWindow((), candles, data_id)
+    window = CandleWindow(candles[:warmup], candles[warmup:], data_id)
     base = CostScenario("base", Decimal(1))
     stress: list[dict[str, object]] = []
     rules = candidate["rules"]
     with localcontext(Context(prec=34)):
-        strategy = score(window, parameters, threshold, base)
+        strategy = score(window, parameters, selected, base)
         benchmark = score(window, parameters, None, base)
         metrics = strategy.metrics
         accepted = bool(
@@ -110,7 +140,7 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
         )
         for settings in candidate["stress"]:
             scenario = CostScenario(settings["name"], Decimal(settings["multiplier"]))
-            stressed = score(window, parameters, threshold, scenario)
+            stressed = score(window, parameters, selected, scenario)
             baseline = score(window, parameters, None, scenario)
             stress.append(
                 {
@@ -128,6 +158,14 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
         "first_opened_at": candles[0].opened_at,
         "last_closed_at": candles[-1].closed_at,
         "candle_count": len(candles),
+        **(
+            {
+                "scored_first_opened_at": candles[warmup].opened_at,
+                "scored_candle_count": len(candles) - warmup,
+            }
+            if moving
+            else {}
+        ),
         "accepted": accepted,
         "strategy": asdict(strategy),
         "benchmark": asdict(benchmark),

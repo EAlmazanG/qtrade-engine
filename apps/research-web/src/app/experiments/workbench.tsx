@@ -12,28 +12,37 @@ import {
 } from './contract';
 import { ExperimentResults } from './results';
 
-const template = JSON.stringify(
-  {
-    parameters: {
-      threshold: '100',
-      initial_cash: '1000',
-      order_quantity: '2',
-      costs: {
-        commission_bps: '50',
-        minimum_fee: '1',
-        spread_bps: '10',
-        slippage_bps: '5',
-      },
-    },
-    thresholds: ['100', '120', '150'],
-    windows: { training_bars: 12, test_bars: 6, gap_bars: 0, warmup_bars: 0 },
-    rules: { minimum_fills: 2, maximum_drawdown: '0.20' },
-    budget: { max_replays: 100, max_bar_work: 10_000 },
-    stress: [{ name: 'double_costs', multiplier: '2' }],
+const parameters = {
+  initial_cash: '1000',
+  order_quantity: '2',
+  costs: {
+    commission_bps: '50',
+    minimum_fee: '1',
+    spread_bps: '10',
+    slippage_bps: '5',
   },
-  null,
-  2,
-);
+};
+const common = {
+  rules: { minimum_fills: 2, maximum_drawdown: '0.20' },
+  budget: { max_replays: 100, max_bar_work: 10_000 },
+  stress: [{ name: 'double_costs', multiplier: '2' }],
+};
+const thresholdTemplate = {
+  ...common,
+  parameters: { threshold: '100', ...parameters },
+  thresholds: ['100', '120', '150'],
+  windows: { training_bars: 12, test_bars: 6, gap_bars: 0, warmup_bars: 0 },
+};
+const movingTemplate = {
+  ...common,
+  parameters,
+  period_grid: [
+    { fast_period: 2, slow_period: 4 },
+    { fast_period: 3, slow_period: 6 },
+  ],
+  windows: { training_bars: 12, test_bars: 6, gap_bars: 1, warmup_bars: 5 },
+};
+const template = JSON.stringify(thresholdTemplate, null, 2);
 const explain = (cause: unknown) =>
   cause instanceof Error ? cause.message : 'Experiment request failed';
 
@@ -201,6 +210,14 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
               Load more datasets
             </button>
           )}
+          <button
+            type="button"
+            onClick={() =>
+              setConfiguration(JSON.stringify(movingTemplate, null, 2))
+            }
+          >
+            Load moving average example
+          </button>
           <label>
             Experiment configuration (JSON)
             <textarea

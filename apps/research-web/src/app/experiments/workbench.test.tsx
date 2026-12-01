@@ -86,3 +86,35 @@ test('cancels a running batch and renders its terminal status', async () => {
     screen.queryByRole('button', { name: 'Cancel experiment' }),
   ).toBeNull();
 });
+
+test('loads a moving average configuration and displays the proposed periods', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => {
+      if (url.endsWith('/datasets?market=crypto')) return catalog;
+      if (url.endsWith('/experiments')) return { ...job, items: [] };
+      if (url === jobPath) return job;
+      return {
+        schema_version: 1,
+        experiment_id: experimentId,
+        compounded_net_return: '0.02',
+        compounded_benchmark_return: '-0.01',
+        proposed_threshold: null,
+        proposed_periods: { fast_period: 2, slow_period: 4 },
+        folds: [],
+      };
+    },
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  await screen.findByRole('option', { name: /BTC\/EUR/ });
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Load moving average example' }),
+  );
+  const editor = screen.getByRole('textbox', {
+    name: 'Experiment configuration (JSON)',
+  });
+  expect((editor as HTMLTextAreaElement).value).toContain('"period_grid"');
+  fireEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
+  expect(await screen.findByText('Proposed periods')).toBeVisible();
+  expect(screen.getByText('2 / 4')).toBeVisible();
+});

@@ -116,6 +116,8 @@ In Compose the worker starts automatically. For a native setup, use the same dat
 
 Open **Walk-forward experiments** in the research web. Select a registered development dataset and set the thresholds, window sizes, costs, constraints and budget. Follow or cancel the job from its URL. The report compares the selected strategy with buy and hold per window and cost scenario, and shows each training attempt.
 
+Use **Load moving average example** to switch the experiment configuration to a period grid. For the CLI or API, replace `thresholds` with `period_grid` and remove `threshold` from `parameters`. Each grid entry specifies integer `fast_period` and `slow_period`; the fast period must be shorter than the slow period. Set `warmup_bars` to at least the longest slow period minus one. A frozen moving average candidate reserves its first declared warm-up bars inside the operator-provided final sample. The evaluation receipt covers the entire sample and identifies the first scored bar.
+
 For offline development, run the synthetic fixture from the repository root.
 
 ```sh

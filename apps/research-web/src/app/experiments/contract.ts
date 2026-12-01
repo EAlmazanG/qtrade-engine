@@ -8,9 +8,12 @@ export type Job = {
   error_code: string | null;
 };
 
+type Periods = { fast_period: number; slow_period: number };
+
 export type Trial = {
   id: string;
   threshold: string | null;
+  periods?: Periods;
   status: string;
   reason: string | null;
   metrics: {
@@ -27,6 +30,7 @@ type Fold = {
   validation_opened_at: string;
   validation_closed_at: string;
   selected: string | null;
+  selected_periods?: Periods | null;
   window: { validation: { start: number; stop: number } };
   trials: Trial[];
   validation: { scenario: string; strategy: Trial; benchmark: Trial }[];
@@ -36,6 +40,7 @@ export type ExperimentReport = {
   compounded_net_return: string | null;
   compounded_benchmark_return: string | null;
   proposed_threshold: string | null;
+  proposed_periods?: Periods | null;
   folds: Fold[];
 };
 
@@ -44,6 +49,17 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 function optionalText(value: unknown): value is string | null {
   return typeof value === 'string' || value === null;
+}
+function periods(value: unknown): value is Periods {
+  return (
+    record(value) &&
+    typeof value.fast_period === 'number' &&
+    Number.isInteger(value.fast_period) &&
+    typeof value.slow_period === 'number' &&
+    Number.isInteger(value.slow_period) &&
+    value.fast_period > 0 &&
+    value.fast_period < value.slow_period
+  );
 }
 function job(value: unknown): value is Job {
   return (
@@ -63,6 +79,7 @@ function trial(value: unknown): value is Trial {
     typeof value.id !== 'string' ||
     typeof value.status !== 'string' ||
     !optionalText(value.threshold) ||
+    (value.periods !== undefined && !periods(value.periods)) ||
     !optionalText(value.reason)
   )
     return false;
@@ -84,6 +101,7 @@ function fold(value: unknown): value is Fold {
   return (
     record(value) &&
     optionalText(value.selected) &&
+    (value.selected_periods == null || periods(value.selected_periods)) &&
     typeof value.validation_opened_at === 'string' &&
     typeof value.validation_closed_at === 'string' &&
     record(value.window) &&
@@ -119,6 +137,7 @@ export function readReport(value: unknown): ExperimentReport {
     optionalText(value.compounded_net_return) &&
     optionalText(value.compounded_benchmark_return) &&
     optionalText(value.proposed_threshold) &&
+    (value.proposed_periods == null || periods(value.proposed_periods)) &&
     Array.isArray(value.folds) &&
     value.folds.every(fold)
   ) {
@@ -127,6 +146,7 @@ export function readReport(value: unknown): ExperimentReport {
       compounded_net_return: value.compounded_net_return,
       compounded_benchmark_return: value.compounded_benchmark_return,
       proposed_threshold: value.proposed_threshold,
+      proposed_periods: value.proposed_periods,
       folds: value.folds,
     };
   }

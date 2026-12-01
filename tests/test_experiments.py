@@ -128,3 +128,67 @@ class ExperimentTest(TestCase):
         output = subprocess.check_output(command)
         self.assertEqual(output.rstrip(b"\n").decode(), encode_json(asdict(self.run_model())))
         self.assertEqual(output, subprocess.check_output(command))
+
+
+def moving_fixture() -> tuple[bytes, dict[str, object]]:
+    config = json.loads(CONFIG.read_bytes())
+    del config["thresholds"]
+    del config["parameters"]["threshold"]
+    config["period_grid"] = [
+        {"fast_period": 1, "slow_period": 2},
+        {"fast_period": 1, "slow_period": 3},
+    ]
+    config["windows"] = {"training_bars": 20, "test_bars": 10, "gap_bars": 1, "warmup_bars": 2}
+    prices = [108, 106, 91, 99, 121, 116, 84, 124, 93, 119] * 6
+    raw = "".join(
+        f"{1767258000 + i * 3600},{price},{price},{price},{price},10,1\n"
+        for i, price in enumerate(prices)
+    ).encode()
+    return raw, config
+
+
+class MovingAverageExperimentTest(TestCase):
+    def test_selects_periods_from_training_and_freezes_the_result(self) -> None:
+        raw, configuration = moving_fixture()
+        spec = parse_experiment(configuration)
+        original = run_experiment(raw, "BTC/EUR", "kraken-ohlcvt", spec)
+        result = json.loads(encode_json(asdict(original)))
+        self.assertEqual(result["proposed_periods"], {"fast_period": 1, "slow_period": 3})
+        self.assertIsNone(result["proposed_threshold"])
+        self.assertEqual(result["replays"], result["planned_replays"])
+        first = result["folds"][0]
+        self.assertEqual(
+            first["window"]["validation"]["start"] - first["window"]["training"]["stop"], 1
+        )
+
+        rows = raw.splitlines()
+        index = first["window"]["validation"]["start"]
+        opened = rows[index].split(b",")[0]
+        rows[index] = opened + b",160,160,160,160,10,1"
+        changed = run_experiment(b"\n".join(rows), "BTC/EUR", "kraken-ohlcvt", spec)
+        self.assertEqual(original.folds[0].trials, changed.folds[0].trials)
+        self.assertNotEqual(original.folds[0].validation, changed.folds[0].validation)
+        self.assertEqual(
+            asdict(original.folds[0])["selected_periods"],
+            asdict(changed.folds[0])["selected_periods"],
+        )
+
+        frozen = freeze_candidate(result)
+        with self.assertRaisesRegex(ValueError, "after the research cutoff"):
+            evaluate_final(raw, "kraken-ohlcvt", frozen)
+        final_sample = b"\n".join(
+            str(int(row.split(b",", 1)[0]) + 60 * 3600).encode() + b"," + row.split(b",", 1)[1]
+            for row in raw.splitlines()[:12]
+        )
+        evaluated = evaluate_final(final_sample, "kraken-ohlcvt", frozen)
+        self.assertEqual(evaluated["scored_candle_count"], 10)
+        self.assertLess(evaluated["first_opened_at"], evaluated["scored_first_opened_at"])
+        self.assertEqual(evaluated, evaluate_final(final_sample, "kraken-ohlcvt", frozen))
+
+    def test_rejects_an_insufficient_warmup(self) -> None:
+        _, configuration = moving_fixture()
+        windows = configuration["windows"]
+        assert isinstance(windows, dict)
+        windows["warmup_bars"] = 1
+        with self.assertRaisesRegex(ValueError, "longest slow period"):
+            parse_experiment(configuration)

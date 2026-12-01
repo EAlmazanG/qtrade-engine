@@ -178,12 +178,24 @@ async def experiment_submission(api: AsyncClient) -> dict[str, object]:
 
 
 @pytest.mark.asyncio
-async def test_persisted_experiment_matches_offline_cli(environment: Environment) -> None:
+@pytest.mark.parametrize("moving", [False, True])
+async def test_persisted_experiment_matches_offline_cli(
+    environment: Environment, tmp_path: Path, moving: bool
+) -> None:
     from app.modules.experiments.model import ExperimentRecord
     from app.modules.experiments.worker import process_experiment, recover_experiments
 
     api, sessions = environment
     submission = await experiment_submission(api)
+    configuration = submission["configuration"]
+    assert isinstance(configuration, dict)
+    if moving:
+        del configuration["thresholds"]
+        del configuration["parameters"]["threshold"]
+        configuration["period_grid"] = [{"fast_period": 1, "slow_period": 2}]
+        configuration["windows"]["warmup_bars"] = 1
+    config_path = tmp_path / "experiment.json"
+    config_path.write_text(json.dumps(configuration))
     path = "/api/v1/experiments"
     first, duplicate = await asyncio.gather(
         api.post(path, json=submission), api.post(path, json=submission)
@@ -204,11 +216,10 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
     assert process_experiment(sessions)
     assert not process_experiment(sessions)
     result = (await api.get(location)).json()
-    assert (result["status"], result["completed_replays"], result["planned_replays"]) == (
-        "completed",
-        28,
-        28,
-    )
+    assert result["status"] == "completed"
+    assert 0 < result["completed_replays"] <= result["planned_replays"]
+    if not moving:
+        assert (result["completed_replays"], result["planned_replays"]) == (28, 28)
     report = await api.get(location + "/report")
     cli = subprocess.check_output(
         [
@@ -219,7 +230,7 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
             "--data",
             str(FIXTURES / "walk-forward-hourly.csv"),
             "--config",
-            str(FIXTURES / "walk-forward.json"),
+            str(config_path),
             "--instrument",
             "BTC/EUR",
             "--source-format",
@@ -227,6 +238,7 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
         ]
     )
     assert report.content == cli.rstrip(b"\n")
+    assert ("proposed_periods" in report.json()) == moving
 
 
 @pytest.mark.asyncio

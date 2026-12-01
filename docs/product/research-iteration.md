@@ -71,3 +71,9 @@ The previously inspected quarterly archives served as development data for BTC/E
 | SOL/EUR | 7 of 8 | 4 | 82 / 88 |
 
 No instrument produced a candidate under the declared criteria. Folds without eligible training trials prevent an aggregate comparison over the full horizon. Configurations, dataset checksums and reports are saved in the ignored local research directory. No final evaluation was consumed.
+
+## Moving average walk-forward study
+
+The hourly Kraken workflow supports a grid of fast and slow periods. Each fold initializes the means from earlier warm-up bars, ranks only its training trials, and replays the selected periods under the same benchmark and cost scenarios in validation. A synthetic report verifies that changing a validation candle leaves training and period selection intact. Its frozen candidate verifies the independent evaluator and its warm-up boundary.
+
+The same BTC/EUR, ETH/EUR and SOL/EUR development archives tested 6/24, 12/24, 12/72 and 24/72-bar pairs. Each asset used eight folds and 80 replays, with the same capital and cost assumptions as the threshold study. The compounded validation return trails buy and hold on all three assets. No candidate qualified. No final evaluation was consumed.

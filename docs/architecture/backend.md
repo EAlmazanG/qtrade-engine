@@ -6,7 +6,7 @@ Dataset registration fingerprints the original bytes and binds them to the sourc
 
 The Python engine in `packages/engine` owns strategy and replay semantics. The shared use case in `packages/research` owns parameter validation and report generation. A persistent local worker calls this use case for registered datasets. The CLI provides the reference report for parity testing. See the [research iteration plan](../product/research-iteration.md).
 
-The single-run strategy catalog includes the close threshold and moving average crossover. The run manifest stores the strategy version and its immutable parameters. The worker starts fresh strategy state for every replay. The existing walk-forward and final evaluator continue to use the threshold strategy.
+The strategy catalog includes the close threshold and moving average crossover. The run manifest stores the strategy version and its immutable parameters. The worker starts fresh strategy state for every replay. The hourly walk-forward and isolated final evaluator support both strategies. Moving average experiments use a separate protocol ID and store their selected periods and warm-up.
 
 The operations API and runner have separate boundaries. See the [operations API](../../apps/ops-api/AGENTS.md), [runner lifecycle](../../apps/runner/AGENTS.md) and [adapter contracts](../../packages/adapters/AGENTS.md).
 
