@@ -21,6 +21,15 @@ class Rules:
 
 
 @dataclass(frozen=True)
+class AggregateRules(Rules):
+    validation_minimum_folds: int
+    validation_minimum_fills: int
+    validation_minimum_excess_folds: int
+    final_minimum_bars: int
+    final_minimum_fills: int
+
+
+@dataclass(frozen=True)
 class Budget:
     max_replays: int
     max_bar_work: int
@@ -63,7 +72,7 @@ def parse_experiment(value: object) -> ExperimentSpec:
     selection = "period_grid" if moving else "thresholds"
     fields = _fields(value, {"parameters", selection, "windows", "rules", "budget", "stress"})
     window = _fields(fields["windows"], {"training_bars", "test_bars", "gap_bars", "warmup_bars"})
-    rules = _fields(fields["rules"], {"minimum_fills", "maximum_drawdown"})
+    limits = parse_rules(fields["rules"])
     budget = _fields(fields["budget"], {"max_replays", "max_bar_work"})
     grid = fields[selection]
     if not isinstance(grid, list) or not 1 <= len(grid) <= 100:
@@ -92,10 +101,6 @@ def parse_experiment(value: object) -> ExperimentSpec:
         _integer(window["test_bars"], "test_bars", 2),
         _integer(window["gap_bars"], "gap_bars", 0),
         _integer(window["warmup_bars"], "warmup_bars", 0),
-    )
-    limits = Rules(
-        _integer(rules["minimum_fills"], "minimum_fills", 1),
-        _decimal(rules["maximum_drawdown"], "maximum_drawdown", Decimal(0), Decimal(1)),
     )
     work = Budget(
         _integer(budget["max_replays"], "max_replays", 1, 10_000),
@@ -136,6 +141,32 @@ def _periods(value: object) -> MovingAverage:
     return MovingAverage(
         _integer(item["fast_period"], "fast_period", 1, MAX_AVERAGE_PERIOD),
         _integer(item["slow_period"], "slow_period", 2, MAX_AVERAGE_PERIOD),
+    )
+
+
+def parse_rules(value: object) -> Rules:
+    basic = {"minimum_fills", "maximum_drawdown"}
+    aggregate = {
+        "validation_minimum_folds",
+        "validation_minimum_fills",
+        "validation_minimum_excess_folds",
+        "final_minimum_bars",
+        "final_minimum_fills",
+    }
+    extended = isinstance(value, dict) and bool(value.keys() & aggregate)
+    rules = _fields(value, basic | aggregate if extended else basic)
+    fills = _integer(rules["minimum_fills"], "minimum_fills", 1)
+    drawdown = _decimal(rules["maximum_drawdown"], "maximum_drawdown", Decimal(0), Decimal(1))
+    if not extended:
+        return Rules(fills, drawdown)
+    return AggregateRules(
+        fills,
+        drawdown,
+        _integer(rules["validation_minimum_folds"], "validation_minimum_folds", 2),
+        _integer(rules["validation_minimum_fills"], "validation_minimum_fills", 1),
+        _integer(rules["validation_minimum_excess_folds"], "validation_minimum_excess_folds", 1),
+        _integer(rules["final_minimum_bars"], "final_minimum_bars", 2),
+        _integer(rules["final_minimum_fills"], "final_minimum_fills", 1),
     )
 
 

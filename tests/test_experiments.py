@@ -1,7 +1,7 @@
 import json
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
@@ -10,7 +10,13 @@ from unittest import TestCase
 
 from qtrade_research.backtest import encode_json
 from qtrade_research.evaluation_ledger import record_evaluation
-from qtrade_research.experiment import ExperimentReport, digest, plan_folds, run_experiment
+from qtrade_research.experiment import (
+    ExperimentReport,
+    _aggregate,
+    digest,
+    plan_folds,
+    run_experiment,
+)
 from qtrade_research.experiment_spec import WindowPlan, parse_experiment
 from qtrade_research.fixed_grid import compare_fixed_grid
 from qtrade_research.fold_uncertainty import diagnose_folds
@@ -46,6 +52,85 @@ class ExperimentTest(TestCase):
         self.assertLess(stressed.strategy.metrics.net_return, base.strategy.metrics.net_return)
         self.assertEqual(base.strategy.metrics.exposure, Decimal("0.5"))
         self.assertEqual(report.folds[0].trials[-1].status, "rejected")
+
+    def test_aggregate_protocol_preserves_zero_trade_folds_and_rejects_stress_failures(
+        self,
+    ) -> None:
+        config = json.loads(CONFIG.read_bytes())
+        config["rules"].update(
+            validation_minimum_folds=4,
+            validation_minimum_fills=4,
+            validation_minimum_excess_folds=3,
+            final_minimum_bars=6,
+            final_minimum_fills=2,
+        )
+        specification = parse_experiment(config)
+        original = self.run_model()
+        first = original.folds[0]
+        idle = []
+        for comparison in first.validation:
+            metrics = comparison.strategy.metrics
+            assert metrics is not None
+            idle.append(
+                replace(
+                    comparison,
+                    strategy=replace(
+                        comparison.strategy,
+                        metrics=replace(metrics, net_return=Decimal(0), fills=0),
+                    ),
+                )
+            )
+        periods = (replace(first, validation=tuple(idle)), *original.folds[1:])
+        self.assertIsNone(_aggregate(periods, original.identity.specification)[2])
+        self.assertEqual(_aggregate(periods, specification)[2], Decimal(100))
+        stress = idle[1]
+        assert stress.strategy.metrics is not None
+        loss = replace(stress.strategy.metrics, net_return=Decimal("-0.1"))
+        failed = (
+            replace(
+                first,
+                validation=(
+                    idle[0],
+                    replace(stress, strategy=replace(stress.strategy, metrics=loss)),
+                ),
+            ),
+            *original.folds[1:],
+        )
+        self.assertIsNone(_aggregate(failed, specification)[2])
+
+    def test_aggregate_rules_are_frozen_and_require_the_final_sample_length(self) -> None:
+        config = json.loads(CONFIG.read_bytes())
+        config["rules"].update(
+            validation_minimum_folds=4,
+            validation_minimum_fills=4,
+            validation_minimum_excess_folds=3,
+            final_minimum_bars=6,
+            final_minimum_fills=2,
+        )
+        raw = DATA.read_bytes()
+        spec = parse_experiment(config)
+        report = run_experiment(raw, "BTC/EUR", "kraken-ohlcvt", spec)
+        self.assertTrue(report.identity.protocol.endswith("-aggregate-v1"))
+        candidate = freeze_candidate(json.loads(encode_json(asdict(report))))
+        self.assertEqual(
+            candidate["candidate"]["rules"], json.loads(encode_json(asdict(spec.rules)))
+        )
+        accepted = evaluate_final(HOLDOUT.read_bytes(), "kraken-ohlcvt", candidate)
+        self.assertTrue(accepted["accepted"])
+        self.assertFalse(
+            evaluate_final(
+                b"\n".join(HOLDOUT.read_bytes().splitlines()[:5]) + b"\n",
+                "kraken-ohlcvt",
+                candidate,
+            )["accepted"]
+        )
+        with TemporaryDirectory() as work:
+            ledger = Path(work) / "evaluation.sqlite3"
+            record_evaluation(ledger, accepted)
+            paper = prepare(
+                candidate, ledger, str(accepted["evaluation_id"]), Decimal(300), Decimal(100)
+            )
+            self.assertEqual(paper["threshold"], Decimal(100))
 
     def test_paired_diagnostic_refuses_small_and_incomplete_fold_samples(self) -> None:
         report = json.loads(encode_json(asdict(self.run_model())))

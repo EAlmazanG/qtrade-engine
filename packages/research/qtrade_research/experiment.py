@@ -25,10 +25,12 @@ from qtrade_research.backtest import (
 )
 from qtrade_research.experiment_metrics import BuyAndHold, Metrics, summarize
 from qtrade_research.experiment_spec import (
+    AggregateRules,
     Candidate,
     CostScenario,
     ExperimentSpec,
     MovingAverageExperimentSpec,
+    Rules,
     WindowPlan,
 )
 
@@ -36,6 +38,7 @@ PROTOCOL = "hourly-walk-forward-v1"
 MOVING_PROTOCOL = "hourly-moving-average-walk-forward-v1"
 EQUITY_PROTOCOL = "equity-minute-walk-forward-v1"
 EQUITY_MOVING_PROTOCOL = "equity-minute-moving-average-walk-forward-v1"
+AGGREGATE_SUFFIX = "-aggregate-v1"
 
 
 @dataclass(frozen=True)
@@ -136,7 +139,7 @@ def identify(
     validate_cost_source(spec.parameters, source_format)
     equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     return Identity(
-        protocol_version(equity, isinstance(spec, MovingAverageExperimentSpec)),
+        protocol_version(equity, isinstance(spec, MovingAverageExperimentSpec), spec.rules),
         EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
         spec.parameters.strategy.version,
         spec.parameters.costs.version,
@@ -148,10 +151,16 @@ def identify(
     )
 
 
-def protocol_version(equity: bool, moving: bool) -> str:
+def protocol_version(equity: bool, moving: bool, rules: Rules | None = None) -> str:
     if equity:
-        return EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
-    return MOVING_PROTOCOL if moving else PROTOCOL
+        protocol = EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
+    else:
+        protocol = MOVING_PROTOCOL if moving else PROTOCOL
+    return protocol + AGGREGATE_SUFFIX if isinstance(rules, AggregateRules) else protocol
+
+
+def base_protocol(value: object) -> str | None:
+    return value.removesuffix(AGGREGATE_SUFFIX) if isinstance(value, str) else None
 
 
 def _fold_starts(count: int, plan: WindowPlan) -> range:
@@ -464,6 +473,10 @@ def _aggregate(
     reports: Sequence[FoldReport],
     spec: ExperimentSpec,
 ) -> tuple[Decimal | None, Decimal | None, Candidate | None]:
+    if isinstance(spec.rules, AggregateRules):
+        return _aggregate_validation(
+            reports, spec.rules, ("base", *(item.name for item in spec.stress))
+        )
     strategy_return = benchmark_return = Decimal(1)
     eligible = True
     for fold in reports:
@@ -495,3 +508,42 @@ def _aggregate(
     if eligible and strategy > benchmark and strategy > 0:
         proposal = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
     return strategy, benchmark, proposal
+
+
+def _aggregate_validation(
+    reports: Sequence[FoldReport], rules: AggregateRules, scenarios: tuple[str, ...]
+) -> tuple[Decimal | None, Decimal | None, Candidate | None]:
+    eligible = len(reports) >= rules.validation_minimum_folds
+    base_strategy = base_benchmark = None
+    for index, name in enumerate(scenarios):
+        strategy_return = benchmark_return = Decimal(1)
+        fills = excess_folds = 0
+        for fold in reports:
+            if len(fold.validation) != len(scenarios) or fold.validation[index].scenario != name:
+                return base_strategy, base_benchmark, None
+            comparison = fold.validation[index]
+            strategy, benchmark = comparison.strategy.metrics, comparison.benchmark.metrics
+            if (
+                strategy is None
+                or benchmark is None
+                or comparison.strategy.status != "completed"
+                or comparison.benchmark.status != "completed"
+            ):
+                return base_strategy, base_benchmark, None
+            eligible &= (
+                strategy.rejected_orders == 0 and strategy.max_drawdown <= rules.maximum_drawdown
+            )
+            fills += strategy.fills
+            excess_folds += int(strategy.net_return > benchmark.net_return)
+            strategy_return *= 1 + strategy.net_return
+            benchmark_return *= 1 + benchmark.net_return
+        if index == 0:
+            base_strategy, base_benchmark = strategy_return - 1, benchmark_return - 1
+        eligible &= (
+            fills >= rules.validation_minimum_fills
+            and excess_folds >= rules.validation_minimum_excess_folds
+            and strategy_return > max(benchmark_return, Decimal(1))
+        )
+    last = reports[-1]
+    proposed = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
+    return base_strategy, base_benchmark, proposed if eligible else None

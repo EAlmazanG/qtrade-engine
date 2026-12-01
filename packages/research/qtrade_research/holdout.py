@@ -28,13 +28,20 @@ from qtrade_research.experiment import (
     CandleWindow,
     Trial,
     Window,
+    base_protocol,
     digest,
     equity_window,
     protocol_version,
     score,
 )
 from qtrade_research.experiment_metrics import BuyAndHold
-from qtrade_research.experiment_spec import Candidate, CostScenario
+from qtrade_research.experiment_spec import (
+    AggregateRules,
+    Candidate,
+    CostScenario,
+    Rules,
+    parse_rules,
+)
 
 if TYPE_CHECKING:
     from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
@@ -47,8 +54,11 @@ def freeze_candidate(report: object, *, research_data: bytes | None = None) -> d
     if not isinstance(identity, dict) or digest(identity) != report.get("experiment_id"):
         raise ValueError("Experiment identity does not match the report")
     spec = identity["specification"]
-    moving = identity["protocol"] in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
-    equity = identity["protocol"] in (EQUITY_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    protocol = base_protocol(identity["protocol"])
+    moving = protocol in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    equity = protocol in (EQUITY_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    if identity["protocol"] != protocol_version(equity, moving, parse_rules(spec["rules"])):
+        raise ValueError("Experiment protocol does not match the candidate rules")
     warmup = {}
     if moving:
         selected = report.get("proposed_periods")
@@ -126,7 +136,8 @@ def evaluate_final(
     if frozen.get("candidate_id") != digest(candidate):
         raise ValueError("Frozen candidate identity does not match")
     protocol = candidate.get("protocol")
-    moving = protocol in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    moving = base_protocol(protocol) in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    rules = parse_rules(candidate["rules"])
     equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     if equity and candidate.get("source_format") != source_format:
         raise ValueError("Final equity data must use the frozen source format")
@@ -135,7 +146,7 @@ def evaluate_final(
     )
     validate_cost_source(parameters, source_format)
     expected = (
-        protocol_version(equity, moving),
+        protocol_version(equity, moving, rules),
         EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
         MovingAverage.version if moving else CloseThreshold.version,
         parameters.costs.version,
@@ -202,13 +213,14 @@ def evaluate_final(
     )
     base = CostScenario("base", Decimal(1))
     stress: list[dict[str, object]] = []
-    rules = candidate["rules"]
+    minimum_sample = rules.final_minimum_bars if isinstance(rules, AggregateRules) else 2
     with localcontext(Context(prec=34)):
         strategy = score(window, parameters, selected, base)
         benchmark = score(window, parameters, None, base)
         metrics = strategy.metrics
         accepted = bool(
-            _meets_rules(strategy, rules)
+            len(window.scored) >= minimum_sample
+            and _meets_rules(strategy, rules)
             and metrics is not None
             and benchmark.status == "completed"
             and benchmark.metrics is not None
@@ -226,6 +238,12 @@ def evaluate_final(
                 }
             )
             accepted &= _meets_rules(stressed, rules) and baseline.status == "completed"
+            if isinstance(rules, AggregateRules):
+                accepted &= (
+                    stressed.metrics is not None
+                    and baseline.metrics is not None
+                    and stressed.metrics.net_return > baseline.metrics.net_return
+                )
     return {
         **basis,
         "evaluation_id": digest(basis),
@@ -249,12 +267,15 @@ def evaluate_final(
     }
 
 
-def _meets_rules(trial: Trial, rules: dict[str, str | int]) -> bool:
+def _meets_rules(trial: Trial, rules: Rules) -> bool:
     metrics = trial.metrics
+    minimum_fills = (
+        rules.final_minimum_fills if isinstance(rules, AggregateRules) else rules.minimum_fills
+    )
     return (
         metrics is not None
-        and metrics.fills >= int(rules["minimum_fills"])
-        and metrics.max_drawdown <= Decimal(rules["maximum_drawdown"])
+        and metrics.fills >= minimum_fills
+        and metrics.max_drawdown <= rules.maximum_drawdown
         and metrics.rejected_orders == 0
         and metrics.net_return > 0
     )

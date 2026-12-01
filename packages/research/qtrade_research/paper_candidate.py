@@ -13,7 +13,14 @@ from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
 from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import MODEL_VERSION, encode_json, validate_parameters
-from qtrade_research.experiment import MOVING_PROTOCOL, PROTOCOL, digest
+from qtrade_research.experiment import (
+    MOVING_PROTOCOL,
+    PROTOCOL,
+    base_protocol,
+    digest,
+    protocol_version,
+)
+from qtrade_research.experiment_spec import parse_rules
 
 IDENTIFIER = re.compile(r"[a-f0-9]{64}")
 
@@ -37,7 +44,7 @@ def prepare(
     ):
         raise ValueError("Research identifiers do not match")
     instrument = candidate.get("instrument")
-    protocol = candidate.get("protocol")
+    protocol = base_protocol(candidate.get("protocol"))
     if (
         not isinstance(instrument, str)
         or instrument not in PAIR_KEYS
@@ -46,6 +53,9 @@ def prepare(
         or candidate.get("cost_model_version") != ExecutionCosts.version
     ):
         raise ValueError("This candidate is unsupported by the hourly Kraken paper runner")
+    rules = parse_rules(candidate["rules"])
+    if candidate["protocol"] != protocol_version(False, protocol == MOVING_PROTOCOL, rules):
+        raise ValueError("The paper candidate protocol does not match its validation rules")
 
     uri = ledger.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as database:
