@@ -89,3 +89,9 @@ The longer development study combined Kraken's 2026 Q1–Q3 archives and verifie
 | SOL/EUR | −12.17% | 8.16% |
 
 No candidate qualified and no final evaluation was consumed. [Kraken quarterly archives](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data)
+
+## Hourly reversal development study
+
+A research-only study tested long entries after hourly close-to-close drops of 2% or 3%, with holding periods of six or twelve hours. It reused the known 2026 Q1–Q3 Kraken bars and fifteen forward folds per instrument. The cost model used the published entry-tier 80 bp taker fee, a 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× cost stress. Protocol, source digests and complete reports are retained under the ignored local research directory. [Intraday cryptocurrency return research](https://www.sciencedirect.com/science/article/pii/S1062940822000833) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
+
+BTC/EUR and SOL/EUR had eligible training selections in 10 and 14 of 15 folds, respectively. ETH/EUR had a selection in every fold, with a compounded base validation return of −7.74% versus +12.93% for equal-notional buy and hold. None qualified. The study consumed no final sample.
