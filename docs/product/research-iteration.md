@@ -129,3 +129,16 @@ BTC/EUR and SOL/EUR had eligible training selections in 10 and 14 of 15 folds, r
 A research-only long-or-flat rule entered when the closing price exceeded the preceding 7- or 14-day high and exited below the preceding 2- or 4-day low. The current candle was excluded from each reference channel, and fills used the next opening. Four combinations were fixed before testing five known development segments, with 53 validation folds scheduled per instrument. The strategy and benchmark used the same EUR 500 reference amount per validation window and the same base and stressed costs. [Technical trading research](https://doi.org/10.1007/s10479-019-03357-1) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
 
 The preregistered rules yielded zero accepted candidates. SOL/EUR in 2026 Q1–Q3 beat buy and hold at base costs (+23.21% versus +11.40%) and double costs (+15.97% versus +4.60%). It was profitable in four of 14 folds and had zero fills in six. Every other complete segment-level comparison trailed buy and hold. The study, including the candidate grid and failed folds, is retained locally. The independent final sample remains reserved.
+
+## Aggregate acceptance on 2021–2022 Kraken data
+
+The preregistered development study used the four multi-week crossover pairs above with 90 days of training, 21 scored days, a one-hour gap and 671 warm-up hours. Starting cash was EUR 5,000, with the same fixed quantity for strategy and benchmark sized to EUR 500 at the first open of the segment. The study charged 80 bp commission, 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× cost stress. Acceptance required 60% interval coverage and, in each retained segment and cost scenario, at least six validation folds, eight total fills, three folds above the benchmark and a positive compounded return above the benchmark. Each fold had a 20% drawdown cap and required zero rejected strategy orders.
+
+The archive had seven missing common hours. The continuity rule retained one segment of 7,376 hours on both markets, or 42.10% of the scheduled interval. Both markets completed nine paired folds at every cost level. Returns compound the independently reset validation windows.
+
+| Market | Base strategy | Base buy and hold | Double-cost strategy | Double-cost buy and hold | Strategy fills |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BTC/EUR | −4.73% | −9.80% | −6.97% | −10.89% | 18 |
+| ETH/EUR | −4.17% | −11.87% | −5.75% | −13.12% | 10 |
+
+The study failed the coverage and positive-return criteria. The reports proposed no candidate on either market. The final sample remains reserved. The protocol, configuration and reports are retained locally under the ignored research directory. The protocol SHA-256 is `8aeb5b7c83a7d977093082fc8af35207b284c955e0909b6fca6181fe090330eb` and the configuration SHA-256 is `c15c658d98c0b7de179fbd61f96adbc138846ea4b00cf762cfe471d853ee1ef7`.
