@@ -94,6 +94,18 @@ A sensitivity run kept the same data, grid, windows and non-commission assumptio
 
 Across each instrument's 15 paired folds at 80 bp, mean strategy-minus-benchmark returns were −1.82 percentage points for BTC/EUR, −2.13 for ETH/EUR and −1.88 for SOL/EUR. Both moving-block sensitivity intervals were below zero for BTC/EUR and ETH/EUR. Both included zero for SOL/EUR. At double costs both intervals were below zero for all three. These are exploratory development diagnostics. [Method and command](../runbooks/local-development.md#walk-forward-experiments).
 
+### Slower crossover study
+
+A new development grid tested 24/120, 24/168, 48/120 and 48/168 hourly periods at the same 80 bp taker commission, with the original 1.5× and 2× stresses. The baseline and slower grid share 14 training and validation windows per asset. The baseline starts 96 bars later in the input so the different warm-up lengths end at the same timestamp. Each slower batch ran 140 replays.
+
+| Instrument | Change in mean turnover per fold | Baseline return | Slower grid return | Buy and hold |
+| --- | ---: | ---: | ---: | ---: |
+| BTC/EUR | −29% | −20.28% | −19.80% | +3.07% |
+| ETH/EUR | −47% | −20.82% | −9.71% | +6.85% |
+| SOL/EUR | −40% | −20.82% | −11.34% | +6.72% |
+
+Both exploratory bootstrap intervals for the slower grid's excess return included zero for ETH/EUR and stayed below zero for BTC/EUR and SOL/EUR, at base and double costs. None qualified under the existing rules. The protocol and complete reports are retained locally under the ignored research directory. No final sample was consumed.
+
 ## Hourly reversal development study
 
 A research-only study tested long entries after hourly close-to-close drops of 2% or 3%, with holding periods of six or twelve hours. It reused the known 2026 Q1–Q3 Kraken bars and fifteen forward folds per instrument. The cost model used the published entry-tier 80 bp taker fee, a 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× cost stress. Protocol, source digests and complete reports are retained under the ignored local research directory. [Intraday cryptocurrency return research](https://www.sciencedirect.com/science/article/pii/S1062940822000833) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
