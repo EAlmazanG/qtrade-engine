@@ -42,6 +42,13 @@ def strategy_catalog() -> list[dict[str, object]]:
             ("costs.maximum_fee_bps", "Maximum commission", "bps", "100", False),
         )
     )
+    assessment_cost_fields = _fields(
+        (
+            ("costs.sell_assessment_bps", "Sell assessment on notional", "bps", "0", False),
+            ("costs.sell_assessment_per_share", "Sell assessment per share", "USD", "0", False),
+            ("costs.maximum_sell_share_assessment", "Per-share assessment cap", "USD", "0", False),
+        )
+    )
     return [
         {
             "id": CloseThreshold.identifier,
@@ -49,6 +56,7 @@ def strategy_catalog() -> list[dict[str, object]]:
             "name": "Close threshold",
             "fields": _fields((("threshold", "Close threshold", "EUR", "100", True), *common)),
             "share_cost_fields": share_cost_fields,
+            "assessment_cost_fields": assessment_cost_fields,
         },
         {
             "id": MovingAverage.identifier,
@@ -62,5 +70,6 @@ def strategy_catalog() -> list[dict[str, object]]:
                 )
             ),
             "share_cost_fields": share_cost_fields,
+            "assessment_cost_fields": assessment_cost_fields,
         },
     ]

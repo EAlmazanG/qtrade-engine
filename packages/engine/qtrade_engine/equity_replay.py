@@ -5,6 +5,7 @@ from decimal import Context, Decimal, localcontext
 from typing import Protocol, runtime_checkable
 
 from qtrade_engine.backtest import (
+    AssessedShareCosts,
     BacktestResult,
     Candle,
     EquityPoint,
@@ -23,6 +24,11 @@ class EquitySession:
     candles: tuple[Candle, ...]
     split: Split | None = None
     dividends: tuple[Dividend, ...] = ()
+
+
+@dataclass(frozen=True)
+class AssessedEquityFill(Fill):
+    sell_assessments: Decimal
 
 
 @runtime_checkable
@@ -95,6 +101,7 @@ def _replay(
     fills: list[Fill] = []
     rejections: list[Rejection] = []
     curve: list[EquityPoint] = []
+    assessed_costs = costs if isinstance(costs, AssessedShareCosts) else None
 
     for session in sessions:
         if not session.candles:
@@ -117,23 +124,32 @@ def _replay(
                 price = costs.execution_price(candle.opening, pending.side)
                 notional = shares * price
                 commission = costs.commission(notional, quantity=shares)
+                assessments = (
+                    assessed_costs.assess_sale(price, shares)
+                    if assessed_costs is not None and pending.side == "sell"
+                    else Decimal(0)
+                )
+                fees = commission + assessments
                 debit = notional if pending.side == "buy" else -notional
-                if net.cash - debit < commission:
+                if net.cash - debit < fees:
                     rejections.append(Rejection(pending, candle.opened_at))
                 else:
-                    net = net.trade(pending.side, shares, price, commission)
+                    net = net.trade(pending.side, shares, price, fees)
                     gross = gross.trade(pending.side, shares, candle.opening, Decimal(0))
+                    fill = Fill(
+                        pending,
+                        candle.opened_at,
+                        shares,
+                        candle.opening,
+                        price,
+                        commission,
+                        net.cash,
+                        net.shares,
+                    )
                     fills.append(
-                        Fill(
-                            pending,
-                            candle.opened_at,
-                            shares,
-                            candle.opening,
-                            price,
-                            commission,
-                            net.cash,
-                            net.shares,
-                        )
+                        AssessedEquityFill(**vars(fill), sell_assessments=assessments)
+                        if assessed_costs is not None
+                        else fill
                     )
                 pending = None
 

@@ -75,6 +75,9 @@ function display(value: string, formatter = decimal): string {
 export function ResearchReport({ report }: { report: Report }) {
   const { result } = report;
   const { currency } = report.manifest;
+  const assessed = result.fills.some(
+    (fill) => fill.sell_assessments !== undefined,
+  );
   return (
     <article className="report">
       <div className="section-heading">
@@ -148,6 +151,7 @@ export function ResearchReport({ report }: { report: Report }) {
                   `Reference (${currency})`,
                   `Fill (${currency})`,
                   `Commission (${currency})`,
+                  ...(assessed ? [`Sell assessments (${currency})`] : []),
                   `Cash after (${currency})`,
                 ].map((label) => (
                   <th key={label} scope="col">
@@ -166,6 +170,7 @@ export function ResearchReport({ report }: { report: Report }) {
                   <td>{fill.reference_price}</td>
                   <td>{fill.price}</td>
                   <td>{fill.commission}</td>
+                  {assessed && <td>{fill.sell_assessments ?? '—'}</td>}
                   <td>{fill.cash_after}</td>
                 </tr>
               ))}

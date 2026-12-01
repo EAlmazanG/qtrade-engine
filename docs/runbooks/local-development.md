@@ -84,6 +84,8 @@ The report writes JSON to stdout with strategy and cost versions and a run ID de
 
 For US equities, choose **Per share with a cap** under **Commission model** in Backtesting. For a JSON backtest or experiment, add `commission_per_share` and `maximum_fee_bps` to the costs object and set `commission_bps` to `"0"`. Use decimal strings. The commission is the greater of the per-order minimum and the rate times executed shares, capped by the stated fraction of executed notional. Spread and slippage remain independent. This models a fixed commission tier. Set the applicable tier explicitly and account for exchange and regulatory charges separately. [Example broker schedule](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php).
 
+Select **Per share with sell assessments** to add a fee on executed sell notional and a capped fee on executed sell shares. In JSON, add `sell_assessment_bps`, `sell_assessment_per_share` and `maximum_sell_share_assessment` to the per-share cost configuration. The report records these amounts separately from the broker commission. Match the rates to the historical period, trade eligibility and broker pass-through terms. The model uses exact decimals and does not apply statement rounding or venue rebates. [SEC Section 31 advisory](https://www.sec.gov/rules-regulations/fee-rate-advisories/2026-2) · [FINRA fee schedule filing](https://www.finra.org/sites/default/files/2024-11/NOF-IMM-EFF-FINRA-2024-019.pdf#page=6).
+
 The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.
 
 ### Replay a US equity session

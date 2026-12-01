@@ -12,6 +12,8 @@ Use a small event loop as the reference implementation. Its fixed-fee behavior a
 
 US equity replay also accepts a versioned per-share commission model with an order minimum and a cap based on the executed notional. Apply the floor before the cap and use the quantity actually executed after any corporate actions. Freeze the cost model version and configuration with the candidate. Cost stress multiplies the fee schedule and execution frictions together.
 
+An assessed cost schedule adds configurable sell-side charges separately from the broker commission. Apply the notional charge and cap the separate per-share charge before debiting the net ledger. The gross ledger continues to use unadjusted fill prices. Replay scenarios declare the applicable rates explicitly.
+
 ## Consequences
 
 The model assumes a continuous hourly spot market, candle availability at close, and fills at the following candle open adjusted for costs. At an identical timestamp, the prior close precedes the next open. This priority is part of the simulation model. Recorded feed delays and finer execution data are needed to test whether a live fill at that price would be possible. Missing intervals fail validation and remain visible.

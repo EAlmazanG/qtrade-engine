@@ -2,9 +2,15 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts, ShareExecutionCosts
+from qtrade_engine.backtest import (
+    AssessedShareCosts,
+    Candle,
+    CloseThreshold,
+    ExecutionCosts,
+    ShareExecutionCosts,
+)
 from qtrade_engine.equity_ledger import Dividend, Split
-from qtrade_engine.equity_replay import EquitySession, replay_equity
+from qtrade_engine.equity_replay import AssessedEquityFill, EquitySession, replay_equity
 
 
 def bar(day: date, minute: int, opening: int, closing: int) -> Candle:
@@ -21,6 +27,28 @@ def bar(day: date, minute: int, opening: int, closing: int) -> Candle:
 
 
 class EquityReplayTest(TestCase):
+    def test_sell_assessments_use_post_split_shares_and_separate_broker_commission(self) -> None:
+        costs = AssessedShareCosts(
+            *map(Decimal, ("0", "0.35", "0", "0", "0.0035", "100", "0.206", "0.000195", "0.0005"))
+        )
+        first, second = date(2026, 1, 5), date(2026, 1, 6)
+        history = (
+            EquitySession(first, (bar(first, 30, 101, 105), bar(first, 31, 110, 90))),
+            EquitySession(second, (bar(second, 30, 50, 50),), split=Split(2, 1)),
+        )
+        report = replay_equity(
+            history,
+            CloseThreshold(Decimal(100)),
+            costs,
+            initial_cash=Decimal(1000),
+            order_quantity=Decimal(2),
+        )
+        buy, sale = report.fills
+        assert isinstance(buy, AssessedEquityFill) and isinstance(sale, AssessedEquityFill)
+        self.assertEqual((buy.sell_assessments, sale.sell_assessments), (0, Decimal("0.00462")))
+        self.assertEqual((buy.commission, sale.commission), (Decimal("0.35"), Decimal("0.35")))
+        self.assertEqual(report.total_cost, Decimal("0.70462"))
+
     def test_share_commission_respects_the_floor_cap_and_split_quantity(self) -> None:
         costs = ShareExecutionCosts(*map(Decimal, ("0", "0.35", "0", "0", "0.2", "100")))
         self.assertEqual(costs.commission(Decimal(20), quantity=Decimal(1)), Decimal("0.20"))

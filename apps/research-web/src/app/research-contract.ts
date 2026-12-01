@@ -18,6 +18,7 @@ export type Strategy = {
   version: number;
   fields: Field[];
   share_cost_fields?: Field[];
+  assessment_cost_fields?: Field[];
 };
 export type Run = {
   id: string;
@@ -32,6 +33,7 @@ export type Fill = {
   reference_price: string;
   quantity: string;
   commission: string;
+  sell_assessments?: string;
   cash_after: string;
 };
 export type Report = {
@@ -79,7 +81,10 @@ function strategy(value: unknown): value is Strategy {
     value.fields.every(field) &&
     (value.share_cost_fields === undefined ||
       (Array.isArray(value.share_cost_fields) &&
-        value.share_cost_fields.every(field)))
+        value.share_cost_fields.every(field))) &&
+    (value.assessment_cost_fields === undefined ||
+      (Array.isArray(value.assessment_cost_fields) &&
+        value.assessment_cost_fields.every(field)))
   );
 }
 
@@ -94,6 +99,8 @@ function fill(value: unknown): value is Fill {
       'commission',
       'cash_after',
     ]) &&
+    (value.sell_assessments === undefined ||
+      typeof value.sell_assessments === 'string') &&
     record(value.signal) &&
     (value.signal.side === 'buy' || value.signal.side === 'sell') &&
     typeof value.signal.available_at === 'string'

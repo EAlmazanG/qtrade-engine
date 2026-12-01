@@ -35,7 +35,7 @@ export function ResearchWorkbench({
   const [pollAttempt, setPollAttempt] = useState(0);
   const [result, setResult] = useState<Report>();
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [perShareCosts, setPerShareCosts] = useState(false);
+  const [commissionModel, setCommissionModel] = useState('notional');
   const [message, setMessage] = useState('Loading research catalog…');
   const [error, setError] = useState('');
   const [fieldError, setFieldError] = useState<{
@@ -48,13 +48,20 @@ export function ResearchWorkbench({
   const equity = equityFormats.includes(selected?.source_format ?? '');
   const equityUpload = equityFormats.includes(format);
   const shareCosts =
-    equity && perShareCosts ? strategy?.share_cost_fields : undefined;
+    equity && commissionModel !== 'notional'
+      ? strategy?.share_cost_fields
+      : undefined;
+  const assessmentCosts =
+    commissionModel === 'assessed'
+      ? strategy?.assessment_cost_fields
+      : undefined;
   const fields = shareCosts
     ? [
         ...(strategy?.fields ?? []).filter(
           (field) => field.path !== 'costs.commission_bps',
         ),
         ...shareCosts,
+        ...(assessmentCosts ?? []),
       ]
     : (strategy?.fields ?? []);
 
@@ -352,6 +359,7 @@ export function ResearchWorkbench({
                           [
                             ...next.fields,
                             ...(next.share_cost_fields ?? []),
+                            ...(next.assessment_cost_fields ?? []),
                           ].map((field) => [
                             field.path,
                             previous[field.path] ?? field.default,
@@ -377,14 +385,19 @@ export function ResearchWorkbench({
                 <label>
                   Commission model
                   <select
-                    value={perShareCosts ? 'shares' : 'notional'}
+                    value={commissionModel}
                     onChange={(event) => {
-                      setPerShareCosts(event.target.value === 'shares');
+                      setCommissionModel(event.target.value);
                       setFieldError(undefined);
                     }}
                   >
                     <option value="notional">Percentage of notional</option>
                     <option value="shares">Per share with a cap</option>
+                    {strategy.assessment_cost_fields && (
+                      <option value="assessed">
+                        Per share with sell assessments
+                      </option>
+                    )}
                   </select>
                 </label>
               )}

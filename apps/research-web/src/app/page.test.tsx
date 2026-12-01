@@ -43,6 +43,26 @@ beforeEach(() => {
                 default: '100',
               },
             ],
+            assessment_cost_fields: [
+              {
+                path: 'costs.sell_assessment_bps',
+                label: 'Sell assessment on notional',
+                unit: 'bps',
+                default: '0',
+              },
+              {
+                path: 'costs.sell_assessment_per_share',
+                label: 'Sell assessment per share',
+                unit: 'USD',
+                default: '0',
+              },
+              {
+                path: 'costs.maximum_sell_share_assessment',
+                label: 'Per-share assessment cap',
+                unit: 'USD',
+                default: '0',
+              },
+            ],
             fields: [
               {
                 path: 'threshold',
@@ -222,6 +242,21 @@ test('registers a ZIP equity session and displays its report in USD', async () =
         json: async () => ({
           ...result,
           manifest: { instrument: 'AAPL', currency: 'USD' },
+          result: {
+            ...result.result,
+            fills: [
+              {
+                filled_at: '2026-11-27T14:32:00Z',
+                signal: { side: 'sell', available_at: '2026-11-27T14:32:00Z' },
+                price: '100',
+                reference_price: '100',
+                quantity: '2',
+                commission: '0.35',
+                sell_assessments: '0.00451',
+                cash_after: '1000',
+              },
+            ],
+          },
         }),
       };
     }
@@ -251,7 +286,7 @@ test('registers a ZIP equity session and displays its report in USD', async () =
     expect.objectContaining({ method: 'POST' }),
   );
   fireEvent.change(screen.getByLabelText('Commission model'), {
-    target: { value: 'shares' },
+    target: { value: 'assessed' },
   });
   fireEvent.change(
     screen.getByRole('textbox', { name: 'Commission per share USD' }),
@@ -261,6 +296,10 @@ test('registers a ZIP equity session and displays its report in USD', async () =
   );
   fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
   expect(await screen.findByText('-16.0603 USD')).toBeVisible();
+  expect(
+    screen.getByRole('columnheader', { name: 'Sell assessments (USD)' }),
+  ).toBeVisible();
+  expect(screen.getByRole('cell', { name: '0.00451' })).toBeVisible();
   const submitted = mockFetch.mock.calls.find(
     ([path, options]) =>
       path === '/api/research/runs' && options?.method === 'POST',
@@ -269,6 +308,9 @@ test('registers a ZIP equity session and displays its report in USD', async () =
     commission_bps: '0',
     commission_per_share: '0.0035',
     maximum_fee_bps: '100',
+    sell_assessment_bps: '0',
+    sell_assessment_per_share: '0',
+    maximum_sell_share_assessment: '0',
   });
 });
 

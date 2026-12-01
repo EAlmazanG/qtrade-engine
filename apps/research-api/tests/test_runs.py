@@ -588,7 +588,12 @@ async def test_equity_experiment_and_frozen_sample(
     configuration["budget"]["max_replays"] = 200
     if series:
         configuration["parameters"]["costs"].update(
-            commission_bps="0", commission_per_share="0.0035", maximum_fee_bps="100"
+            commission_bps="0",
+            commission_per_share="0.0035",
+            maximum_fee_bps="100",
+            sell_assessment_bps="0.206",
+            sell_assessment_per_share="0.000195",
+            maximum_sell_share_assessment="9.79",
         )
     invalid_params = {**configuration["parameters"], "order_quantity": "1.5"}
     invalid = await api.post(
@@ -633,7 +638,7 @@ async def test_equity_experiment_and_frozen_sample(
     assert report.content == cli.rstrip(b"\n")
     output = report.json()
     assert output["identity"]["protocol"] == "equity-minute-moving-average-walk-forward-v1"
-    assert output["identity"]["cost_model_version"] == (2 if series else 1)
+    assert output["identity"]["cost_model_version"] == (3 if series else 1)
     assert output["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
     report_path = tmp_path / "report.json"
     report_path.write_bytes(report.content)

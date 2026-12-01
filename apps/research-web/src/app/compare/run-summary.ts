@@ -62,6 +62,10 @@ export function readSummary(value: unknown, expected: string) {
       costs.commission_per_share === undefined
         ? `${decimal(costs.commission_bps)} bps`
         : `${decimal(costs.commission_per_share)} ${currency}/share · cap ${decimal(costs.maximum_fee_bps)} bps`,
+    sellAssessments:
+      costs.sell_assessment_bps === undefined
+        ? undefined
+        : `${decimal(costs.sell_assessment_bps)} bps + ${decimal(costs.sell_assessment_per_share)} ${currency}/share · share cap ${decimal(costs.maximum_sell_share_assessment)} ${currency}`,
     minimum: string(costs.minimum_fee),
     spread: string(costs.spread_bps),
     slippage: string(costs.slippage_bps),

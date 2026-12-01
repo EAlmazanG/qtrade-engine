@@ -7,6 +7,7 @@ from typing import Final, Literal
 
 from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
 from qtrade_engine.backtest import (
+    AssessedShareCosts,
     BacktestResult,
     CloseThreshold,
     ExecutionCosts,
@@ -81,10 +82,19 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
     payload = _read_object(value, {"initial_cash", "order_quantity", "costs"} | strategy_keys)
     base_cost_fields = {"commission_bps", "minimum_fee", "spread_bps", "slippage_bps"}
     share_cost_fields = {"commission_per_share", "maximum_fee_bps"}
+    assessment_fields = {
+        "sell_assessment_bps",
+        "sell_assessment_per_share",
+        "maximum_sell_share_assessment",
+    }
     cost_input = payload["costs"]
-    per_share = isinstance(cost_input, dict) and bool(cost_input.keys() & share_cost_fields)
+    assessments = isinstance(cost_input, dict) and bool(cost_input.keys() & assessment_fields)
+    per_share = assessments or (
+        isinstance(cost_input, dict) and bool(cost_input.keys() & share_cost_fields)
+    )
+    expected_costs = base_cost_fields | (share_cost_fields if per_share else set())
     costs = _read_object(
-        cost_input, base_cost_fields | share_cost_fields if per_share else base_cost_fields
+        cost_input, expected_costs | assessment_fields if assessments else expected_costs
     )
     initial_cash = _number(payload["initial_cash"], "initial_cash", positive=True)
     order_quantity = _number(payload["order_quantity"], "order_quantity", positive=True)
@@ -115,6 +125,21 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
             )
         share_fee = _number(costs["commission_per_share"], "costs.commission_per_share")
         maximum_fee = _number(costs["maximum_fee_bps"], "costs.maximum_fee_bps")
+        if assessments:
+            execution = AssessedShareCosts(
+                commission,
+                minimum,
+                spread,
+                slippage,
+                share_fee,
+                maximum_fee,
+                _number(costs["sell_assessment_bps"], "costs.sell_assessment_bps"),
+                _number(costs["sell_assessment_per_share"], "costs.sell_assessment_per_share"),
+                _number(
+                    costs["maximum_sell_share_assessment"], "costs.maximum_sell_share_assessment"
+                ),
+            )
+            return Parameters(model, execution, initial_cash, order_quantity)
         execution = ShareExecutionCosts(
             commission, minimum, spread, slippage, share_fee, maximum_fee
         )

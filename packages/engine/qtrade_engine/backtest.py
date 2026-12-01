@@ -105,6 +105,30 @@ class ShareExecutionCosts(ExecutionCosts):
 
 
 @dataclass(frozen=True)
+class AssessedShareCosts(ShareExecutionCosts):
+    version: ClassVar[int] = 3
+    sell_assessment_bps: Decimal
+    sell_assessment_per_share: Decimal
+    maximum_sell_share_assessment: Decimal
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        fees = (
+            self.sell_assessment_bps,
+            self.sell_assessment_per_share,
+            self.maximum_sell_share_assessment,
+        )
+        if any(not fee.is_finite() or fee < 0 for fee in fees):
+            raise ValueError("Sell assessment amounts must be finite and non-negative")
+
+    def assess_sale(self, price: Decimal, shares: Decimal) -> Decimal:
+        fee = price * shares * self.sell_assessment_bps / BASIS_POINTS
+        if price >= self.sell_assessment_per_share:
+            fee += min(shares * self.sell_assessment_per_share, self.maximum_sell_share_assessment)
+        return fee
+
+
+@dataclass(frozen=True)
 class Signal:
     side: Side
     available_at: datetime
