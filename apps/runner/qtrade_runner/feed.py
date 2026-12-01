@@ -18,6 +18,7 @@ class Snapshot:
     opening: Decimal
     latest: Decimal
     observed_at: datetime
+    history: tuple[Candle, ...] = ()
 
 
 def decode_snapshot(raw: bytes, instrument: str, observed_at: datetime) -> Snapshot:
@@ -29,15 +30,17 @@ def decode_snapshot(raw: bytes, instrument: str, observed_at: datetime) -> Snaps
     closed = candles[-1]
     if opening_time != closed.closed_at or not opening_time <= observed_at < opening_time + HOUR:
         raise ValueError("The feed does not cover the current UTC hour")
-    return Snapshot(closed, opening_time, Decimal(current[1]), Decimal(current[4]), observed_at)
+    return Snapshot(
+        closed, opening_time, Decimal(current[1]), Decimal(current[4]), observed_at, candles
+    )
 
 
-def latest_hour(instrument: str) -> Snapshot:
+def latest_hour(instrument: str, closed_bars: int = 2) -> Snapshot:
     query = urlencode(
         {
             "pair": INSTRUMENTS[instrument].symbol,
             "interval": 60,
-            "since": int((datetime.now(UTC) - 3 * HOUR).timestamp()),
+            "since": int((datetime.now(UTC) - (closed_bars + 1) * HOUR).timestamp()),
         }
     )
     with urlopen(f"https://api.kraken.com/0/public/OHLC?{query}", timeout=10) as response:

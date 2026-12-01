@@ -15,6 +15,21 @@ To enable local paper operations, run `make up PAPER=1`. On first use, save the 
 
 Use `make status` to see which services are running. To switch an active workspace back to research only, run `make down` followed by `make up`.
 
+### Prepare a qualified candidate for local paper
+
+After an accepted final evaluation on real data, the operator can prepare a paper configuration from the frozen candidate and its receipt in the private SQLite ledger. From the repository root, run the following command using the same research Python path as the CLI:
+
+```sh
+PYTHONPATH=packages/engine:packages/adapters:packages/research \
+  python3 -m qtrade_research.paper_candidate \
+  --candidate var/frozen-candidate.json --ledger /operator/private/evaluations.sqlite3 \
+  --evaluation-id "$QTRADE_EVALUATION_ID" \
+  --max-notional "$QTRADE_PAPER_NOTIONAL" --max-loss "$QTRADE_PAPER_LOSS" \
+  > var/paper-candidate.json
+```
+
+The generator reads the ledger in read-only mode. It copies the validated parameters and associates the candidate, experiment and evaluation IDs with the configuration. Review the data provenance and explicit risk limits before supplying the file through `QTRADE_LOCAL_PAPER_CONFIG_FILE`. Use a fresh local paper account volume for a different configuration. It starts paused. The hourly Kraken paper runner accepts the threshold and moving average strategies. Synthetic receipt fixtures verify the handoff during development.
+
 Run `make ci` for the full check suite. For smaller edits, run `make lint typecheck SCOPE=python` or `make lint typecheck test SCOPE=web`. Use `make test SCOPE=api` for API tests or `make test SCOPE=core` for engine and paper operations tests. Run `make stage` to verify the standalone operations deployment in disposable containers.
 
 ## Run a local backtest

@@ -2,14 +2,16 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from qtrade_adapters.kraken import load_hourly
 from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts, run_backtest
+from qtrade_engine.moving_average import MovingAverage
 from qtrade_runner.feed import Snapshot, decode_snapshot
-from qtrade_runner.runner import Configuration, Runner
+from qtrade_runner.runner import Configuration, Runner, load_config
 from qtrade_runner.store import audit, connect, migrate
 from qtrade_runner.venue import Order, Outcome, PaperVenue
 
@@ -75,6 +77,7 @@ class PaperRunnerTest(TestCase):
             quote = self.quote(index)
             self.runner.cycle(quote.observed_at, quote)
             self.runner.cycle(quote.observed_at, quote)
+        assert self.config.threshold is not None
         reference = run_backtest(
             self.candles,
             CloseThreshold(self.config.threshold),
@@ -92,6 +95,86 @@ class PaperRunnerTest(TestCase):
             self.assertEqual(
                 db.execute("SELECT count(*) FROM journal WHERE kind='signal'").fetchone()[0], 2
             )
+
+    def test_moving_average_matches_replay_and_survives_restart(self) -> None:
+        strategy = MovingAverage(1, 2)
+        evidence = {
+            "candidate_id": "a" * 64,
+            "evaluation_id": "b" * 64,
+            "source_experiment_id": "c" * 64,
+        }
+        config = replace(
+            self.config, threshold=None, moving_average=strategy, research_evidence=evidence
+        )
+        self.path = self.path.with_name("moving.sqlite3")
+        runner = Runner(self.path, config, self.venue)
+        first = self.candles[0]
+        prior = replace(
+            first, opened_at=first.opened_at - HOUR, closed_at=first.opened_at, closing=Decimal(98)
+        )
+        self.command("resume", 1)
+        first_quote = replace(self.quote(0), history=(prior, first))
+        runner.cycle(first_quote.observed_at, first_quote)
+        restarted = Runner(self.path, config, self.venue)
+        restarted.cycle(first_quote.observed_at, first_quote)
+        second = replace(self.quote(1), history=self.candles[:2])
+        restarted.cycle(second.observed_at, second)
+        reference = run_backtest(
+            self.candles,
+            strategy.start(),
+            config.costs,
+            initial_cash=config.initial_cash,
+            order_quantity=config.order_quantity,
+            warmup=(prior,),
+        )
+        self.assertEqual(self.venue.balance(), (reference.cash, reference.quantity))
+        with connect(self.path) as db:
+            rows = db.execute("SELECT price,fee FROM orders ORDER BY event_at").fetchall()
+            self.assertEqual(
+                [tuple(row) for row in rows],
+                [(str(fill.price), str(fill.commission)) for fill in reference.fills],
+            )
+            self.assertEqual(len(rows), 2)
+            signal = db.execute("SELECT payload FROM journal WHERE kind='signal'").fetchone()
+            payload = json.loads(signal[0])
+            self.assertEqual(payload["strategy"], "moving-average")
+            self.assertEqual(payload["research_evidence"], evidence)
+
+    def test_incomplete_closed_history_prevents_resume(self) -> None:
+        config = replace(self.config, threshold=None, moving_average=MovingAverage(1, 2))
+        self.path = self.path.with_name("warming.sqlite3")
+        runner = Runner(self.path, config, self.venue)
+        resume = self.command("resume", 1)
+        quote = self.quote(0)
+        runner.cycle(quote.observed_at, replace(quote, history=(quote.closed,)))
+        with connect(self.path) as db:
+            self.assertEqual(
+                tuple(db.execute("SELECT mode,status FROM bot").fetchone()),
+                ("paused", "warming_up"),
+            )
+            self.assertEqual(
+                db.execute("SELECT outcome FROM commands WHERE id=?", (resume,)).fetchone()[0],
+                "warming_up",
+            )
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM orders").fetchone()[0], 0)
+
+    def test_reads_moving_average_configuration_and_preserves_legacy_identity(self) -> None:
+        path = self.path.with_name("bot.json")
+        raw = json.loads(FIXTURE.with_name("paper-operations-config.json").read_bytes())
+        path.write_text(json.dumps(raw))
+        self.assertEqual(
+            load_config(path).id,
+            sha256(json.dumps(raw, separators=(",", ":"), sort_keys=True).encode()).hexdigest(),
+        )
+        raw["moving_average"] = {"fast_period": 6, "slow_period": 24}
+        path.write_text(json.dumps(raw))
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            load_config(path)
+        del raw["threshold"]
+        path.write_text(json.dumps(raw))
+        config = load_config(path)
+        self.assertEqual(config.moving_average, MovingAverage(6, 24))
+        self.assertEqual(config.history_length, 24)
 
     def test_accepted_then_timeout_is_reconciled_without_resubmission(self) -> None:
         self.command("resume", 1)

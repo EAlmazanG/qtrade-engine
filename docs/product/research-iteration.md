@@ -77,3 +77,13 @@ No instrument produced a candidate under the declared criteria. Folds without el
 The hourly Kraken workflow supports a grid of fast and slow periods. Each fold initializes the means from earlier warm-up bars, ranks only its training trials, and replays the selected periods under the same benchmark and cost scenarios in validation. A synthetic report verifies that changing a validation candle leaves training and period selection intact. Its frozen candidate verifies the independent evaluator and its warm-up boundary.
 
 The same BTC/EUR, ETH/EUR and SOL/EUR development archives tested 6/24, 12/24, 12/72 and 24/72-bar pairs. Each asset used eight folds and 80 replays, with the same capital and cost assumptions as the threshold study. The compounded validation return trails buy and hold on all three assets. No candidate qualified. No final evaluation was consumed.
+
+The longer development study combined Kraken's 2026 Q1–Q3 archives and verified 6,552 continuous hourly bars per instrument. It reused the four moving-average pairs, training on 1,440 bars and evaluating on 336-bar windows with a one-bar gap. Each asset completed 15 folds and 150 replays. The inputs, configurations, checksums and reports are saved in the ignored local research directory.
+
+| Instrument | Compounded validation return | Buy and hold |
+| --- | ---: | ---: |
+| BTC/EUR | −14.34% | 2.86% |
+| ETH/EUR | −18.36% | 6.48% |
+| SOL/EUR | −12.17% | 8.16% |
+
+No candidate qualified and no final evaluation was consumed. [Kraken quarterly archives](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data)

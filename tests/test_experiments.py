@@ -13,6 +13,7 @@ from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import ExperimentReport, digest, plan_folds, run_experiment
 from qtrade_research.experiment_spec import WindowPlan, parse_experiment
 from qtrade_research.holdout import evaluate_final, freeze_candidate
+from qtrade_research.paper_candidate import prepare
 
 FIXTURES = Path(__file__).parent / "fixtures"
 DATA = FIXTURES / "walk-forward-hourly.csv"
@@ -107,6 +108,26 @@ class ExperimentTest(TestCase):
             self.assertEqual(
                 record_evaluation(ledger, evaluated), record_evaluation(ledger, evaluated)
             )
+            evaluation_id = str(evaluated["evaluation_id"])
+            paper = prepare(candidate, ledger, evaluation_id, Decimal(300), Decimal(100))
+            self.assertEqual(paper["threshold"], Decimal(100))
+            self.assertEqual(paper["costs"], candidate["candidate"]["parameters"]["costs"])
+            self.assertEqual(
+                paper["research_evidence"],
+                {
+                    "candidate_id": candidate["candidate_id"],
+                    "evaluation_id": evaluation_id,
+                    "source_experiment_id": report["experiment_id"],
+                },
+            )
+            with self.assertRaisesRegex(ValueError, "exact candidate"):
+                prepare(edited, ledger, evaluation_id, Decimal(300), Decimal(100))
+            with self.assertRaisesRegex(ValueError, "risk limits"):
+                prepare(candidate, ledger, evaluation_id, Decimal(300), Decimal(1000))
+            rejected_ledger = ledger.with_name("rejected.sqlite3")
+            record_evaluation(rejected_ledger, {**evaluated, "accepted": False})
+            with self.assertRaisesRegex(ValueError, "does not accept"):
+                prepare(candidate, rejected_ledger, evaluation_id, Decimal(300), Decimal(100))
             with self.assertRaisesRegex(ValueError, "previously evaluated window"):
                 record_evaluation(ledger, alternative)
 

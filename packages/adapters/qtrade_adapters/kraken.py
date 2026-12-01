@@ -8,6 +8,7 @@ from typing import Literal
 from qtrade_engine.backtest import Candle
 
 SourceFormat = Literal["kraken-ohlcvt", "kraken-ohlc-rest"]
+PAPER_MAX_LOOKBACK = 168
 HOUR = timedelta(hours=1)
 
 
