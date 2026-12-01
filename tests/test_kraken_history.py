@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -10,10 +11,13 @@ from unittest import TestCase
 from zipfile import ZipFile
 
 from qtrade_adapters.kraken import load_hourly
+from qtrade_research.experiment_batch import run_prepared_batch
+from qtrade_research.experiment_spec import Budget, parse_experiment
 from qtrade_research.kraken_history import partition_history
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOUR = timedelta(hours=1)
+CONFIG = Path(__file__).parent / "fixtures" / "walk-forward.json"
 
 
 def _rows(*offsets: int) -> bytes:
@@ -23,6 +27,59 @@ def _rows(*offsets: int) -> bytes:
 
 
 class KrakenHistoryTest(TestCase):
+    def test_batch_checks_total_budget_and_resets_at_each_segment(self) -> None:
+        interval = BytesIO()
+        raw = _rows(*range(30), 32, 33, *range(36, 66))
+        with ZipFile(interval, "w") as archive:
+            partition_history({"BTC/EUR": raw}, START, START + 66 * HOUR, 1, archive)
+        bundle = interval.getvalue()
+        spec = parse_experiment(json.loads(CONFIG.read_bytes()))
+        with self.assertRaisesRegex(ValueError, "aggregate replay or bar budget"):
+            run_prepared_batch(bundle, "BTC/EUR", spec, Budget(41, 10_000))
+        with TemporaryDirectory() as work:
+            location = Path(work) / "prepared.zip"
+            location.write_bytes(bundle)
+            args = [
+                sys.executable,
+                "-m",
+                "qtrade_research.experiments",
+                "run-batch",
+                "--archive",
+                str(location),
+                "--instrument",
+                "BTC/EUR",
+                "--config",
+                str(CONFIG),
+                "--max-replays",
+                "42",
+                "--max-bar-work",
+                "10000",
+                "--segment-notional",
+                "500",
+            ]
+            encoded = subprocess.check_output(args)
+            self.assertEqual(encoded, subprocess.check_output(args))
+        result = json.loads(encoded)
+        self.assertEqual(result["planned_replays"], 42)
+        self.assertEqual(result["skipped"][0]["reason"], "insufficient_bars")
+        self.assertEqual(len(result["segments"]), 2)
+        self.assertEqual(
+            [segment["report"]["folds"][0]["training_opened_at"] for segment in result["segments"]],
+            [START.isoformat(), (START + 36 * HOUR).isoformat()],
+        )
+        for segment in result["segments"]:
+            parameters = segment["report"]["identity"]["specification"]["parameters"]
+            self.assertEqual(Decimal(parameters["order_quantity"]), Decimal(5))
+        altered = BytesIO()
+        with ZipFile(interval) as source, ZipFile(altered, "w") as destination:
+            for name in source.namelist():
+                member = source.read(name)
+                if name.endswith(".csv"):
+                    member = member.replace(b",100,", b",101,")
+                destination.writestr(name, member)
+        with self.assertRaisesRegex(ValueError, "digest does not match"):
+            run_prepared_batch(altered.getvalue(), "BTC/EUR", spec, Budget(42, 10_000))
+
     def test_partitions_shared_hours_and_preserves_every_original_trade_count(self) -> None:
         interval = BytesIO()
         sources = {"ETH/EUR": _rows(0, 1, 3, 5, 6, 7), "BTC/EUR": _rows(0, 1, 2, 3, 5, 6, 7, 8)}

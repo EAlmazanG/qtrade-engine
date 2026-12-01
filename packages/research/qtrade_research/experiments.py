@@ -10,8 +10,9 @@ from qtrade_research.__main__ import BacktestArguments
 from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
 from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import run_experiment
+from qtrade_research.experiment_batch import run_prepared_batch
 from qtrade_research.experiment_client import queue_request
-from qtrade_research.experiment_spec import parse_experiment
+from qtrade_research.experiment_spec import Budget, parse_experiment
 from qtrade_research.fixed_grid import compare_fixed_grid
 from qtrade_research.fold_uncertainty import diagnose_folds
 from qtrade_research.holdout import evaluate_final, freeze_candidate
@@ -21,13 +22,18 @@ def main() -> int:
     parser = BacktestArguments(description="Run and audit a local walk-forward experiment.")
     commands = parser.add_subparsers(dest="command", required=True)
     batch = commands.add_parser("run", help="Run a development-only experiment")
+    prepared = commands.add_parser("run-batch", help="Run a prepared Kraken development archive")
+    prepared.add_argument("--archive", required=True, type=Path)
+    prepared.add_argument("--max-replays", required=True, type=int)
+    prepared.add_argument("--max-bar-work", required=True, type=int)
+    prepared.add_argument("--segment-notional")
     sensitivity = commands.add_parser("sensitivity", help="Replay fixed development grid settings")
     sensitivity.add_argument("--report", type=Path, required=True)
     sensitivity.add_argument("--scenario", default="base")
     sensitivity.add_argument(
         "--window-notional", help="Quote currency amount per validation window"
     )
-    for command in (batch, sensitivity):
+    for command in (batch, prepared, sensitivity):
         command.add_argument("--instrument", required=True)
         command.add_argument("--config", type=Path, required=True)
     freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
@@ -66,6 +72,16 @@ def main() -> int:
             output = freeze_candidate(
                 json.loads(args.report.read_bytes()),
                 research_data=args.research_data.read_bytes() if args.research_data else None,
+            )
+        elif args.command == "run-batch":
+            output = run_prepared_batch(
+                args.archive.read_bytes(),
+                args.instrument,
+                parse_experiment(json.loads(args.config.read_bytes())),
+                Budget(args.max_replays, args.max_bar_work),
+                segment_notional=Decimal(args.segment_notional)
+                if args.segment_notional is not None
+                else None,
             )
         elif args.command == "diagnose":
             output = diagnose_folds(json.loads(args.report.read_bytes()), args.scenario)

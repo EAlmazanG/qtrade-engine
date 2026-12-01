@@ -152,11 +152,17 @@ def protocol_version(equity: bool, moving: bool) -> str:
     return MOVING_PROTOCOL if moving else PROTOCOL
 
 
-def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
-    first = plan.warmup_bars
+def _fold_starts(count: int, plan: WindowPlan) -> range:
     width = plan.training_bars + plan.gap_bars + plan.test_bars
+    starts = range(plan.warmup_bars, count - width + 1, plan.test_bars)
+    if len(starts) < 2:
+        raise ValueError("Walk-forward requires at least two complete validation windows")
+    return starts
+
+
+def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
     folds = []
-    for start in range(first, count - width + 1, plan.test_bars):
+    for start in _fold_starts(count, plan):
         train_end = start + plan.training_bars
         test_start = train_end + plan.gap_bars
         folds.append(
@@ -165,23 +171,21 @@ def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
                 Window(test_start, test_start + plan.test_bars, test_start - plan.warmup_bars),
             )
         )
-    if len(folds) < 2:
-        raise ValueError("Walk-forward requires at least two complete validation windows")
     return tuple(folds)
 
 
 def check_budget(count: int, spec: ExperimentSpec) -> tuple[tuple[Fold, ...], int, int]:
-    folds = plan_folds(count, spec.windows)
+    fold_count = len(_fold_starts(count, spec.windows))
     candidates = len(spec.candidates)
     comparisons = 2 * (1 + len(spec.stress))
-    planned = len(folds) * (candidates + comparisons)
-    work = len(folds) * (
+    planned = fold_count * (candidates + comparisons)
+    work = fold_count * (
         candidates * (spec.windows.training_bars + spec.windows.warmup_bars)
         + comparisons * (spec.windows.test_bars + spec.windows.warmup_bars)
     )
     if planned > spec.budget.max_replays or work > spec.budget.max_bar_work:
         raise ValueError(f"Experiment exceeds its budget of replays or bars ({planned}, {work})")
-    return folds, planned, work
+    return plan_folds(count, spec.windows), planned, work
 
 
 def run_experiment(

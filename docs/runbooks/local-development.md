@@ -68,6 +68,18 @@ python3 -m qtrade_research.kraken_history \
 
 Use the module path from the previous example. Choose the minimum from the warm-up, training, gap and validation lengths in the study protocol. Extract the selected CSVs and register each with `kraken-ohlcvt` or run them directly in the CLI. Keep the ZIP, inputs and any final evaluation material in their designated local storage. [Kraken historical archives](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data).
 
+Use the prepared ZIP directly for a development batch on one instrument.
+
+```sh
+python3 -m qtrade_research.experiments run-batch \
+  --archive var/market-data/development-segments.zip \
+  --instrument BTC/EUR --config var/experiments/config.json \
+  --max-replays 350 --max-bar-work 550000 --segment-notional 500 \
+  > var/experiments/batch.json
+```
+
+The batch verifies member digests and time boundaries, lists skipped segments and checks both the per-experiment and batch budgets before replay. With `--segment-notional`, it sets the order quantity from the first observed opening in each segment and keeps it fixed within that segment. The optional amount is in EUR. The batch resets independently across gaps and returns a separate walk-forward report per segment. Use the reports for development comparisons and keep the independent final sample reserved.
+
 The report writes JSON to stdout with strategy and cost versions and a run ID derived from the model, exact dataset bytes and parameters. Invalid arguments, datasets or configurations exit with code 2 and a JSON diagnostic on stderr. Returns and drawdown are ratios. Equity marks open positions at each candle close, and drawdown is measured over those marks and starting equity. Gross P&L marks the same fills at their reference prices before fees. Net P&L uses adjusted fills and commissions. A final signal remains pending when no following candle exists. Exchange-specific lot sizes, latency, price increments, and fee rounding require a later execution model.
 
 The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.
