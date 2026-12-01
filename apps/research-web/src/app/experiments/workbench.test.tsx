@@ -36,7 +36,7 @@ test('submits a batch and compares its persisted result', async () => {
   mockFetch.mockImplementation(async (url: string) => ({
     ok: true,
     json: async () => {
-      if (url.endsWith('/datasets?market=crypto')) return catalog;
+      if (url.endsWith('/datasets')) return catalog;
       if (url.endsWith('/experiments')) return { ...job, items: [] };
       if (url === jobPath) return job;
       return {
@@ -69,7 +69,7 @@ test('cancels a running batch and renders its terminal status', async () => {
   mockFetch.mockImplementation(async (url: string) => ({
     ok: true,
     json: async () => {
-      if (url.endsWith('/datasets?market=crypto')) return catalog;
+      if (url.endsWith('/datasets')) return catalog;
       if (url.endsWith('/experiments')) return { items: [] };
       if (url.endsWith('/cancel')) status = 'cancelled';
       return { ...job, status, completed_replays: 1 };
@@ -91,7 +91,7 @@ test('loads a moving average configuration and displays the proposed periods', a
   mockFetch.mockImplementation(async (url: string) => ({
     ok: true,
     json: async () => {
-      if (url.endsWith('/datasets?market=crypto')) return catalog;
+      if (url.endsWith('/datasets')) return catalog;
       if (url.endsWith('/experiments')) return { ...job, items: [] };
       if (url === jobPath) return job;
       return {

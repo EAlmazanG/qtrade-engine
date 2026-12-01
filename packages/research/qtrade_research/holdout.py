@@ -4,12 +4,31 @@ from datetime import datetime
 from decimal import Context, Decimal, localcontext
 from hashlib import sha256
 
-from qtrade_adapters.kraken import PAIR_KEYS, SourceFormat, load_hourly
+from qtrade_adapters.kraken import PAIR_KEYS, load_hourly
 from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
 from qtrade_engine.moving_average import MovingAverage
 
-from qtrade_research.backtest import MODEL_VERSION, validate_parameters
-from qtrade_research.experiment import MOVING_PROTOCOL, PROTOCOL, CandleWindow, Trial, digest, score
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_MODEL_VERSION,
+    EQUITY_SERIES_FORMAT,
+    MODEL_VERSION,
+    ResearchSourceFormat,
+    load_equity_history,
+    validate_parameters,
+)
+from qtrade_research.experiment import (
+    EQUITY_MOVING_PROTOCOL,
+    EQUITY_PROTOCOL,
+    MOVING_PROTOCOL,
+    CandleWindow,
+    Trial,
+    Window,
+    digest,
+    equity_window,
+    protocol_version,
+    score,
+)
 from qtrade_research.experiment_metrics import BuyAndHold
 from qtrade_research.experiment_spec import Candidate, CostScenario
 
@@ -21,7 +40,8 @@ def freeze_candidate(report: object) -> dict[str, object]:
     if not isinstance(identity, dict) or digest(identity) != report.get("experiment_id"):
         raise ValueError("Experiment identity does not match the report")
     spec = identity["specification"]
-    moving = identity["protocol"] == MOVING_PROTOCOL
+    moving = identity["protocol"] in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    equity = identity["protocol"] in (EQUITY_PROTOCOL, EQUITY_MOVING_PROTOCOL)
     warmup = {}
     if moving:
         selected = report.get("proposed_periods")
@@ -55,22 +75,29 @@ def freeze_candidate(report: object) -> dict[str, object]:
             "costs": parameters["costs"],
         },
         **warmup,
+        **({"source_format": identity["source_format"]} if equity else {}),
         "rules": spec["rules"],
         "stress": spec["stress"],
     }
     return {"candidate_id": digest(proposal), "candidate": proposal}
 
 
-def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> dict[str, object]:
+def evaluate_final(
+    raw: bytes, source_format: ResearchSourceFormat, frozen: object
+) -> dict[str, object]:
     if not isinstance(frozen, dict) or not isinstance(frozen.get("candidate"), dict):
         raise ValueError("Expected a frozen candidate")
     candidate = frozen["candidate"]
     if frozen.get("candidate_id") != digest(candidate):
         raise ValueError("Frozen candidate identity does not match")
-    moving = candidate.get("protocol") == MOVING_PROTOCOL
+    protocol = candidate.get("protocol")
+    moving = protocol in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
+    if equity and candidate.get("source_format") != source_format:
+        raise ValueError("Final equity data must use the frozen source format")
     expected = (
-        MOVING_PROTOCOL if moving else PROTOCOL,
-        MODEL_VERSION,
+        protocol_version(equity, moving),
+        EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
         MovingAverage.version if moving else CloseThreshold.version,
         ExecutionCosts.version,
         BuyAndHold.version,
@@ -91,12 +118,17 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
     if not isinstance(exp_id, str) or not re.fullmatch("[a-f0-9]{64}", exp_id):
         raise ValueError("Frozen candidate must reference its source experiment")
     instrument = candidate.get("instrument")
-    if not isinstance(instrument, str) or instrument not in PAIR_KEYS:
+    if not isinstance(instrument, str) or (not equity and instrument not in PAIR_KEYS):
         raise ValueError("Unsupported instrument in frozen candidate")
     closed_at = datetime.fromisoformat(candidate["research_closed_at"])
     if closed_at.utcoffset() is None:
         raise ValueError("Research cutoff must include a timezone")
-    candles = load_hourly(raw, instrument, source_format).candles
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+        sessions = load_equity_history(raw, instrument, source_format)
+        candles = tuple(candle for session in sessions for candle in session.candles)
+    else:
+        sessions = ()
+        candles = load_hourly(raw, instrument, source_format).candles
     if len(candles) < 2 or candles[0].opened_at < closed_at:
         raise ValueError("Final sample must contain at least two bars after the research cutoff")
     parameters = validate_parameters(
@@ -123,7 +155,11 @@ def evaluate_final(raw: bytes, source_format: SourceFormat, frozen: object) -> d
         "data_sha256": data_id,
         "source_format": source_format,
     }
-    window = CandleWindow(candles[:warmup], candles[warmup:], data_id)
+    window = (
+        equity_window(sessions, Window(warmup, len(candles), 0))
+        if sessions
+        else CandleWindow(candles[:warmup], candles[warmup:], data_id)
+    )
     base = CostScenario("base", Decimal(1))
     stress: list[dict[str, object]] = []
     rules = candidate["rules"]

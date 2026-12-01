@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
@@ -5,11 +7,21 @@ from decimal import Context, Decimal, DecimalException, localcontext
 from hashlib import sha256
 from typing import Literal
 
-from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
+from qtrade_adapters.kraken import Dataset, load_hourly
 from qtrade_engine.backtest import Candle, CloseThreshold, Strategy, run_backtest
+from qtrade_engine.equity_replay import EquitySession, replay_equity
 from qtrade_engine.moving_average import MovingAverage
 
-from qtrade_research.backtest import MODEL_VERSION, Parameters, encode_json
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_MODEL_VERSION,
+    EQUITY_SERIES_FORMAT,
+    MODEL_VERSION,
+    Parameters,
+    ResearchSourceFormat,
+    encode_json,
+    load_equity_history,
+)
 from qtrade_research.experiment_metrics import BuyAndHold, Metrics, summarize
 from qtrade_research.experiment_spec import (
     Candidate,
@@ -21,6 +33,8 @@ from qtrade_research.experiment_spec import (
 
 PROTOCOL = "hourly-walk-forward-v1"
 MOVING_PROTOCOL = "hourly-moving-average-walk-forward-v1"
+EQUITY_PROTOCOL = "equity-minute-walk-forward-v1"
+EQUITY_MOVING_PROTOCOL = "equity-minute-moving-average-walk-forward-v1"
 
 
 @dataclass(frozen=True)
@@ -32,7 +46,7 @@ class Identity:
     benchmark_version: int
     data_sha256: str
     instrument: str
-    source_format: SourceFormat
+    source_format: ResearchSourceFormat
     specification: ExperimentSpec
 
 
@@ -116,11 +130,12 @@ def digest(value: object) -> str:
 
 
 def identify(
-    data_sha256: str, instrument: str, source_format: SourceFormat, spec: ExperimentSpec
+    data_sha256: str, instrument: str, source_format: ResearchSourceFormat, spec: ExperimentSpec
 ) -> Identity:
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     return Identity(
-        MOVING_PROTOCOL if isinstance(spec, MovingAverageExperimentSpec) else PROTOCOL,
-        MODEL_VERSION,
+        protocol_version(equity, isinstance(spec, MovingAverageExperimentSpec)),
+        EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
         spec.parameters.strategy.version,
         spec.parameters.costs.version,
         BuyAndHold.version,
@@ -129,6 +144,12 @@ def identify(
         source_format,
         spec,
     )
+
+
+def protocol_version(equity: bool, moving: bool) -> str:
+    if equity:
+        return EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
+    return MOVING_PROTOCOL if moving else PROTOCOL
 
 
 def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
@@ -166,13 +187,16 @@ def check_budget(count: int, spec: ExperimentSpec) -> tuple[tuple[Fold, ...], in
 def run_experiment(
     raw: bytes,
     instrument: str,
-    source_format: SourceFormat,
+    source_format: ResearchSourceFormat,
     spec: ExperimentSpec,
     *,
     checkpoint: Callable[[], None] | None = None,
 ) -> ExperimentReport:
-    dataset = load_hourly(raw, instrument, source_format)
     identity = identify(sha256(raw).hexdigest(), instrument, source_format, spec)
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+        sessions = load_equity_history(raw, instrument, source_format)
+        return run_equity_experiment(sessions, identity, checkpoint=checkpoint)
+    dataset = load_hourly(raw, instrument, source_format)
     return run_normalized_experiment(dataset, identity, checkpoint=checkpoint)
 
 
@@ -182,16 +206,42 @@ def run_normalized_experiment(
     *,
     checkpoint: Callable[[], None] | None = None,
 ) -> ExperimentReport:
+    return _run_walk_forward(
+        dataset.candles, identity, lambda window: _window(dataset.candles, window), checkpoint
+    )
+
+
+def run_equity_experiment(
+    sessions: tuple[EquitySession, ...],
+    identity: Identity,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> ExperimentReport:
+    quantity = identity.specification.parameters.order_quantity
+    if quantity != quantity.to_integral_value():
+        raise ValueError("Equity experiments require a whole-share order quantity")
+    candles = tuple(candle for session in sessions for candle in session.candles)
+    return _run_walk_forward(
+        candles, identity, lambda window: equity_window(sessions, window), checkpoint
+    )
+
+
+def _run_walk_forward(
+    candles: Sequence[Candle],
+    identity: Identity,
+    read_window: Callable[[Window], CandleWindow],
+    checkpoint: Callable[[], None] | None,
+) -> ExperimentReport:
     spec = identity.specification
-    folds, planned, work = check_budget(len(dataset.candles), spec)
+    folds, planned, work = check_budget(len(candles), spec)
     with localcontext(Context(prec=34)):
-        reports = tuple(_fold(dataset.candles, fold, spec, checkpoint) for fold in folds)
+        reports = tuple(_fold(candles, fold, spec, read_window, checkpoint) for fold in folds)
         strategy, benchmark, proposal = _aggregate(reports, spec)
     report = ExperimentReport(
         1,
         digest(asdict(identity)),
         identity,
-        dataset.candles[-1].closed_at,
+        candles[-1].closed_at,
         sum(len(report.trials) + 2 * len(report.validation) for report in reports),
         planned,
         work,
@@ -212,9 +262,10 @@ def _fold(
     candles: Sequence[Candle],
     fold: Fold,
     spec: ExperimentSpec,
+    read_window: Callable[[Window], CandleWindow],
     checkpoint: Callable[[], None] | None,
 ) -> FoldReport:
-    training = _window(candles, fold.training)
+    training = read_window(fold.training)
     trials = []
     base = CostScenario("base", Decimal(1))
     for candidate in spec.candidates:
@@ -242,7 +293,7 @@ def _fold(
     selected = _candidate(ranking[0]) if ranking else None
     comparisons = []
     if selected is not None:
-        validation = _window(candles, fold.validation)
+        validation = read_window(fold.validation)
         for scenario in (base, *spec.stress):
             trial = score(validation, spec.parameters, selected, scenario)
             if checkpoint is not None:
@@ -277,19 +328,61 @@ def _window(candles: Sequence[Candle], window: Window) -> CandleWindow:
     return CandleWindow(warmup, scored, fingerprint)
 
 
+@dataclass(frozen=True)
+class EquityWindow(CandleWindow):
+    warmup_sessions: tuple[EquitySession, ...]
+    scored_sessions: tuple[EquitySession, ...]
+
+
+def equity_window(sessions: Sequence[EquitySession], window: Window) -> EquityWindow:
+    warmup: list[EquitySession] = []
+    scored: list[EquitySession] = []
+    start = 0
+    for session in sessions:
+        end = start + len(session.candles)
+        for collections, first, last in (
+            (warmup, window.warmup_start, window.start),
+            (scored, window.start, window.stop),
+        ):
+            left, right = max(first, start), min(last, end)
+            if left < right:
+                collections.append(
+                    replace(
+                        session,
+                        candles=session.candles[left - start : right - start],
+                        split=session.split if left == start else None,
+                        dividends=session.dividends if left == start else (),
+                    )
+                )
+        start = end
+        if start >= window.stop:
+            break
+    return EquityWindow(
+        tuple(candle for session in warmup for candle in session.candles),
+        tuple(candle for session in scored for candle in session.candles),
+        digest(
+            {
+                "warmup_sessions": [asdict(session) for session in warmup],
+                "scored_sessions": [asdict(session) for session in scored],
+            }
+        ),
+        tuple(warmup),
+        tuple(scored),
+    )
+
+
 def score(
     window: CandleWindow,
     parameters: Parameters,
     candidate: Candidate | None,
     scenario: CostScenario,
 ) -> Trial:
+    equity = isinstance(window, EquityWindow)
     threshold = candidate if isinstance(candidate, Decimal) else None
     trial_id = digest(
         {
-            "protocol": MOVING_PROTOCOL
-            if isinstance(parameters.strategy, MovingAverage)
-            else PROTOCOL,
-            "simulator": MODEL_VERSION,
+            "protocol": protocol_version(equity, isinstance(parameters.strategy, MovingAverage)),
+            "simulator": EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
             "strategy_version": parameters.strategy.version
             if candidate is not None
             else BuyAndHold.version,
@@ -314,15 +407,25 @@ def score(
             strategy = candidate.start()
         else:
             strategy = CloseThreshold(threshold) if threshold is not None else BuyAndHold()
-        result = run_backtest(
-            window.scored,
-            strategy,
-            costs,
-            initial_cash=parameters.initial_cash,
-            order_quantity=parameters.order_quantity,
-            warmup=window.warmup,
-        )
-        metrics = summarize(result, window.scored, parameters.initial_cash)
+        if isinstance(window, EquityWindow):
+            result = replay_equity(
+                window.scored_sessions,
+                strategy,
+                costs,
+                initial_cash=parameters.initial_cash,
+                order_quantity=parameters.order_quantity,
+                warmup=window.warmup_sessions,
+            )
+        else:
+            result = run_backtest(
+                window.scored,
+                strategy,
+                costs,
+                initial_cash=parameters.initial_cash,
+                order_quantity=parameters.order_quantity,
+                warmup=window.warmup,
+            )
+        metrics = summarize(result, window.scored, parameters.initial_cash, hourly=not equity)
     except (ValueError, DecimalException):
         trial = Trial(trial_id, threshold, "failed", None, "simulation_error")
     else:

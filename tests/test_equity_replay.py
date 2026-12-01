@@ -65,3 +65,37 @@ class EquityReplayTest(TestCase):
                 initial_cash=Decimal(1000),
                 order_quantity=Decimal(2),
             )
+
+
+class EquityExperimentWindowTest(TestCase):
+    def test_sliced_windows_apply_actions_once_and_ignore_future_actions(self) -> None:
+        from qtrade_research.experiment import Window, equity_window
+
+        first, second = date(2026, 1, 5), date(2026, 1, 6)
+        start = EquitySession(first, (bar(first, 30, 101, 105), bar(first, 31, 110, 90)))
+        affected = EquitySession(
+            second,
+            (bar(second, 30, 50, 50), bar(second, 31, 51, 52)),
+            split=Split(2, 1),
+            dividends=(Dividend("fixture", second, second + timedelta(days=1), Decimal(1)),),
+        )
+        history = start, affected
+        training = equity_window(history, Window(0, 2, 0))
+        without_actions = equity_window(
+            (start, EquitySession(second, affected.candles)), Window(0, 2, 0)
+        )
+        self.assertEqual(training.fingerprint, without_actions.fingerprint)
+        scored = equity_window(history, Window(3, 4, 0))
+        self.assertEqual(scored.warmup_sessions[-1].split, Split(2, 1))
+        self.assertIsNone(scored.scored_sessions[0].split)
+        self.assertEqual(scored.scored_sessions[0].dividends, ())
+        result = replay_equity(
+            scored.scored_sessions,
+            CloseThreshold(Decimal(100)),
+            ExecutionCosts(*map(Decimal, (0, 0, 0, 0))),
+            initial_cash=Decimal(1000),
+            order_quantity=Decimal(2),
+            warmup=scored.warmup_sessions,
+        )
+        self.assertEqual(result.cash, 1000)
+        self.assertEqual(result.fills, ())

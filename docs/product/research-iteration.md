@@ -52,7 +52,7 @@ Resolve the choice of venue and account first. Verify its actual execution and c
 
 The local [Alpaca workflow](../runbooks/alpaca-market-data.md) captures IEX minute bars and revisions, downloads historical evidence and compares coverage and threshold decisions against SIP over regular US sessions. The real execution and external portal phases remain deferred while research data and strategy validation are developed.
 
-A complete historical US equity minute session can run from a captured ZIP in the local CLI and workbench. A series archive adds a declared calendar and explicit corporate-action input. Synthetic single and multi-session histories verify byte-identical API and CLI reports, including an early close and overnight accounting. Real provider samples and equity walk-forward remain open. See the [local replay workflow](../runbooks/local-development.md#replay-a-us-equity-session).
+A complete historical US equity minute session can run from a captured ZIP in the local CLI and workbench. A series archive adds a declared calendar and explicit corporate-action input. Synthetic single and multi-session histories verify byte-identical API and CLI reports, including an early close and overnight accounting. Equity walk-forward uses the same session semantics and a dedicated protocol, with synthetic evidence for scoring a later session independently. Verification against real provider samples remains open. See the [local replay workflow](../runbooks/local-development.md#replay-a-us-equity-session).
 
 ## Local strategy catalog
 

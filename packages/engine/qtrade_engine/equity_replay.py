@@ -37,6 +37,7 @@ def replay_equity(
     *,
     initial_cash: Decimal,
     order_quantity: Decimal,
+    warmup: Sequence[EquitySession] = (),
 ) -> BacktestResult:
     if (
         not initial_cash.is_finite()
@@ -50,7 +51,32 @@ def replay_equity(
         raise ValueError("At least one equity session is required")
 
     with localcontext(Context(prec=34)):
+        previous_day = None
+        previous_close = None
+        boundary = sessions[0].candles[0].opened_at if sessions[0].candles else None
+        for session in warmup:
+            if (
+                not session.candles
+                or boundary is None
+                or session.day > sessions[0].day
+                or (previous_day is not None and session.day <= previous_day)
+            ):
+                raise ValueError("Invalid equity warm-up session")
+            previous_day = session.day
+            _apply_split(strategy, session)
+            for candle in session.candles:
+                if candle.closed_at > boundary or (
+                    previous_close is not None and candle.opened_at < previous_close
+                ):
+                    raise ValueError("Warm-up must precede the scored window without overlaps")
+                strategy.target_position(candle)
+                previous_close = candle.closed_at
         return _replay(sessions, strategy, costs, initial_cash, order_quantity)
+
+
+def _apply_split(strategy: Strategy, session: EquitySession) -> None:
+    if session.split is not None and isinstance(strategy, SplitAwareStrategy):
+        strategy.on_split(session.split.new_shares, session.split.old_shares)
 
 
 def _replay(
@@ -75,8 +101,7 @@ def _replay(
             raise ValueError("An equity session requires candles")
         net = net.open_session(session.day, split=session.split, dividends=session.dividends)
         gross = gross.open_session(session.day, split=session.split, dividends=session.dividends)
-        if session.split is not None and isinstance(strategy, SplitAwareStrategy):
-            strategy.on_split(session.split.new_shares, session.split.old_shares)
+        _apply_split(strategy, session)
 
         for index, candle in enumerate(session.candles):
             if previous_close is not None and (

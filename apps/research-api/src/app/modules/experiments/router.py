@@ -69,10 +69,12 @@ def submit_experiment(
     dataset = database.get(DatasetRecord, submission.dataset_id)
     if dataset is None:
         raise _error(404, "dataset_not_found", "Dataset not found")
-    if dataset.source_format == EQUITY_FORMAT or dataset.source_format == EQUITY_SERIES_FORMAT:
-        raise _error(422, "invalid_experiment", "Equity datasets require a single backtest")
     try:
         spec = parse_experiment(submission.configuration)
+        if dataset.source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT):
+            quantity = spec.parameters.order_quantity
+            if quantity != quantity.to_integral_value():
+                raise ValueError("Equity experiments require a whole-share order quantity")
         _, planned, _ = check_budget(dataset.candle_count, spec)
     except (ValueError, DecimalException) as error:
         raise _error(422, "invalid_experiment", str(error)) from error

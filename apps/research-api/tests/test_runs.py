@@ -283,14 +283,22 @@ async def test_cancelling_queued_and_active_experiments_is_terminal(
 
 
 def _session_zip(
-    tmp_path: Path, day: date, minutes: int, price: int, final: int
+    tmp_path: Path,
+    day: date,
+    minutes: int,
+    price: int,
+    final: int,
+    *,
+    pattern: tuple[int, ...] = (),
 ) -> tuple[Path, Path]:
     opening = datetime(day.year, day.month, day.day, 14, 30, tzinfo=UTC)
     close = opening + timedelta(minutes=minutes)
     observations = []
     for index in range(minutes):
         stamp = opening + timedelta(minutes=index)
-        value = final if index == minutes - 1 else price
+        value = (
+            pattern[index % len(pattern)] if pattern else (final if index == minutes - 1 else price)
+        )
         row = dict(t=stamp.isoformat(), o=value, h=value, l=value, c=value, v=20)
         observations.append(Observation("AAPL", parse_minute_bar(row), None))
     folder = tmp_path / day.isoformat()
@@ -490,3 +498,87 @@ async def test_moving_average_catalog_and_cli_match(
     assert output["manifest"]["strategy"] == "moving-average"
     assert output["manifest"]["parameters"]["strategy"] == {"fast_period": 1, "slow_period": 2}
     assert output["result"]["pending_signal"]["side"] == "buy"
+
+
+@pytest.mark.asyncio
+async def test_equity_experiment_and_frozen_sample(
+    environment: Environment, tmp_path: Path
+) -> None:
+    from qtrade_research.holdout import evaluate_final, freeze_candidate
+
+    from app.modules.experiments.worker import process_experiment
+
+    api, sessions = environment
+    pattern = (108, 106, 91, 99, 121, 116, 84, 124, 93, 119)
+    development, _ = _session_zip(tmp_path, date(2026, 11, 27), 210, 0, 0, pattern=pattern)
+    final, _ = _session_zip(tmp_path, date(2026, 11, 30), 390, 0, 0, pattern=pattern)
+    stored = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "AAPL", "source_format": "us-equity-session"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=development.read_bytes(),
+    )
+    assert stored.status_code == 201
+    configuration = json.loads((FIXTURES / "walk-forward.json").read_bytes())
+    del configuration["parameters"]["threshold"]
+    del configuration["thresholds"]
+    configuration["period_grid"] = [
+        {"fast_period": 1, "slow_period": 2},
+        {"fast_period": 1, "slow_period": 3},
+    ]
+    configuration["windows"] = {
+        "training_bars": 20,
+        "test_bars": 10,
+        "gap_bars": 1,
+        "warmup_bars": 2,
+    }
+    configuration["budget"]["max_replays"] = 200
+    invalid_params = {**configuration["parameters"], "order_quantity": "1.5"}
+    invalid = await api.post(
+        "/api/v1/experiments",
+        json={
+            "dataset_id": stored.json()["id"],
+            "configuration": {**configuration, "parameters": invalid_params},
+        },
+    )
+    assert invalid.status_code == 422
+    queued = await api.post(
+        "/api/v1/experiments",
+        json={
+            "dataset_id": stored.json()["id"],
+            "configuration": configuration,
+        },
+    )
+    assert queued.status_code == 202
+    assert process_experiment(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    assert report.status_code == 200
+    config_path = tmp_path / "equity-experiment.json"
+    config_path.write_text(json.dumps(configuration))
+    cli = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research.experiments",
+            "run",
+            "--data",
+            str(development),
+            "--config",
+            str(config_path),
+            "--instrument",
+            "AAPL",
+            "--source-format",
+            "us-equity-session",
+        ]
+    )
+    assert report.content == cli.rstrip(b"\n")
+    output = report.json()
+    assert output["identity"]["protocol"] == "equity-minute-moving-average-walk-forward-v1"
+    assert output["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
+    frozen = freeze_candidate(output)
+    with pytest.raises(ValueError, match="after the research cutoff"):
+        evaluate_final(development.read_bytes(), "us-equity-session", frozen)
+    evaluated = evaluate_final(final.read_bytes(), "us-equity-session", frozen)
+    assert evaluated["first_opened_at"].isoformat() == "2026-11-30T14:30:00+00:00"
+    assert evaluated["scored_first_opened_at"].isoformat() == "2026-11-30T14:32:00+00:00"
+    assert evaluated["scored_candle_count"] == 388

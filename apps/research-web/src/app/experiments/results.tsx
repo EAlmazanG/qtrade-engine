@@ -106,7 +106,8 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                     <td>
                       {strategy.metrics
                         ? Number(strategy.metrics.total_cost).toFixed(2) +
-                          ' EUR'
+                          ' ' +
+                          report.currency
                         : '—'}
                     </td>
                     <td>{strategy.metrics?.fills ?? '—'}</td>

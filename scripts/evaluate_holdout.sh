@@ -12,7 +12,7 @@ sample=$(realpath "$3")
 source_format=$4
 ledger=$(realpath "$5")
 case $source_format in
-  kraken-ohlcvt|kraken-ohlc-rest) ;;
+  kraken-ohlcvt|kraken-ohlc-rest|us-equity-session|us-equity-series) ;;
   *) echo "Unsupported source format" >&2; exit 2 ;;
 esac
 case $candidate$sample$ledger in
@@ -21,6 +21,7 @@ esac
 test -f "$candidate" && test -f "$sample" && test -d "$ledger" || exit 2
 
 exec docker run --pull=never --rm --network none --read-only --cap-drop ALL \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$candidate,dst=/evaluation/candidate,readonly" \
   --mount "type=bind,src=$sample,dst=/evaluation/sample,readonly" \

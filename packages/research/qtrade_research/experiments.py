@@ -6,10 +6,8 @@ from dataclasses import asdict
 from decimal import DecimalException
 from pathlib import Path
 
-from qtrade_adapters.kraken import PAIR_KEYS
-
 from qtrade_research.__main__ import BacktestArguments
-from qtrade_research.backtest import encode_json
+from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
 from qtrade_research.evaluation_ledger import record_evaluation
 from qtrade_research.experiment import run_experiment
 from qtrade_research.experiment_client import queue_request
@@ -21,7 +19,7 @@ def main() -> int:
     parser = BacktestArguments(description="Run and audit a local walk-forward experiment.")
     commands = parser.add_subparsers(dest="command", required=True)
     batch = commands.add_parser("run", help="Run a development-only experiment")
-    batch.add_argument("--instrument", choices=PAIR_KEYS, required=True)
+    batch.add_argument("--instrument", required=True)
     batch.add_argument("--config", type=Path, required=True)
     freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
     freeze.add_argument("--report", type=Path, required=True)
@@ -31,7 +29,9 @@ def main() -> int:
     for command in (batch, evaluate):
         command.add_argument("--data", type=Path, required=True)
         command.add_argument(
-            "--source-format", choices=("kraken-ohlcvt", "kraken-ohlc-rest"), required=True
+            "--source-format",
+            choices=("kraken-ohlcvt", "kraken-ohlc-rest", EQUITY_FORMAT, EQUITY_SERIES_FORMAT),
+            required=True,
         )
     queue = commands.add_parser("queue", help="Manage jobs on the loopback research API")
     queue.add_argument("--port", type=int, default=8000)

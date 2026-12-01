@@ -64,7 +64,7 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     const controller = new AbortController();
     const options = { signal: controller.signal };
     void Promise.all([
-      request('datasets?market=crypto', options),
+      request('datasets', options),
       request('experiments', options),
     ])
       .then(([saved, previous]) => {
@@ -166,9 +166,7 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     setBusy(true);
     try {
       const page = datasets(
-        await request(
-          'datasets?market=crypto&after=' + encodeURIComponent(cursor ?? ''),
-        ),
+        await request('datasets?after=' + encodeURIComponent(cursor ?? '')),
       );
       setCatalog((current) => [...current, ...page.items]);
       setCursor(page.next_cursor);

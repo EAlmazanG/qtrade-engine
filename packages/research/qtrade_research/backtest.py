@@ -1,6 +1,6 @@
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from hashlib import sha256
 from typing import Final, Literal
@@ -212,7 +212,7 @@ def encode_json(value: object) -> str:
 
 
 def _encode_value(value: object) -> str:
-    if isinstance(value, datetime):
+    if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Decimal):
         return str(value)

@@ -36,6 +36,7 @@ type Fold = {
   validation: { scenario: string; strategy: Trial; benchmark: Trial }[];
 };
 export type ExperimentReport = {
+  currency: 'EUR' | 'USD';
   experiment_id: string;
   compounded_net_return: string | null;
   compounded_benchmark_return: string | null;
@@ -141,7 +142,14 @@ export function readReport(value: unknown): ExperimentReport {
     Array.isArray(value.folds) &&
     value.folds.every(fold)
   ) {
+    const source = record(value.identity)
+      ? value.identity.source_format
+      : undefined;
     return {
+      currency:
+        source === 'us-equity-session' || source === 'us-equity-series'
+          ? 'USD'
+          : 'EUR',
       experiment_id: value.experiment_id,
       compounded_net_return: value.compounded_net_return,
       compounded_benchmark_return: value.compounded_benchmark_return,
