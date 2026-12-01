@@ -34,6 +34,18 @@ def record_evaluation(path: Path, report: dict[str, object]) -> str:
         ).fetchone()
         if used is not None:
             raise ValueError("The final sample overlaps a previously evaluated window")
+        previous = database.execute(
+            """
+            SELECT id FROM evaluations
+            WHERE instrument = ?
+              AND (json_extract(report, '$.candidate_id') = ?
+                OR json_extract(report, '$.source_experiment_id') = ?)
+            LIMIT 1
+            """,
+            (instrument, report["candidate_id"], report["source_experiment_id"]),
+        ).fetchone()
+        if previous is not None:
+            raise ValueError("The candidate or source experiment already has a final evaluation")
         payload = encode_json(report)
         database.execute(
             "INSERT INTO evaluations VALUES (?, ?, ?, ?, ?)",

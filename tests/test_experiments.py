@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict, replace
+from datetime import timedelta
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
@@ -326,6 +327,34 @@ class ExperimentTest(TestCase):
                 prepare(candidate, rejected_ledger, evaluation_id, Decimal(300), Decimal(100))
             with self.assertRaisesRegex(ValueError, "previously evaluated window"):
                 record_evaluation(ledger, alternative)
+
+    def test_final_ledger_allows_one_attempt_even_when_candidate_is_rejected(self) -> None:
+        report = json.loads(encode_json(asdict(self.run_model())))
+        candidate = freeze_candidate(report)
+        raw = HOLDOUT.read_bytes()
+        flat = b"".join(
+            row.split(b",", 1)[0] + b",100,100,100,100,12,8\n" for row in raw.splitlines()
+        )
+        rejected = evaluate_final(flat, "kraken-ohlcvt", candidate)
+        self.assertFalse(rejected["accepted"])
+        week_seconds = timedelta(days=7) // timedelta(seconds=1)
+        later = b"".join(
+            str(int(timestamp) + week_seconds).encode() + b"," + prices + b"\n"
+            for timestamp, prices in (row.split(b",", 1) for row in raw.splitlines())
+        )
+        retry = evaluate_final(later, "kraken-ohlcvt", candidate)
+        self.assertTrue(retry["accepted"])
+        variant = json.loads(encode_json(candidate))
+        variant["candidate"]["parameters"]["threshold"] = "101"
+        variant["candidate_id"] = digest(variant["candidate"])
+        same_study = evaluate_final(later, "kraken-ohlcvt", variant)
+        with TemporaryDirectory() as scratch:
+            ledger = Path(scratch) / "private.sqlite3"
+            receipt = record_evaluation(ledger, rejected)
+            for another in (retry, same_study):
+                with self.assertRaisesRegex(ValueError, "already has a final evaluation"):
+                    record_evaluation(ledger, another)
+            self.assertEqual(receipt, record_evaluation(ledger, rejected))
 
     def test_cli_batch_is_byte_reproducible(self) -> None:
         command = [
