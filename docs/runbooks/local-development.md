@@ -82,6 +82,8 @@ The batch verifies member digests and time boundaries, lists skipped segments an
 
 The report writes JSON to stdout with strategy and cost versions and a run ID derived from the model, exact dataset bytes and parameters. Invalid arguments, datasets or configurations exit with code 2 and a JSON diagnostic on stderr. Returns and drawdown are ratios. Equity marks open positions at each candle close, and drawdown is measured over those marks and starting equity. Gross P&L marks the same fills at their reference prices before fees. Net P&L uses adjusted fills and commissions. A final signal remains pending when no following candle exists. Exchange-specific lot sizes, latency, price increments, and fee rounding require a later execution model.
 
+For US equities, choose **Per share with a cap** under **Commission model** in Backtesting. For a JSON backtest or experiment, add `commission_per_share` and `maximum_fee_bps` to the costs object and set `commission_bps` to `"0"`. Use decimal strings. The commission is the greater of the per-order minimum and the rate times executed shares, capped by the stated fraction of executed notional. Spread and slippage remain independent. This models a fixed commission tier. Set the applicable tier explicitly and account for exchange and regulatory charges separately. [Example broker schedule](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php).
+
 The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.
 
 ### Replay a US equity session

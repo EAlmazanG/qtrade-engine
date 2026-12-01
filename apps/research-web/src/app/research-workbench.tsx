@@ -35,6 +35,7 @@ export function ResearchWorkbench({
   const [pollAttempt, setPollAttempt] = useState(0);
   const [result, setResult] = useState<Report>();
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [perShareCosts, setPerShareCosts] = useState(false);
   const [message, setMessage] = useState('Loading research catalog…');
   const [error, setError] = useState('');
   const [fieldError, setFieldError] = useState<{
@@ -42,6 +43,20 @@ export function ResearchWorkbench({
     message: string;
   }>();
   const [busy, setBusy] = useState(false);
+  const selected = catalog.find((item) => item.id === datasetId);
+  const equityFormats = ['us-equity-session', 'us-equity-series'];
+  const equity = equityFormats.includes(selected?.source_format ?? '');
+  const equityUpload = equityFormats.includes(format);
+  const shareCosts =
+    equity && perShareCosts ? strategy?.share_cost_fields : undefined;
+  const fields = shareCosts
+    ? [
+        ...(strategy?.fields ?? []).filter(
+          (field) => field.path !== 'costs.commission_bps',
+        ),
+        ...shareCosts,
+      ]
+    : (strategy?.fields ?? []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -125,7 +140,11 @@ export function ResearchWorkbench({
     setFieldError(undefined);
     setError('');
     setBusy(true);
-    const entries = Object.entries(inputs);
+    const entries = fields.map((field) => [
+      field.path,
+      inputs[field.path] ?? field.default,
+    ]);
+    if (shareCosts) entries.push(['costs.commission_bps', '0']);
     const parameters = {
       ...Object.fromEntries(entries.filter(([name]) => !name.includes('.'))),
       costs: Object.fromEntries(
@@ -232,10 +251,6 @@ export function ResearchWorkbench({
     }
   }
 
-  const selected = catalog.find((item) => item.id === datasetId);
-  const equityFormats = ['us-equity-session', 'us-equity-series'];
-  const equity = equityFormats.includes(selected?.source_format ?? '');
-  const equityUpload = equityFormats.includes(format);
   return (
     <div className="workbench">
       <aside className="controls" aria-label="Backtest configuration">
@@ -334,7 +349,10 @@ export function ResearchWorkbench({
                       setStrategy(next);
                       setInputs((previous) =>
                         Object.fromEntries(
-                          next.fields.map((field) => [
+                          [
+                            ...next.fields,
+                            ...(next.share_cost_fields ?? []),
+                          ].map((field) => [
                             field.path,
                             previous[field.path] ?? field.default,
                           ]),
@@ -355,8 +373,23 @@ export function ResearchWorkbench({
                   {strategy.name} <span>v{strategy.version}</span>
                 </p>
               )}
+              {equity && strategy.share_cost_fields && (
+                <label>
+                  Commission model
+                  <select
+                    value={perShareCosts ? 'shares' : 'notional'}
+                    onChange={(event) => {
+                      setPerShareCosts(event.target.value === 'shares');
+                      setFieldError(undefined);
+                    }}
+                  >
+                    <option value="notional">Percentage of notional</option>
+                    <option value="shares">Per share with a cap</option>
+                  </select>
+                </label>
+              )}
               <div className="field-grid">
-                {strategy.fields.map((field) => (
+                {fields.map((field) => (
                   <label key={field.path}>
                     {field.label}{' '}
                     <span>
@@ -367,7 +400,7 @@ export function ResearchWorkbench({
                           : field.unit}
                     </span>
                     <input
-                      value={inputs[field.path] ?? ''}
+                      value={inputs[field.path] ?? field.default}
                       required
                       inputMode={field.unit === 'bars' ? 'numeric' : 'decimal'}
                       aria-invalid={

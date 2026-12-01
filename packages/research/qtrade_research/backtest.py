@@ -10,6 +10,7 @@ from qtrade_engine.backtest import (
     BacktestResult,
     CloseThreshold,
     ExecutionCosts,
+    ShareExecutionCosts,
     Strategy,
     run_backtest,
 )
@@ -78,8 +79,12 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
         {"fast_period", "slow_period"} if strategy == "moving-average" else {"threshold"}
     )
     payload = _read_object(value, {"initial_cash", "order_quantity", "costs"} | strategy_keys)
+    base_cost_fields = {"commission_bps", "minimum_fee", "spread_bps", "slippage_bps"}
+    share_cost_fields = {"commission_per_share", "maximum_fee_bps"}
+    cost_input = payload["costs"]
+    per_share = isinstance(cost_input, dict) and bool(cost_input.keys() & share_cost_fields)
     costs = _read_object(
-        payload["costs"], {"commission_bps", "minimum_fee", "spread_bps", "slippage_bps"}
+        cost_input, base_cost_fields | share_cost_fields if per_share else base_cost_fields
     )
     initial_cash = _number(payload["initial_cash"], "initial_cash", positive=True)
     order_quantity = _number(payload["order_quantity"], "order_quantity", positive=True)
@@ -96,12 +101,23 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
     minimum = _number(costs["minimum_fee"], "costs.minimum_fee")
     spread = _number(costs["spread_bps"], "costs.spread_bps")
     slippage = _number(costs["slippage_bps"], "costs.slippage_bps")
+    execution: ExecutionCosts
     try:
         execution = ExecutionCosts(commission, minimum, spread, slippage)
     except (ValueError, DecimalException) as error:
         raise ParameterValidationError(
             "costs.spread_bps", "Half-spread plus slippage must be below 10,000 basis points"
         ) from error
+    if per_share:
+        if commission:
+            raise ParameterValidationError(
+                "costs.commission_bps", "Use zero bps with per-share fees"
+            )
+        share_fee = _number(costs["commission_per_share"], "costs.commission_per_share")
+        maximum_fee = _number(costs["maximum_fee_bps"], "costs.maximum_fee_bps")
+        execution = ShareExecutionCosts(
+            commission, minimum, spread, slippage, share_fee, maximum_fee
+        )
     return Parameters(model, execution, initial_cash, order_quantity)
 
 
@@ -174,6 +190,7 @@ def create_manifest(
     source_format: ResearchSourceFormat,
     parameters: Parameters,
 ) -> Manifest:
+    validate_cost_source(parameters, source_format)
     if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
         if parameters.order_quantity != parameters.order_quantity.to_integral_value():
             raise ParameterValidationError("order_quantity", "Enter a whole-share quantity")
@@ -199,6 +216,14 @@ def create_manifest(
         parameters.costs.version,
         parameters,
     )
+
+
+def validate_cost_source(parameters: Parameters, source_format: ResearchSourceFormat) -> None:
+    if isinstance(parameters.costs, ShareExecutionCosts) and source_format not in (
+        EQUITY_FORMAT,
+        EQUITY_SERIES_FORMAT,
+    ):
+        raise ParameterValidationError("costs", "Per-share commissions require a US equity archive")
 
 
 def identify_run(manifest: Manifest) -> str:

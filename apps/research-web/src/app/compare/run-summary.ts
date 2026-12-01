@@ -58,7 +58,10 @@ export function readSummary(value: unknown, expected: string) {
     candles: integer(summary.candle_count),
     initialCash: string(parameters.initial_cash),
     quantity: string(parameters.order_quantity),
-    commission: string(costs.commission_bps),
+    commission:
+      costs.commission_per_share === undefined
+        ? `${decimal(costs.commission_bps)} bps`
+        : `${decimal(costs.commission_per_share)} ${currency}/share · cap ${decimal(costs.maximum_fee_bps)} bps`,
     minimum: string(costs.minimum_fee),
     spread: string(costs.spread_bps),
     slippage: string(costs.slippage_bps),

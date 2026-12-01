@@ -17,6 +17,7 @@ export type Strategy = {
   name: string;
   version: number;
   fields: Field[];
+  share_cost_fields?: Field[];
 };
 export type Run = {
   id: string;
@@ -75,7 +76,10 @@ function strategy(value: unknown): value is Strategy {
     strings(value, ['id', 'name']) &&
     typeof value.version === 'number' &&
     Array.isArray(value.fields) &&
-    value.fields.every(field)
+    value.fields.every(field) &&
+    (value.share_cost_fields === undefined ||
+      (Array.isArray(value.share_cost_fields) &&
+        value.share_cost_fields.every(field)))
   );
 }
 

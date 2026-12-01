@@ -160,6 +160,12 @@ async def test_catalog_and_parameter_validation_use_shared_contract(
     rejected_field = await api.post(RUNS, json={**payload, "parameters": invalid})
     assert rejected_field.status_code == 422
     assert rejected_field.json()["detail"]["field"] == "costs.spread_bps"
+    invalid["costs"].update(
+        commission_bps="0", spread_bps="0", commission_per_share="0.0035", maximum_fee_bps="100"
+    )
+    wrong_market = await api.post(RUNS, json={**payload, "parameters": invalid})
+    assert wrong_market.status_code == 422
+    assert wrong_market.json()["detail"]["field"] == "costs"
     assert (await api.get(RUNS)).json()["items"] == []
 
 
@@ -391,6 +397,9 @@ async def test_equity_report_matches_cli(
             "slippage_bps": "0",
         }
     else:
+        configuration["costs"].update(
+            commission_bps="0", commission_per_share="0.0035", maximum_fee_bps="100"
+        )
         invalid = BytesIO()
         with ZipFile(invalid, "w") as archive:
             archive.writestr("../manifest.json", "{}")
@@ -450,6 +459,7 @@ async def test_equity_report_matches_cli(
     assert report.content == cli.stdout.rstrip(b"\n")
     output = report.json()
     assert output["manifest"]["currency"] == "USD"
+    assert output["manifest"]["cost_model_version"] == (1 if series else 2)
     assert output["result"]["fills"][0]["filled_at"] == "2026-11-27T14:31:00+00:00"
     if series:
         sale = output["result"]["fills"][1]
@@ -576,6 +586,10 @@ async def test_equity_experiment_and_frozen_sample(
         "warmup_bars": 2,
     }
     configuration["budget"]["max_replays"] = 200
+    if series:
+        configuration["parameters"]["costs"].update(
+            commission_bps="0", commission_per_share="0.0035", maximum_fee_bps="100"
+        )
     invalid_params = {**configuration["parameters"], "order_quantity": "1.5"}
     invalid = await api.post(
         "/api/v1/experiments",
@@ -619,6 +633,7 @@ async def test_equity_experiment_and_frozen_sample(
     assert report.content == cli.rstrip(b"\n")
     output = report.json()
     assert output["identity"]["protocol"] == "equity-minute-moving-average-walk-forward-v1"
+    assert output["identity"]["cost_model_version"] == (2 if series else 1)
     assert output["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
     report_path = tmp_path / "report.json"
     report_path.write_bytes(report.content)

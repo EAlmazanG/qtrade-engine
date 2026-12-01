@@ -32,7 +32,7 @@ const rows = [
   ],
   ['Starting cash', (run: RunSummary) => `${run.initialCash} ${run.currency}`],
   ['Order quantity', (run: RunSummary) => run.quantity],
-  ['Commission', (run: RunSummary) => `${run.commission} bps`],
+  ['Commission', (run: RunSummary) => run.commission],
   ['Minimum fee', (run: RunSummary) => `${run.minimum} ${run.currency}`],
   ['Spread', (run: RunSummary) => `${run.spread} bps`],
   ['Slippage per side', (run: RunSummary) => `${run.slippage} bps`],

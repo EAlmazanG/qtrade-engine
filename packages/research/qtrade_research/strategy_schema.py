@@ -36,12 +36,19 @@ def strategy_catalog() -> list[dict[str, object]]:
         ("costs.spread_bps", "Spread", "bps", "100", False),
         ("costs.slippage_bps", "Slippage", "bps per side", "50", False),
     )
+    share_cost_fields = _fields(
+        (
+            ("costs.commission_per_share", "Commission per share", "USD", "0", False),
+            ("costs.maximum_fee_bps", "Maximum commission", "bps", "100", False),
+        )
+    )
     return [
         {
             "id": CloseThreshold.identifier,
             "version": CloseThreshold.version,
             "name": "Close threshold",
             "fields": _fields((("threshold", "Close threshold", "EUR", "100", True), *common)),
+            "share_cost_fields": share_cost_fields,
         },
         {
             "id": MovingAverage.identifier,
@@ -54,5 +61,6 @@ def strategy_catalog() -> list[dict[str, object]]:
                     *common,
                 )
             ),
+            "share_cost_fields": share_cost_fields,
         },
     ]

@@ -22,7 +22,10 @@ function summary(id: string, equity = false) {
         initial_cash: '1000',
         order_quantity: '2',
         costs: {
-          commission_bps: '50',
+          commission_bps: equity ? '0' : '50',
+          ...(equity
+            ? { commission_per_share: '0.0035', maximum_fee_bps: '100' }
+            : {}),
           minimum_fee: '1',
           spread_bps: '20',
           slippage_bps: '5',
@@ -61,6 +64,8 @@ test('compares saved runs with their own currency and historical context', async
     expect(await screen.findByText(/historical samples differ/i)).toBeVisible();
     expect(screen.getByText('12 EUR')).toBeVisible();
     expect(screen.getByText('12 USD')).toBeVisible();
+    expect(screen.getByText('0.0035 USD/share · cap 100 bps')).toBeVisible();
+    expect(screen.getByText('50 bps')).toBeVisible();
     expect(
       screen.getByRole('link', { name: `Open run ${left}` }),
     ).toHaveAttribute('href', `/?run=${left}`);

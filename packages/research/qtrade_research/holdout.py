@@ -8,7 +8,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 
 from qtrade_adapters.kraken import PAIR_KEYS, load_hourly
-from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
+from qtrade_engine.backtest import CloseThreshold
 from qtrade_engine.equity_replay import EquitySession
 from qtrade_engine.moving_average import MovingAverage
 
@@ -18,6 +18,7 @@ from qtrade_research.backtest import (
     EQUITY_SERIES_FORMAT,
     MODEL_VERSION,
     ResearchSourceFormat,
+    validate_cost_source,
     validate_parameters,
 )
 from qtrade_research.experiment import (
@@ -129,11 +130,15 @@ def evaluate_final(
     equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     if equity and candidate.get("source_format") != source_format:
         raise ValueError("Final equity data must use the frozen source format")
+    parameters = validate_parameters(
+        candidate["parameters"], "moving-average" if moving else "close-threshold"
+    )
+    validate_cost_source(parameters, source_format)
     expected = (
         protocol_version(equity, moving),
         EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
         MovingAverage.version if moving else CloseThreshold.version,
-        ExecutionCosts.version,
+        parameters.costs.version,
         BuyAndHold.version,
     )
     versions = tuple(
@@ -169,9 +174,6 @@ def evaluate_final(
         candles = load_hourly(raw, instrument, source_format).candles
     if len(candles) < 2 or candles[0].opened_at < closed_at:
         raise ValueError("Final sample must contain at least two bars after the research cutoff")
-    parameters = validate_parameters(
-        candidate["parameters"], "moving-average" if moving else "close-threshold"
-    )
     selected: Candidate
     warmup = 0
     if isinstance(parameters.strategy, MovingAverage):

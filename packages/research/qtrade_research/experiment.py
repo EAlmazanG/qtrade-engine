@@ -21,6 +21,7 @@ from qtrade_research.backtest import (
     ResearchSourceFormat,
     encode_json,
     load_equity_history,
+    validate_cost_source,
 )
 from qtrade_research.experiment_metrics import BuyAndHold, Metrics, summarize
 from qtrade_research.experiment_spec import (
@@ -132,6 +133,7 @@ def digest(value: object) -> str:
 def identify(
     data_sha256: str, instrument: str, source_format: ResearchSourceFormat, spec: ExperimentSpec
 ) -> Identity:
+    validate_cost_source(spec.parameters, source_format)
     equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     return Identity(
         protocol_version(equity, isinstance(spec, MovingAverageExperimentSpec)),

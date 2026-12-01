@@ -29,6 +29,20 @@ beforeEach(() => {
             id: 'close-threshold',
             name: 'Close threshold',
             version: 1,
+            share_cost_fields: [
+              {
+                path: 'costs.commission_per_share',
+                label: 'Commission per share',
+                unit: 'USD',
+                default: '0',
+              },
+              {
+                path: 'costs.maximum_fee_bps',
+                label: 'Maximum commission',
+                unit: 'bps',
+                default: '100',
+              },
+            ],
             fields: [
               {
                 path: 'threshold',
@@ -236,8 +250,26 @@ test('registers a ZIP equity session and displays its report in USD', async () =
     '/api/research/datasets?instrument=AAPL&source_format=us-equity-session',
     expect.objectContaining({ method: 'POST' }),
   );
+  fireEvent.change(screen.getByLabelText('Commission model'), {
+    target: { value: 'shares' },
+  });
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Commission per share USD' }),
+    {
+      target: { value: '0.0035' },
+    },
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
   expect(await screen.findByText('-16.0603 USD')).toBeVisible();
+  const submitted = mockFetch.mock.calls.find(
+    ([path, options]) =>
+      path === '/api/research/runs' && options?.method === 'POST',
+  );
+  expect(JSON.parse(submitted?.[1].body).parameters.costs).toMatchObject({
+    commission_bps: '0',
+    commission_per_share: '0.0035',
+    maximum_fee_bps: '100',
+  });
 });
 
 test('switches strategy fields and submits the selected strategy', async () => {

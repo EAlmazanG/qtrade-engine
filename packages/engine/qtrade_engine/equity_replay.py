@@ -116,7 +116,7 @@ def _replay(
                 shares = order_quantity if pending.side == "buy" else net.shares
                 price = costs.execution_price(candle.opening, pending.side)
                 notional = shares * price
-                commission = costs.commission(notional)
+                commission = costs.commission(notional, quantity=shares)
                 debit = notional if pending.side == "buy" else -notional
                 if net.cash - debit < commission:
                     rejections.append(Rejection(pending, candle.opened_at))

@@ -78,9 +78,9 @@ def submit_experiment(
             if quantity != quantity.to_integral_value():
                 raise ValueError("Equity experiments require a whole-share order quantity")
         _, planned, _ = check_budget(dataset.candle_count, spec)
+        identity = identify(dataset.sha256, dataset.instrument, dataset.source_format, spec)
     except (ValueError, DecimalException) as error:
         raise _error(422, "invalid_experiment", str(error)) from error
-    identity = identify(dataset.sha256, dataset.instrument, dataset.source_format, spec)
     experiment_id = digest(asdict(identity))
     database.execute(
         insert(ExperimentRecord)
