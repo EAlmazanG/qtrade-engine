@@ -13,6 +13,7 @@ const panel = `
         <button data-ui="disconnect" type="button" hidden>Disconnect</button>
       </div>
       <dl class="ops-metrics" data-ui="state"></dl>
+      <p class="ops-warning" data-ui="warning" role="status" hidden></p>
       <details class="ops-diagnostics"><summary>Feed and runtime details</summary>
         <dl data-ui="diagnostics"></dl>
       </details>
@@ -54,6 +55,14 @@ class RequestFailure extends Error {
     this.status = status;
   }
 }
+
+const warnings = new Map([
+  ["heartbeat_stale", "Runner heartbeat is stale. Confirm the runner is active before resuming."],
+  ["stale_feed", "Automatic orders are on hold while market observations are stale."],
+  ["warming_up", "Automatic orders are on hold until enough closed candles are available."],
+  ["reconciliation_required", "Automatic orders are on hold until balances and orders reconcile."],
+  ["risk_limit", "A paper risk limit is active. Review the account and recent journal events."],
+]);
 
 function label(value) {
   return typeof value === "string" ? value.replaceAll("_", " ") : "—";
@@ -146,10 +155,15 @@ class BotPanel extends HTMLElement {
       element("role").textContent = payload.role === "operator" ? "Operator access" : "Auditor access";
       const current = payload.state;
       const age = Date.now() - Date.parse(current?.heartbeat ?? "");
-      const status = !current || current.status === "starting" ? "Starting"
-        : age >= 0 && age < 90_000 ? label(current.status) : "Heartbeat stale";
+      const stateCode = !current || current.status === "starting" ? "starting"
+        : age >= 0 && age < 90_000 ? current.status : "heartbeat_stale";
+      const notice = warnings.get(stateCode) ?? "";
+      const warning = element("warning");
+      if (warning.textContent !== notice) warning.textContent = notice;
+      warning.hidden = !notice;
       renderValues(element("state"), [
-        ["Mode", label(current?.mode)], ["Runner", status],
+        ["Mode", label(current?.mode)], ["Runner", stateCode === "starting" ? "Starting"
+          : stateCode === "heartbeat_stale" ? "Heartbeat stale" : label(stateCode)],
         ["Cash · EUR", current?.cash], ["Position", current?.quantity],
       ]);
       renderValues(element("diagnostics"), [

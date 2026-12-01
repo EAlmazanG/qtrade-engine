@@ -11,6 +11,7 @@ from qtrade_adapters.kraken import load_hourly
 from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts, run_backtest
 from qtrade_engine.moving_average import MovingAverage
 from qtrade_runner.feed import Snapshot, decode_snapshot
+from qtrade_runner.paper_review import review
 from qtrade_runner.runner import Configuration, Runner, load_config
 from qtrade_runner.store import audit, connect, migrate
 from qtrade_runner.venue import Order, Outcome, PaperVenue
@@ -139,6 +140,18 @@ class PaperRunnerTest(TestCase):
             payload = json.loads(signal[0])
             self.assertEqual(payload["strategy"], "moving-average")
             self.assertEqual(payload["research_evidence"], evidence)
+        first_open = first_quote.open_time
+        summary = review(self.path, config, first_open, first_open + HOUR * 3)
+        self.assertEqual(summary["observed_hours"], 2)
+        self.assertEqual(summary["missing_hours"], 1)
+        self.assertEqual(summary["matched_executions"], 2)
+        self.assertEqual(summary["mismatches"], {})
+        self.assertEqual(Decimal(str(summary["total_recorded_friction"])), reference.total_cost)
+        with connect(self.path) as db, db:
+            db.execute("UPDATE executions SET price='1' WHERE side='sell'")
+        changed = review(self.path, config, first_open, first_open + HOUR * 3)
+        self.assertEqual(changed["mismatches"], {"execution": 1})
+        self.assertEqual(changed["matched_executions"], 1)
 
     def test_incomplete_closed_history_prevents_resume(self) -> None:
         config = replace(self.config, threshold=None, moving_average=MovingAverage(1, 2))

@@ -34,8 +34,11 @@ class MovingAverageStrategy:
         self._slow = RollingMean(parameters.slow_period)
 
     def target_position(self, candle: Candle) -> Position:
-        fast = self._fast.update(candle.closing)
-        slow = self._slow.update(candle.closing)
+        return self.target_close(candle.closing)
+
+    def target_close(self, price: Decimal) -> Position:
+        fast = self._fast.update(price)
+        slow = self._slow.update(price)
         return 1 if fast is not None and slow is not None and fast > slow else 0
 
     def on_split(self, new_shares: int, old_shares: int) -> None:

@@ -163,3 +163,16 @@ sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
 ```
 
 Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. Keep a new interval for any retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
+
+### Review a completed paper period
+
+Use the operator's read-only copy of the operations database and the evidence-linked configuration used by the runner. Set hour-aligned bounds with an explicit UTC offset. The end is exclusive.
+
+```sh
+PYTHONPATH=apps/runner:packages/engine:packages/adapters \
+  python3 -m qtrade_runner.paper_review \
+  --ledger /operator/private/operations.sqlite3 --config var/paper-candidate.json \
+  --start 2026-12-01T00:00:00Z --end 2026-12-02T00:00:00Z
+```
+
+The report covers the observed hour count, gaps, skip reasons, feed and decision delays, unmatched signals and recorded friction for automatic orders. It recomputes the target from the prices the strategy saw and checks matched fills against the expected simulated opening price, quantity and fee. Manual commands remain in the operations journal. Set the observation window and acceptance criteria before starting a candidate in paper. The panel highlights held states such as stale data, insufficient warm-up, reconciliation and active risk limits.

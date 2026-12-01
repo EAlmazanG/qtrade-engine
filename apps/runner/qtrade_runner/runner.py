@@ -320,29 +320,55 @@ class Runner:
         gap = previous is not None and datetime.fromisoformat(previous) < quote.closed.opened_at
         quantity = Decimal(state["quantity"])
         moving = self.config.moving_average
+        candles = self._strategy_history(quote) if moving is not None else (quote.closed,)
+        target = None
         if moving is None:
             assert self.config.threshold is not None
             target = CloseThreshold(self.config.threshold).target_position(quote.closed)
-        else:
-            candles = self._strategy_history(quote)
-            target = None
-            if candles:
-                strategy = moving.start()
-                for candle in candles:
-                    target = strategy.target_position(candle)
-        if (
-            gap
-            or target is None
-            or now - quote.open_time > ORDER_OPEN_WINDOW
-            or state["mode"] != "running"
-            or healthy != "ready"
-            or target == int(quantity > 0)
-        ):
+        elif candles:
+            strategy = moving.start()
+            for candle in candles:
+                target = strategy.target_position(candle)
+
+        reason = "signal"
+        if gap:
+            reason = "feed_gap"
+        elif target is None:
+            reason = "insufficient_history"
+        elif now - quote.open_time > ORDER_OPEN_WINDOW:
+            reason = "missed_open"
+        elif state["mode"] != "running":
+            reason = "paused"
+        elif healthy != "ready":
+            reason = str(healthy)
+        elif target == int(quantity > 0):
+            reason = "position_unchanged"
+
+        observation = None
+        if self.config.research_evidence:
+            observation = {
+                "open_at": quote.open_time.isoformat(),
+                "opening": str(quote.opening),
+                "closed_at": closed_at,
+                "observed_at": quote.observed_at.isoformat(),
+                "observed_delay_ms": int(
+                    (quote.observed_at - quote.open_time).total_seconds() * 1000
+                ),
+                "decision_delay_ms": delay_ms,
+                "closing_prices": [str(candle.closing) for candle in candles or ()],
+                "position": str(quantity),
+                "target": target,
+                "decision": reason,
+            }
+
+        if reason != "signal":
             with db:
                 db.execute(
                     "UPDATE bot SET last_close=?,next_open_delay_ms=? WHERE id=1",
                     (closed_at, delay_ms),
                 )
+                if observation is not None:
+                    audit(db, time, "paper_observation", self.config.id, **observation)
                 if gap:
                     audit(
                         db, time, "feed_gap", "bot", previous_close=previous, next_close=closed_at
@@ -365,6 +391,7 @@ class Runner:
             "signal",
             close_at=closed_at,
             delay_ms=delay_ms,
+            observation=observation,
         )
 
     def _place(
@@ -381,11 +408,16 @@ class Runner:
         close_at: str | None = None,
         delay_ms: int | None = None,
         command_id: str | None = None,
+        observation: dict[str, object] | None = None,
     ) -> str:
         price = self.config.costs.execution_price(quote, side)
         amount = quantity * price
         fee = self.config.costs.commission(amount)
         with db:
+            if observation is not None:
+                audit(
+                    db, time, "paper_observation", self.config.id, **observation, order_id=order_id
+                )
             if close_at is not None:
                 strategy = self.config.moving_average or CloseThreshold
                 db.execute(
