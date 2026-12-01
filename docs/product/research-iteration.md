@@ -108,6 +108,12 @@ Both exploratory bootstrap intervals for the slower grid's excess return include
 
 The fixed-grid diagnostic evaluated each of the four period pairs across all 14 development validation windows. Every fixed setting trailed equal-notional buy and hold at base and double costs. The 48/168 pair had the smallest losses at base costs, with compounded returns of −14.66% for BTC/EUR, −7.66% for ETH/EUR and −3.82% for SOL/EUR. This retrospective comparison identifies parameter sensitivity after the rolling test. [Diagnostic workflow](../runbooks/local-development.md#walk-forward-experiments).
 
+### Multi-week crossover across market regimes
+
+The full Kraken archive supplied hourly BTC/EUR, ETH/EUR and SOL/EUR data for 2023–2025. Byte-range extraction transferred 7.17 MB and verified the extracted ZIP members against their CRCs. The shared calendar lacked 25 hours. Resetting at gaps and retaining every segment with enough history for two full validation folds yielded 20,638 bars and 35 scheduled folds per instrument across four segments. [Kraken historical OHLCVT archive](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data).
+
+The grid used 72/240, 120/360, 168/504 and 240/672 hourly periods, 60-day training windows and 14-day validation windows. Each segment used a fixed quantity sized from its first opening and the current 80 bp taker fee as a sensitivity scenario. No candidate qualified in any segment. BTC/EUR and ETH/EUR completed all paired validation folds. SOL/EUR had two folds without an eligible training setting and four more with an unaffordable benchmark entry. The protocol, archive metadata and reports are retained locally under the ignored research directory.
+
 ## Hourly reversal development study
 
 A research-only study tested long entries after hourly close-to-close drops of 2% or 3%, with holding periods of six or twelve hours. It reused the known 2026 Q1–Q3 Kraken bars and fifteen forward folds per instrument. The cost model used the published entry-tier 80 bp taker fee, a 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× cost stress. Protocol, source digests and complete reports are retained under the ignored local research directory. [Intraday cryptocurrency return research](https://www.sciencedirect.com/science/article/pii/S1062940822000833) · [Kraken Pro fees](https://www.kraken.com/pro/fees).
