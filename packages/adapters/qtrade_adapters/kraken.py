@@ -65,6 +65,27 @@ def load_hourly(raw: bytes, instrument: str, source_format: SourceFormat) -> Dat
     return Dataset(tuple(candles), skipped)
 
 
+def read_archive_interval(raw: bytes, start: datetime, end: datetime) -> dict[datetime, str]:
+    candles: dict[datetime, str] = {}
+    previous = None
+    for index, line in enumerate(raw.decode("utf-8-sig").splitlines(), start=1):
+        try:
+            row = next(csv.reader([line], strict=True))
+            if not row:
+                raise ValueError("Expected a candle row")
+            opened_at = datetime.fromtimestamp(_integer(row[0]), UTC)
+            if not start <= opened_at < end:
+                continue
+            _candle(row, "kraken-ohlcvt")
+            if previous is not None and opened_at <= previous:
+                raise ValueError("Duplicate or out-of-order candle")
+        except (csv.Error, InvalidOperation, ValueError, OverflowError, OSError) as error:
+            raise ValueError(f"Invalid candle at row {index}: {error}") from error
+        candles[opened_at] = line
+        previous = opened_at
+    return candles
+
+
 def _rest_rows(raw: bytes, pair_keys: tuple[str, ...]) -> list[object]:
     payload: object = json.loads(raw, parse_float=Decimal)
     if not isinstance(payload, dict) or payload.get("error") != []:
