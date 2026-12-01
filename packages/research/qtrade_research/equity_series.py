@@ -109,6 +109,12 @@ def _members(days: tuple[date, ...]) -> Iterator[str]:
 
 
 def load_equity_series(raw: bytes, symbol: str) -> tuple[EquitySession, ...]:
+    return load_equity_series_evidence(raw, symbol)[0]
+
+
+def load_equity_series_evidence(
+    raw: bytes, symbol: str
+) -> tuple[tuple[EquitySession, ...], Provider, Feed]:
     validate_symbols([symbol])
     if len(raw) > MAX_BUNDLE_BYTES:
         raise ValueError("The equity series exceeds 16 MiB")
@@ -137,7 +143,8 @@ def load_equity_series(raw: bytes, symbol: str) -> tuple[EquitySession, ...]:
                 sessions.append(
                     replace(session, split=splits.get(day), dividends=tuple(dividends.get(day, ())))
                 )
-            return tuple(sessions)
+            assert venue is not None
+            return tuple(sessions), venue[0], venue[1]
     except (BadZipFile, DecimalException, KeyError, NotImplementedError, OSError) as error:
         raise ValueError("The equity series cannot be read") from error
 

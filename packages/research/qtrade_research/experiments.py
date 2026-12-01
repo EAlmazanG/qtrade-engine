@@ -23,6 +23,7 @@ def main() -> int:
     batch.add_argument("--config", type=Path, required=True)
     freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
     freeze.add_argument("--report", type=Path, required=True)
+    freeze.add_argument("--research-data", type=Path, help="Original research archive for equities")
     evaluate = commands.add_parser("evaluate", help="Run a fixed candidate on the final sample")
     evaluate.add_argument("--candidate", type=Path, required=True)
     evaluate.add_argument("--ledger", type=Path, required=True)
@@ -50,7 +51,10 @@ def main() -> int:
                 run_experiment(args.data.read_bytes(), args.instrument, args.source_format, spec)
             )
         elif args.command == "freeze":
-            output = freeze_candidate(json.loads(args.report.read_bytes()))
+            output = freeze_candidate(
+                json.loads(args.report.read_bytes()),
+                research_data=args.research_data.read_bytes() if args.research_data else None,
+            )
         elif args.command == "evaluate":
             output = evaluate_final(
                 args.data.read_bytes(), args.source_format, json.loads(args.candidate.read_bytes())

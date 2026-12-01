@@ -1,11 +1,16 @@
+from __future__ import annotations
+
 import re
 from dataclasses import asdict
 from datetime import datetime
 from decimal import Context, Decimal, localcontext
 from hashlib import sha256
+from typing import TYPE_CHECKING, Literal
 
+from qtrade_adapters.equities import Feed
 from qtrade_adapters.kraken import PAIR_KEYS, load_hourly
 from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
+from qtrade_engine.equity_replay import EquitySession
 from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import (
@@ -14,7 +19,6 @@ from qtrade_research.backtest import (
     EQUITY_SERIES_FORMAT,
     MODEL_VERSION,
     ResearchSourceFormat,
-    load_equity_history,
     validate_parameters,
 )
 from qtrade_research.experiment import (
@@ -32,8 +36,11 @@ from qtrade_research.experiment import (
 from qtrade_research.experiment_metrics import BuyAndHold
 from qtrade_research.experiment_spec import Candidate, CostScenario
 
+if TYPE_CHECKING:
+    from qtrade_research.alpaca_evidence import Provider
 
-def freeze_candidate(report: object) -> dict[str, object]:
+
+def freeze_candidate(report: object, *, research_data: bytes | None = None) -> dict[str, object]:
     if not isinstance(report, dict) or report.get("schema_version") != 1:
         raise ValueError("Expected an experiment report with schema version 1")
     identity = report.get("identity")
@@ -57,6 +64,19 @@ def freeze_candidate(report: object) -> dict[str, object]:
         if not isinstance(selected, str):
             raise ValueError("This experiment did not qualify a candidate")
         strategy_parameters = {"threshold": selected}
+    equity_source = {}
+    if equity:
+        source_format = identity["source_format"]
+        if source_format not in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT):
+            raise ValueError("Expected an equity research source format")
+        if research_data is None or sha256(research_data).hexdigest() != identity["data_sha256"]:
+            raise ValueError("Provide the original equity research archive matching the report")
+        _, provider, feed = _equity_evidence(research_data, identity["instrument"], source_format)
+        equity_source = {
+            "source_format": source_format,
+            "provider": provider,
+            "feed": feed,
+        }
     parameters = spec["parameters"]
     proposal = {
         "source_experiment_id": report["experiment_id"],
@@ -75,11 +95,26 @@ def freeze_candidate(report: object) -> dict[str, object]:
             "costs": parameters["costs"],
         },
         **warmup,
-        **({"source_format": identity["source_format"]} if equity else {}),
+        **equity_source,
         "rules": spec["rules"],
         "stress": spec["stress"],
     }
     return {"candidate_id": digest(proposal), "candidate": proposal}
+
+
+def _equity_evidence(
+    raw: bytes,
+    instrument: str,
+    source_format: Literal["us-equity-session", "us-equity-series"],
+) -> tuple[tuple[EquitySession, ...], Provider, Feed]:
+    if source_format == EQUITY_SERIES_FORMAT:
+        from qtrade_research.equity_series import load_equity_series_evidence
+
+        return load_equity_series_evidence(raw, instrument)
+    from qtrade_research.equity_snapshot import load_equity_evidence
+
+    session, provider, feed = load_equity_evidence(raw, instrument)
+    return (session,), provider, feed
 
 
 def evaluate_final(
@@ -124,7 +159,11 @@ def evaluate_final(
     if closed_at.utcoffset() is None:
         raise ValueError("Research cutoff must include a timezone")
     if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
-        sessions = load_equity_history(raw, instrument, source_format)
+        if "provider" not in candidate or "feed" not in candidate:
+            raise ValueError("Freeze the equity candidate again with its original research archive")
+        sessions, provider, feed = _equity_evidence(raw, instrument, source_format)
+        if (provider, feed) != (candidate["provider"], candidate["feed"]):
+            raise ValueError("Final equity data must use the frozen provider and feed")
         candles = tuple(candle for session in sessions for candle in session.candles)
     else:
         sessions = ()

@@ -11,9 +11,9 @@ from zipfile import ZipFile
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from qtrade_adapters.equities import Observation, parse_minute_bar
+from qtrade_adapters.equities import Feed, Observation, parse_minute_bar
 from qtrade_adapters.equities import Session as EquityCalendarSession
-from qtrade_research.alpaca_evidence import Snapshot, write_snapshot
+from qtrade_research.alpaca_evidence import Provider, Snapshot, write_snapshot
 from qtrade_research.equity_series import pack_equity_series
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -290,6 +290,8 @@ def _session_zip(
     final: int,
     *,
     pattern: tuple[int, ...] = (),
+    provider: Provider = "alpaca",
+    feed: Feed = "sip",
 ) -> tuple[Path, Path]:
     opening = datetime(day.year, day.month, day.day, 14, 30, tzinfo=UTC)
     close = opening + timedelta(minutes=minutes)
@@ -306,12 +308,13 @@ def _session_zip(
         folder,
         Snapshot(
             EquityCalendarSession(day, opening, close),
-            "sip",
+            feed,
             "history",
             ("AAPL",),
             tuple(observations),
             close,
             close,
+            provider=provider,
         ),
     )
     bundle = tmp_path / f"{day.isoformat()}.zip"
@@ -501,8 +504,9 @@ async def test_moving_average_catalog_and_cli_match(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("series", [False, True])
 async def test_equity_experiment_and_frozen_sample(
-    environment: Environment, tmp_path: Path
+    environment: Environment, tmp_path: Path, series: bool
 ) -> None:
     from qtrade_research.holdout import evaluate_final, freeze_candidate
 
@@ -510,13 +514,39 @@ async def test_equity_experiment_and_frozen_sample(
 
     api, sessions = environment
     pattern = (108, 106, 91, 99, 121, 116, 84, 124, 93, 119)
-    development, _ = _session_zip(tmp_path, date(2026, 11, 27), 210, 0, 0, pattern=pattern)
-    final, _ = _session_zip(tmp_path, date(2026, 11, 30), 390, 0, 0, pattern=pattern)
+    source_format = "us-equity-series" if series else "us-equity-session"
+
+    def evidence(
+        day: date, minutes: int, provider: Provider = "alpaca", feed: Feed = "sip"
+    ) -> bytes:
+        folder = tmp_path / f"{day}-{provider}-{feed}"
+        folder.mkdir()
+        bundle, _ = _session_zip(
+            folder, day, minutes, 0, 0, pattern=pattern, provider=provider, feed=feed
+        )
+        if not series:
+            return bundle.read_bytes()
+        return pack_equity_series(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "symbol": "AAPL",
+                    "calendar_source": "Synthetic US regular sessions",
+                    "sessions": [day.isoformat()],
+                    "corporate_actions": {"source": "Fixture", "splits": [], "dividends": []},
+                }
+            ).encode(),
+            folder,
+            "AAPL",
+        )
+
+    development = evidence(date(2026, 11, 27), 210)
+    final = evidence(date(2026, 11, 30), 390)
     stored = await api.post(
         "/api/v1/datasets",
-        params={"instrument": "AAPL", "source_format": "us-equity-session"},
+        params={"instrument": "AAPL", "source_format": source_format},
         headers={"Content-Type": "application/octet-stream"},
-        content=development.read_bytes(),
+        content=development,
     )
     assert stored.status_code == 201
     configuration = json.loads((FIXTURES / "walk-forward.json").read_bytes())
@@ -555,6 +585,8 @@ async def test_equity_experiment_and_frozen_sample(
     assert report.status_code == 200
     config_path = tmp_path / "equity-experiment.json"
     config_path.write_text(json.dumps(configuration))
+    data_path = tmp_path / "development.zip"
+    data_path.write_bytes(development)
     cli = subprocess.check_output(
         [
             sys.executable,
@@ -562,23 +594,48 @@ async def test_equity_experiment_and_frozen_sample(
             "qtrade_research.experiments",
             "run",
             "--data",
-            str(development),
+            str(data_path),
             "--config",
             str(config_path),
             "--instrument",
             "AAPL",
             "--source-format",
-            "us-equity-session",
+            source_format,
         ]
     )
     assert report.content == cli.rstrip(b"\n")
     output = report.json()
     assert output["identity"]["protocol"] == "equity-minute-moving-average-walk-forward-v1"
     assert output["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
-    frozen = freeze_candidate(output)
+    with pytest.raises(ValueError, match="original equity research archive"):
+        freeze_candidate(output)
+    with pytest.raises(ValueError, match="original equity research archive"):
+        freeze_candidate(output, research_data=final)
+    frozen = freeze_candidate(output, research_data=development)
+    report_path = tmp_path / "report.json"
+    report_path.write_bytes(report.content)
+    frozen_cli = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research.experiments",
+            "freeze",
+            "--report",
+            str(report_path),
+            "--research-data",
+            str(data_path),
+        ]
+    )
+    assert json.loads(frozen_cli) == frozen
     with pytest.raises(ValueError, match="after the research cutoff"):
-        evaluate_final(development.read_bytes(), "us-equity-session", frozen)
-    evaluated = evaluate_final(final.read_bytes(), "us-equity-session", frozen)
+        evaluate_final(development, source_format, frozen)
+    for different in (
+        evidence(date(2026, 11, 30), 390, provider="massive"),
+        evidence(date(2026, 11, 30), 390, feed="iex"),
+    ):
+        with pytest.raises(ValueError, match="frozen provider and feed"):
+            evaluate_final(different, source_format, frozen)
+    evaluated = evaluate_final(final, source_format, frozen)
     assert evaluated["first_opened_at"].isoformat() == "2026-11-30T14:30:00+00:00"
     assert evaluated["scored_first_opened_at"].isoformat() == "2026-11-30T14:32:00+00:00"
     assert evaluated["scored_candle_count"] == 388

@@ -133,7 +133,7 @@ Open **Walk-forward experiments** in the research web. Select a registered devel
 
 Use **Load moving average example** to switch the experiment configuration to a period grid. For the CLI or API, replace `thresholds` with `period_grid` and remove `threshold` from `parameters`. Each grid entry specifies integer `fast_period` and `slow_period`; the fast period must be shorter than the slow period. Set `warmup_bars` to at least the longest slow period minus one. A frozen moving average candidate reserves its first declared warm-up bars inside the operator-provided final sample. The evaluation receipt covers the entire sample and identifies the first scored bar.
 
-For equities, select a registered session or series. Window lengths are counts of regular-session minute bars, including a partial window within a session when the boundary falls there. A position starts flat at each scored window and warm-up updates only strategy state. Splits and dividends in the scored window use the original session opening boundary. The reports show USD. Hourly volatility and Sharpe are left unset because overnight intervals and intraday minutes have different durations. For final evaluation, use the same archive format and verify the provider, feed and corporate-action reference match the research input.
+For equities, select a registered session or series. Window lengths are counts of regular-session minute bars, including a partial window within a session when the boundary falls there. A position starts flat at each scored window and warm-up updates only strategy state. Splits and dividends in the scored window use the original session opening boundary. The reports show USD. Hourly volatility and Sharpe are left unset because overnight intervals and intraday minutes have different durations. Use the same corporate-action reference for research and final evaluation.
 
 For offline development, run the synthetic fixture from the repository root.
 
@@ -163,6 +163,8 @@ sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
 ```
 
 Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. Keep a new interval for any retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
+
+For equities, add `--research-data PATH` to `freeze` with the original development ZIP. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation.
 
 ### Review a completed paper period
 
