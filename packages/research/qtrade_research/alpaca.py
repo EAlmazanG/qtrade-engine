@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, TypedDict
 from zipfile import ZipFile
 
 import duckdb
@@ -15,8 +15,11 @@ from qtrade_adapters.equities import MARKET_ZONE, Feed, Session, validate_symbol
 from qtrade_adapters.massive import historical_sip
 
 from qtrade_research.alpaca_evidence import (
+    Origin,
     Provider,
     Snapshot,
+    SnapshotProvider,
+    SymbolComparison,
     compare,
     digest,
     read_snapshot,
@@ -170,35 +173,95 @@ def _snapshot(arguments: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _compare(arguments: argparse.Namespace) -> dict[str, object]:
-    candidate = read_snapshot(arguments.iex)
-    reference = read_snapshot(arguments.sip)
+class SessionComparison(TypedDict):
+    schema_version: int
+    session: str
+    iex_snapshot_id: str
+    sip_snapshot_id: str
+    iex_origin: Origin
+    sip_provider: SnapshotProvider
+    iex_reconnects: int
+    iex_started_at: datetime
+    iex_ended_at: datetime
+    iex_interrupted: bool
+    interval: str
+    decision_delay_seconds: int
+    results: list[SymbolComparison]
+
+
+def _thresholds(values: list[str]) -> dict[str, Decimal]:
     thresholds: dict[str, Decimal] = {}
-    for value in arguments.threshold:
+    for value in values:
         symbol, separator, amount = value.partition("=")
         if not separator or symbol in thresholds:
             raise ValueError("Use one --threshold SYMBOL=PRICE per instrument")
         thresholds[symbol] = Decimal(amount)
+    return thresholds
+
+
+def _compare_pair(
+    iex: Path, sip: Path, interval: str, thresholds: dict[str, Decimal], delay: int
+) -> SessionComparison:
+    candidate = read_snapshot(iex)
+    reference = read_snapshot(sip)
     return {
         "schema_version": 1,
         "session": candidate.session.day.isoformat(),
-        "iex_snapshot_id": digest(arguments.iex / "manifest.json"),
-        "sip_snapshot_id": digest(arguments.sip / "manifest.json"),
+        "iex_snapshot_id": digest(iex / "manifest.json"),
+        "sip_snapshot_id": digest(sip / "manifest.json"),
         "iex_origin": candidate.origin,
         "sip_provider": reference.provider,
         "iex_reconnects": candidate.reconnects,
         "iex_started_at": candidate.started_at,
         "iex_ended_at": candidate.ended_at,
         "iex_interrupted": candidate.interrupted,
-        "interval": arguments.interval,
-        "decision_delay_seconds": arguments.decision_delay,
-        "results": compare(
-            candidate,
-            reference,
-            INTERVALS[arguments.interval],
-            thresholds,
-            arguments.decision_delay,
-        ),
+        "interval": interval,
+        "decision_delay_seconds": delay,
+        "results": compare(candidate, reference, INTERVALS[interval], thresholds, delay),
+    }
+
+
+def _compare_series(
+    pairs: list[tuple[Path, Path]], interval: str, thresholds: dict[str, Decimal], delay: int
+) -> dict[str, object]:
+    if not 2 <= len(pairs) <= 31:
+        raise ValueError("Provide between two and 31 distinct session pairs")
+    sessions = sorted(
+        (_compare_pair(iex, sip, interval, thresholds, delay) for iex, sip in pairs),
+        key=lambda session: session["session"],
+    )
+    if len({session["session"] for session in sessions}) != len(sessions):
+        raise ValueError("Provide each market date once")
+    if len({(session["iex_origin"], session["sip_provider"]) for session in sessions}) != 1:
+        raise ValueError("Use the same IEX origin and SIP provider in all sessions")
+    by_symbol: dict[str, list[SymbolComparison]] = {symbol: [] for symbol in sorted(thresholds)}
+    for session in sessions:
+        for comparison in session["results"]:
+            by_symbol[comparison["symbol"]].append(comparison)
+    return {
+        "schema_version": 1,
+        "interval": interval,
+        "decision_delay_seconds": delay,
+        "iex_origin": sessions[0]["iex_origin"],
+        "sip_provider": sessions[0]["sip_provider"],
+        "interrupted_sessions": [
+            session["session"] for session in sessions if session["iex_interrupted"]
+        ],
+        "results": [
+            {
+                "symbol": symbol,
+                "threshold_usd": thresholds[symbol],
+                "expected_minutes": sum(row["expected_minutes"] for row in rows),
+                "iex_missing_minutes": sum(len(row["iex_missing_minutes"]) for row in rows),
+                "sip_missing_minutes": sum(len(row["sip_missing_minutes"]) for row in rows),
+                "iex_revisions": sum(row["iex_revisions"] for row in rows),
+                "total_windows": sum(len(row["windows"]) for row in rows),
+                "comparable_windows": sum(row["comparable_windows"] for row in rows),
+                "signal_disagreements": sum(row["signal_disagreements"] for row in rows),
+            }
+            for symbol, rows in by_symbol.items()
+        ],
+        "sessions": sessions,
     }
 
 
@@ -225,14 +288,36 @@ def main() -> int:
     comparison = commands.add_parser("compare", help="Compare IEX with a historical SIP snapshot")
     comparison.add_argument("--iex", type=Path, required=True)
     comparison.add_argument("--sip", type=Path, required=True)
-    comparison.add_argument("--interval", choices=INTERVALS, required=True)
-    comparison.add_argument("--threshold", action="append", required=True)
-    comparison.add_argument("--decision-delay", type=int, default=5)
+    comparison_series = commands.add_parser(
+        "compare-series", help="Compare multiple matched regular sessions"
+    )
+    comparison_series.add_argument(
+        "--pair", type=Path, action="append", nargs=2, metavar=("IEX", "SIP"), required=True
+    )
+    for command in (comparison, comparison_series):
+        command.add_argument("--interval", choices=INTERVALS, required=True)
+        command.add_argument("--threshold", action="append", required=True)
+        command.add_argument("--decision-delay", type=int, default=5)
 
     arguments = parser.parse_args()
     try:
         if arguments.command == "compare":
-            report = _compare(arguments)
+            report = dict(
+                _compare_pair(
+                    arguments.iex,
+                    arguments.sip,
+                    arguments.interval,
+                    _thresholds(arguments.threshold),
+                    arguments.decision_delay,
+                )
+            )
+        elif arguments.command == "compare-series":
+            report = _compare_series(
+                arguments.pair,
+                arguments.interval,
+                _thresholds(arguments.threshold),
+                arguments.decision_delay,
+            )
         elif arguments.command == "history-series":
             report = _series(arguments)
         else:

@@ -8,7 +8,7 @@ from decimal import Decimal
 from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, TypedDict
 
 import duckdb
 from qtrade_adapters.equities import (
@@ -269,13 +269,25 @@ def _window(
     return count, last if last is not None and last.opened_at == minutes[-1] else None
 
 
+class SymbolComparison(TypedDict):
+    symbol: str
+    threshold_usd: Decimal
+    expected_minutes: int
+    iex_missing_minutes: list[datetime]
+    sip_missing_minutes: list[datetime]
+    iex_revisions: int
+    comparable_windows: int
+    signal_disagreements: int
+    windows: list[dict[str, object]]
+
+
 def compare(
     candidate: Snapshot,
     reference: Snapshot,
     interval: Literal[15, 60, "day"],
     thresholds: Mapping[str, Decimal],
     decision_delay_seconds: int,
-) -> list[dict[str, object]]:
+) -> list[SymbolComparison]:
     if (
         candidate.feed != "iex"
         or reference.feed != "sip"
@@ -292,7 +304,7 @@ def compare(
     session_bars = (session.closes_at - session.opens_at) // MINUTE
     minutes = [session.opens_at + index * MINUTE for index in range(session_bars)]
     size = session_bars if interval == "day" else interval
-    report = []
+    report: list[SymbolComparison] = []
     for symbol in candidate.symbols:
         strategy = CloseThreshold(thresholds[symbol])
         iex = _group(candidate, symbol)

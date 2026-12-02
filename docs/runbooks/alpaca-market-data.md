@@ -53,4 +53,15 @@ uv run --project apps/research-api --locked python -m qtrade_research.alpaca his
 
 Compare `15m`, `1h` or `1d` windows anchored at the session open. The last window ends at the market close. A signal uses the last minute of the window if present. For live IEX it uses the newest revision received by the decision time, five seconds after the window by default. Missing minutes remain visible and may reflect no trades, feed coverage or connection gaps. Historical bars have no observed receipt time. The consolidated comparison describes the archived SIP result and cannot establish what SIP had published at the decision time. Using the historical IEX snapshot instead gives a separate archived feed comparison.
 
+For two to 31 completed comparison pairs, use `compare-series` with the same interval, decision delay and thresholds. Add a `--pair IEX_DIR SIP_DIR` option for each distinct market date. Each pair must contain the same symbols, and the IEX origin and SIP provider must remain consistent across the series.
+
+```sh
+uv run --project apps/research-api --locked python -m qtrade_research.alpaca compare-series \
+  --pair var/market-data/alpaca/2026-11-27/iex-live var/market-data/alpaca/2026-11-27/sip-history \
+  --pair var/market-data/alpaca/2026-11-30/iex-live var/market-data/alpaca/2026-11-30/sip-history \
+  --interval 15m --threshold AAPL=200 --threshold MSFT=400 --threshold VTI=250
+```
+
+The report sums missing minutes, revisions and comparable or disagreeing windows per symbol. Its denominators include shortened sessions and incomplete windows. It lists interrupted captures and preserves every session report with both snapshot IDs and the observed decision-time coverage.
+
 Review sample coverage, close differences and comparable windows before interpreting signal disagreement. Keep provider data and derived reports local, and confirm the applicable licence before reusing the feed for execution.

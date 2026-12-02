@@ -235,6 +235,79 @@ def test_parquet_and_cli_preserve_missing_bars_and_decision_time(tmp_path: Path)
         read_snapshot(iex)
 
 
+def test_compare_series_aggregates_matched_dates_in_market_order(tmp_path: Path) -> None:
+    regular = Session(
+        date(2026, 11, 30),
+        datetime(2026, 11, 30, 14, 30, tzinfo=UTC),
+        datetime(2026, 11, 30, 21, 0, tzinfo=UTC),
+    )
+    pairs = []
+    for session, interrupted in ((regular, False), (SESSION, True)):
+        opened = session.opens_at + 14 * MINUTE
+        iex_bar, sip_bar = (parse_minute_bar(bar(opened, price)) for price in ("101", "99"))
+        iex = tmp_path / f"{session.day}-iex"
+        sip = tmp_path / f"{session.day}-sip"
+        write_snapshot(
+            iex,
+            Snapshot(
+                session,
+                "iex",
+                "stream",
+                SYMBOLS,
+                (Observation("AAPL", iex_bar, iex_bar.closed_at),),
+                session.opens_at,
+                session.closes_at + MINUTE,
+                interrupted=interrupted,
+            ),
+        )
+        write_snapshot(
+            sip,
+            Snapshot(
+                session,
+                "sip",
+                "history",
+                SYMBOLS,
+                (Observation("AAPL", sip_bar, None),),
+                session.closes_at,
+                session.closes_at + MINUTE,
+            ),
+        )
+        pairs.append(["--pair", str(iex), str(sip)])
+
+    command = [
+        sys.executable,
+        "-m",
+        "qtrade_research.alpaca",
+        "compare-series",
+        "--interval",
+        "15m",
+        "--threshold",
+        "AAPL=100",
+    ]
+    first = subprocess.check_output([*command, *pairs[0], *pairs[1]])
+    assert first == subprocess.check_output([*command, *pairs[1], *pairs[0]])
+    report = json.loads(first)
+    assert [session["session"] for session in report["sessions"]] == ["2026-11-27", "2026-11-30"]
+    assert report["interrupted_sessions"] == ["2026-11-27"]
+    assert report["results"] == [
+        {
+            "symbol": "AAPL",
+            "threshold_usd": "100",
+            "expected_minutes": 600,
+            "iex_missing_minutes": 598,
+            "sip_missing_minutes": 598,
+            "iex_revisions": 0,
+            "total_windows": 40,
+            "comparable_windows": 2,
+            "signal_disagreements": 2,
+        }
+    ]
+    duplicate = subprocess.run([*command, *pairs[0], *pairs[0]], capture_output=True, check=False)
+    assert duplicate.returncode == 2
+    assert b"Provide each market date once" in duplicate.stderr
+    assert not duplicate.stdout
+
+
 def test_empty_capture_preserves_evidence_and_short_session_windows(tmp_path: Path) -> None:
     snapshot = Snapshot(SESSION, "iex", "stream", SYMBOLS, (), START, END, interrupted=True)
     output = tmp_path / "empty"
