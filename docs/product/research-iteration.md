@@ -44,9 +44,15 @@ The local recovery drill cut the runner's network and observed stale feed follow
 
 Local staging uses an independent portal fixture and disposable authorization. A deployment to an actual VPS and a live LifeHub link require the corresponding staging setup. This iteration uses the deterministic simulated venue. Exchange-side order handling belongs to the real pilot.
 
-## Next delivery · supervised real pilot
+## Current delivery · local research and supervised paper
 
-Resolve the choice of venue and account first. Verify its actual execution and cancel semantics in an approved sandbox, compare fees and fills with authorized statements, and review limits, monitoring, credentials and rollback before any manual activation. See the [product plan](project-plan.md).
+| Outstanding gate | Evidence required |
+| --- | --- |
+| US equity feed verification | An authorized local capture with IEX bars and revisions, an archived SIP reference, and a comparison of coverage and decision differences across regular sessions. Keep entitlement denials and gaps visible. See the [Alpaca runbook](../runbooks/alpaca-market-data.md). |
+| Strategy qualification | A real-data development report that meets its declared coverage, benchmark, cost stress and risk requirements. Freeze the candidate and score it once against the reserved sample in the operator-controlled evaluator. An accepted receipt is required for promotion. See [ADR 0008](../adr/0008-walk-forward-and-final-evaluation.md). |
+| Supervised paper trial | An evidence-linked configuration supported by the paper runner, a protocol registered before the trial, and an accepted report from the completed observation window. See the [paper review procedure](../runbooks/local-development.md#review-a-completed-paper-period). |
+
+The documented local staging and replay checks establish technical readiness for these gates. The live execution adapter, real-money orders, VPS and LifeHub integration remain deferred until the local workflows and strategy validation are complete. See the [product roadmap](project-plan.md) for those later phases.
 
 ## Equity data verification
 
