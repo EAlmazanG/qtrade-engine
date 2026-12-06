@@ -1,11 +1,11 @@
-FROM python:3.12-slim AS build
+FROM python:3.15-slim AS build
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 RUN pip install --no-cache-dir uv
 WORKDIR /workspace/apps/research-api
 COPY apps/research-api ./
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONPATH=/opt/qtrade/engine:/opt/qtrade/adapters:/opt/qtrade/research
 WORKDIR /data
