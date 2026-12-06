@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /workspace/apps/research-web
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY apps/research-web/package.json apps/research-web/package-lock.json ./
@@ -7,7 +7,7 @@ COPY apps/research-web ./
 COPY apps/ops-web/ops.js apps/ops-web/site.css /workspace/apps/ops-web/
 RUN npm run build
 
-FROM node:22-alpine AS runtime
+FROM node:25-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0
 COPY --from=build --chown=node:node /workspace/apps/research-web/.next/standalone ./
