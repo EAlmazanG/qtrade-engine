@@ -32,6 +32,7 @@ def main() -> int:
     sensitivity = commands.add_parser("sensitivity", help="Replay fixed development grid settings")
     sensitivity.add_argument("--report", type=Path, required=True)
     sensitivity.add_argument("--scenario", default="base")
+    sensitivity.add_argument("--joint-diagnostic", action="store_true")
     sensitivity.add_argument(
         "--window-notional", help="Quote currency amount per validation window"
     )
@@ -112,6 +113,7 @@ def main() -> int:
                 window_notional=Decimal(args.window_notional)
                 if args.window_notional is not None
                 else None,
+                joint_diagnostic=args.joint_diagnostic,
             )
         elif args.command == "reserve-final":
             output = reserve_final(

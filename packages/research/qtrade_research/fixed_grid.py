@@ -14,6 +14,7 @@ from qtrade_research.backtest import (
     ResearchSourceFormat,
     load_equity_history,
 )
+from qtrade_research.block_bootstrap import DRAWS, MINIMUM_FOLDS, grid_excess_test
 from qtrade_research.experiment import (
     CandleWindow,
     Trial,
@@ -26,6 +27,8 @@ from qtrade_research.experiment import (
     score,
 )
 from qtrade_research.experiment_spec import Candidate, CostScenario, ExperimentSpec
+
+MAX_JOINT_WORK = 12_000_000
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,7 @@ def compare_fixed_grid(
     scenario: str,
     *,
     window_notional: Decimal | None = None,
+    joint_diagnostic: bool = False,
 ) -> dict[str, object]:
     identity = digest(asdict(identify(sha256(raw).hexdigest(), instrument, source_format, spec)))
     if (
@@ -122,6 +126,7 @@ def compare_fixed_grid(
                 "quote_currency": "USD" if equity else "EUR",
                 "quantity_increment": quantum,
             }
+        diagnostic = {"joint_diagnostic": _joint_grid(results)} if joint_diagnostic else {}
         return {
             "schema_version": 1,
             "method": "fixed-grid-development-only-v1",
@@ -137,7 +142,35 @@ def compare_fixed_grid(
             ],
             "folds": entries,
             **sizing,
+            **diagnostic,
         }
+
+
+def _joint_grid(folds: list[FixedFold]) -> dict[str, object]:
+    count = len(folds)
+    settings = len(folds[0].trials)
+    result: dict[str, object] = {
+        "method": "joint-centered-moving-block-maximum-v1",
+        "fold_count": count,
+        "setting_count": settings,
+    }
+    differences: list[list[Decimal]] = []
+    for fold in folds:
+        returns = [
+            trial.metrics.net_return
+            for trial in (fold.benchmark, *fold.trials)
+            if trial.status == "completed" and trial.metrics is not None
+        ]
+        if len(returns) != settings + 1:
+            return {**result, "unavailable_reason": "incomplete_paired_grid"}
+        differences.append([value - returns[0] for value in returns[1:]])
+    if count < MINIMUM_FOLDS:
+        return {**result, "unavailable_reason": "insufficient_folds"}
+    if settings < 2:
+        return {**result, "unavailable_reason": "insufficient_settings"}
+    if DRAWS * count * settings > MAX_JOINT_WORK:
+        return {**result, "unavailable_reason": "joint_resample_budget_exceeded"}
+    return {**result, "unavailable_reason": None, **grid_excess_test(differences)}
 
 
 def _compound(trials: tuple[Trial, ...]) -> Decimal | None:

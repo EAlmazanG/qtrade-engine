@@ -37,3 +37,51 @@ def _interval(values: list[Decimal], length: int) -> BlockInterval:
         "lower_95": means[DRAWS // 40 - 1],
         "upper_95": means[DRAWS * 39 // 40 - 1],
     }
+
+
+def grid_excess_test(rows: list[list[Decimal]]) -> dict[str, object]:
+    fold_count = len(rows)
+    columns = tuple(zip(*rows, strict=True))
+    means = [sum(column) / fold_count for column in columns]
+    observed = max(means)
+    centered = [
+        tuple(value - mean for value in column) for column, mean in zip(columns, means, strict=True)
+    ]
+    return {
+        "best_mean_net_excess_return": observed,
+        "mean_net_excess_returns": means,
+        "resamples": DRAWS,
+        "seed": SEED,
+        "tests": [
+            {
+                "block_length": length,
+                "p_value": _joint_tail(centered, observed, length),
+            }
+            for length in BLOCK_LENGTHS
+        ],
+    }
+
+
+def _joint_tail(centered: list[tuple[Decimal, ...]], observed: Decimal, length: int) -> Decimal:
+    count = len(centered[0])
+    block_count, tail = divmod(count, length)
+    start_count = count - length + 1
+    block_sums = [
+        [sum(column[start : start + length]) for start in range(start_count)] for column in centered
+    ]
+    tails = [
+        [sum(column[start : start + tail]) for start in range(start_count)] for column in centered
+    ]
+    random = Random(SEED)
+    exceedances = 0
+    observed_sum = observed * count
+    for _ in range(DRAWS):
+        starts = [random.randrange(start_count) for _ in range(block_count)]
+        tail_start = random.randrange(start_count) if tail else None
+        maximum = max(
+            sum(block[start] for start in starts)
+            + (tail_block[tail_start] if tail_start is not None else 0)
+            for block, tail_block in zip(block_sums, tails, strict=True)
+        )
+        exceedances += int(maximum >= observed_sum)
+    return Decimal(exceedances + 1) / (DRAWS + 1)

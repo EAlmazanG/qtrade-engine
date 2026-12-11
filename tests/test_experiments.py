@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from qtrade_research.backtest import encode_json
+from qtrade_research.block_bootstrap import DRAWS, grid_excess_test
 from qtrade_research.evaluation_ledger import record_evaluation, reserve_final
 from qtrade_research.experiment import (
     ExperimentReport,
@@ -244,6 +245,27 @@ class ExperimentTest(TestCase):
         self.assertEqual(original.folds[0].trials, changed.folds[0].trials)
         self.assertEqual(original.folds[0].selected, changed.folds[0].selected)
         self.assertNotEqual(original.folds[0].validation, changed.folds[0].validation)
+
+    def test_joint_grid_bootstrap_preserves_shared_fold_dependence(self) -> None:
+        zero = Decimal(0)
+        winning = Decimal("0.02")
+        same = [[winning, winning] for _ in range(12)]
+        result = grid_excess_test(same)
+        self.assertEqual(result["mean_net_excess_returns"], [winning, winning])
+        self.assertEqual(
+            [row["p_value"] for row in result["tests"]], [Decimal(1) / (DRAWS + 1)] * 2
+        )
+        mixed = [[winning, -winning] for _ in range(6)] + [[-winning, winning] for _ in range(6)]
+        self.assertEqual(grid_excess_test(mixed)["best_mean_net_excess_return"], zero)
+        single = grid_excess_test([[row[0]] for row in mixed])
+        joint = grid_excess_test(mixed)
+        self.assertTrue(
+            all(
+                a["p_value"] > b["p_value"]
+                for a, b in zip(joint["tests"], single["tests"], strict=True)
+            )
+        )
+        self.assertEqual(grid_excess_test(mixed), joint)
 
     def test_fixed_grid_compares_all_settings_on_the_original_validation_windows(self) -> None:
         raw = DATA.read_bytes()
