@@ -204,3 +204,14 @@ The sample sits below the 10 bp full-spread assumption used in prior research. D
 ## Public OANDA foreign exchange history
 
 The LEAN repository's public hourly samples for EUR/USD and NZD/USD contain bid and ask bars from 1 January 2007 through the last close on 31 December 2018. The local profile verified 74,439 and 74,451 strictly ordered hours, respectively. Their median opening spreads were 1.02 and 3.19 bp. Both archives carried zero quote sizes throughout, so they do not establish displayed liquidity. The LEAN calendar snapshot classified 30,249 EUR/USD hours and 30,048 NZD/USD hours without observations as scheduled closures. During scheduled hours, 481 EUR/USD hours and 670 NZD/USD hours had no quote bar. All observed bars overlapped the regular schedule. These counts describe the selected calendar snapshot across the historical interval. Keep the samples and reports local. This verifies offline quote ingestion and does not qualify a live feed or an FX execution model. [Public OANDA hourly samples](https://github.com/QuantConnect/Lean/tree/master/Data/forex/oanda/hour) · [Local profile](../runbooks/local-development.md#profile-lean-foreign-exchange-quotes).
+
+## Intraday OANDA quote-side development study
+
+A long-or-cash range breakout compared the 10:00 UTC bar close with the previous two bid-bar highs. Four settings varied the required margin and same-day exit hour. Training used 2007–2012 only, and the selected setting was checked on 2013–2018. Both markets selected a 5 bp breakout and a 16:00 UTC exit. The study priced a buy at the next observed ask opening and a sale at the scheduled bid opening. It stressed each side by 1, 2 and 5 additional bp. The benchmark entered on every comparable date at the same times and notional. Positions closed within the day.
+
+| Market | Paired / scheduled dates | Strategy entries on paired dates | Strategy / benchmark at 1 bp per side | Strategy / benchmark at 5 bp per side |
+| --- | ---: | ---: | ---: | ---: |
+| EUR/USD | 929 / 937 | 55 | −0.66% / −17.35% | −2.82% / −42.99% |
+| NZD/USD | 928 / 939 | 84 | −2.27% / −22.89% | −5.49% / −46.79% |
+
+Reported returns compound the paired daily resets. Both strategies lost money at every cost level. NZD/USD also had an entry with no quote at its scheduled exit, which independently failed the data gate. Quote sizes were unavailable and the opening quote timestamp is only precise to the hour. The evidence supports development replay and screening. The protocol, study code and reports remain in ignored local research storage. The protocol SHA-256 is `c1e58b33c27aa6298b38624592b28f88b5645c0377a7bcbf2b999ce8098542e0`.
