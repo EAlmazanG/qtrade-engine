@@ -188,3 +188,15 @@ A long-or-cash rule entered after a six-hour drop of 2% or 3%, held for 12 or 24
 | SOL/EUR | 120 / 147 | −69.16% / −93.36% / +65.12% | −91.28% / −99.58% / −3.92% |
 
 Returns compound only paired validation folds. Missing training selections breached the requirement for complete pairing on every market. The filtered variant trailed buy and hold at all three cost levels and yielded no candidate. The protocol, study code and reports remain in ignored local research storage. The protocol SHA-256 is `87d8c2128b41de2450ac863ddb3bca3648ecadec9e56df9169422862b6b7ef75`.
+
+## Observed Kraken spread and displayed depth
+
+On 11 December 2026, Kraken's public recent-spread endpoint returned 250 quote updates per pair. The study calculated full spread relative to each midpoint and weighted each returned update equally. Three public order-book snapshots per pair supplied up to 25 levels per side. The estimates walked the displayed book on each side for a base quantity equivalent to EUR 500 or EUR 5,000 at the midpoint. All sampled books had sufficient displayed depth for both amounts. [Kraken recent spreads](https://docs.kraken.com/api-reference/market-data/get-recent-spreads) · [Kraken order book](https://docs.kraken.com/api-reference/market-data/get-order-book).
+
+| Market | Spread sample length | Median full spread | 95th percentile | Maximum full spread | Largest extra cost beyond best quote at EUR 5,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BTC/EUR | 11 s | 1.71 bp | 3.73 bp | 3.91 bp | 0.01 bp |
+| ETH/EUR | 7 s | 0.82 bp | 2.98 bp | 4.02 bp | 0.76 bp |
+| SOL/EUR | 338 s | 3.77 bp | 3.78 bp | 5.68 bp | 1.12 bp |
+
+The sample sits below the 10 bp full-spread assumption used in prior research. Displayed depth describes one source of slippage. These snapshots exclude delay, queue effects, changing liquidity and fees, and cover a short period on one day. Keep the historical assumptions and stress scenarios in place. The protocol, original captures and reproducible summary remain in ignored local research storage. The protocol SHA-256 is `4dc1b6a68e6c3e03fd0694131cbd9ffb71de8b3b95479d87d4c11b44c5462b33`.
