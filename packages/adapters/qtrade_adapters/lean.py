@@ -43,3 +43,28 @@ def parse_minute_trades(raw: bytes, symbol: str, session: Session) -> tuple[Obse
     ):
         raise ValueError("LEAN history requires every minute of the supplied regular session")
     return tuple(observations)
+
+
+def parse_minute_quote_openings(
+    raw: bytes, session: Session
+) -> dict[datetime, tuple[Decimal, Decimal]]:
+    midnight = datetime.combine(session.day, time(), tzinfo=MARKET_ZONE)
+    quotes = {}
+    previous = -1
+    for index, row in enumerate(csv.reader(raw.decode().splitlines(), strict=True), start=1):
+        try:
+            if len(row) != 11:
+                raise ValueError("Expected milliseconds, bid and ask OHLC, and quote sizes")
+            milliseconds = int(row[0])
+            if not previous < milliseconds < 86_400_000 or milliseconds % 60_000:
+                raise ValueError("Expected an ordered, minute-aligned time within the market date")
+            previous = milliseconds
+            stamp = (midnight + timedelta(milliseconds=milliseconds)).astimezone(UTC)
+            if session.opens_at <= stamp < session.closes_at:
+                bid, ask = int(row[1]), int(row[6])
+                if min(bid, ask) < 0:
+                    raise ValueError("Opening quotes cannot be negative")
+                quotes[stamp] = (Decimal(f"{bid}e-4"), Decimal(f"{ask}e-4"))
+        except ValueError as error:
+            raise ValueError(f"Invalid LEAN minute quote at row {index}: {error}") from error
+    return quotes

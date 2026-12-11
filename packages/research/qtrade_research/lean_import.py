@@ -14,8 +14,9 @@ from qtrade_adapters.lean import parse_minute_trades
 
 from qtrade_research.alpaca_evidence import Snapshot, write_snapshot
 from qtrade_research.backtest import encode_json
+from qtrade_research.bounded_zip import MAX_BUNDLE_BYTES, read_zip_member
 from qtrade_research.equity_series import write_series
-from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES, MEMBERS, read_zip_member
+from qtrade_research.equity_snapshot import MEMBERS
 
 
 def import_lean_session(raw: bytes, symbol: str, session: Session, imported_at: datetime) -> bytes:

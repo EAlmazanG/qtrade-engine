@@ -15,7 +15,8 @@ from qtrade_engine.equity_ledger import Dividend, Split
 from qtrade_engine.equity_replay import EquitySession
 
 from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
-from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES, load_equity_evidence, read_zip_member
+from qtrade_research.bounded_zip import MAX_BUNDLE_BYTES, read_zip_member
+from qtrade_research.equity_snapshot import load_equity_evidence
 
 MANIFEST = "series.json"
 MAX_MANIFEST_BYTES = 64 * 1024

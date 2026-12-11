@@ -166,6 +166,19 @@ The report checks the original archive and UTC hour order. It retains the feed i
 
 Pass `--calendar PATH` with a local copy of the LEAN market hours database to report gaps during expected sessions separately from scheduled closures. The check uses the instrument's schedule, falling back to the OANDA default when no specific entry exists. An hour is expected if any part of it intersects a regular market session. Calendar timestamps use the exchange's time zone, including daylight saving time. The report records both the calendar digest and entry. A calendar snapshot may differ from actual historical trading hours. [LEAN quote format](https://github.com/QuantConnect/Lean/blob/master/Data/forex/readme.md) · [LEAN market hours database](https://github.com/QuantConnect/Lean/blob/master/Data/market-hours/market-hours-database.json).
 
+### Compare LEAN trade and quote openings
+
+Use the paired trade and quote ZIPs for the same symbol and market date. Supply the verified regular session boundaries with UTC offsets.
+
+```sh
+python3 -m qtrade_research.lean_equity_execution_profile --instrument AAPL \
+  --trades var/market-data/20140605_trade.zip \
+  --quotes var/market-data/20140605_quote.zip \
+  --session-open 2014-06-05T09:30:00-04:00 --session-close 2014-06-05T16:00:00-04:00
+```
+
+The report matches minutes and lists missing, one-sided or crossed opening quotes. It measures full spread and the signed price difference from the trade opening to the ask for a buy and to the bid for a sell. Trade and quote openings within one minute can refer to different instants. Treat the results as descriptive price evidence for cost scenarios. [LEAN equity bar format](https://www.quantconnect.com/docs/v2/lean-engine/data-format/us-equity).
+
 ### Import LEAN equity history
 
 Use an authorized raw QuantConnect LEAN US equity minute trade ZIP for one symbol and market date. Supply the verified regular session boundaries with UTC offsets.

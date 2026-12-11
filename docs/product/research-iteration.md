@@ -215,3 +215,15 @@ A long-or-cash range breakout compared the 10:00 UTC bar close with the previous
 | NZD/USD | 928 / 939 | 84 | −2.27% / −22.89% | −5.49% / −46.79% |
 
 Reported returns compound the paired daily resets. Both strategies lost money at every cost level. NZD/USD also had an entry with no quote at its scheduled exit, which independently failed the data gate. Quote sizes were unavailable and the opening quote timestamp is only precise to the hour. The evidence supports development replay and screening. The protocol, study code and reports remain in ignored local research storage. The protocol SHA-256 is `c1e58b33c27aa6298b38624592b28f88b5645c0377a7bcbf2b999ce8098542e0`.
+
+## US equity trade and quote opening comparison
+
+Three public LEAN sessions supplied 390 paired trade and quote openings each. All opening quotes were two-sided and non-crossed. One-minute alignment preserves the common clock bucket while leaving the first trade and first quote timestamps unresolved.
+
+| Session | Median full spread | 95th-percentile spread | Trade opening outside the paired quote |
+| --- | ---: | ---: | ---: |
+| AAPL, 5 June 2014 | 1.71 bp | 3.40 bp | 12 of 390 |
+| AAPL, 9 June 2014 | 1.07 bp | 2.18 bp | 7 of 390 |
+| SPY, 3 August 2023 | 0.22 bp | 0.22 bp | 165 of 390 |
+
+The sample measures the difference between archive representations. Actual next-open execution requires time-aligned quotes, order size and trade or broker evidence. The comparison leaves the existing cost and execution model unchanged. [LEAN equity bar format](https://www.quantconnect.com/docs/v2/lean-engine/data-format/us-equity) · [Local comparison](../runbooks/local-development.md#compare-lean-trade-and-quote-openings).

@@ -10,8 +10,9 @@ from qtrade_adapters.equities import MINUTE, validate_symbols
 from qtrade_engine.equity_replay import EquitySession
 
 from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider, read_snapshot
+from qtrade_research.bounded_zip import MAX_BUNDLE_BYTES as MAX_BUNDLE_BYTES
+from qtrade_research.bounded_zip import read_zip_member as read_zip_member
 
-MAX_BUNDLE_BYTES = 16 * 1024 * 1024
 MEMBERS = {"manifest.json": 64 * 1024, "bars.parquet": MAX_BUNDLE_BYTES}
 
 
@@ -69,14 +70,3 @@ def load_equity_evidence(
     ):
         raise ValueError("Equity replay requires complete minute coverage for the regular session")
     return EquitySession(session.day, candles), snapshot.provider, snapshot.feed
-
-
-def read_zip_member(archive: ZipFile, name: str, limit: int) -> bytes:
-    entry = archive.getinfo(name)
-    if entry.file_size > limit or entry.flag_bits & 1:
-        raise ValueError("The session bundle contains an oversized or encrypted entry")
-    with archive.open(entry) as member:
-        content = member.read(limit + 1)
-    if len(content) != entry.file_size or len(content) > limit:
-        raise ValueError("The session archive entry size is invalid")
-    return content
