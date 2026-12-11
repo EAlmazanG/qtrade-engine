@@ -4,6 +4,7 @@ from decimal import Context, Decimal, DecimalException, localcontext
 from qtrade_engine.moving_average import MAX_AVERAGE_PERIOD, MovingAverage
 
 from qtrade_research.backtest import Parameters, validate_parameters
+from qtrade_research.block_bootstrap import MINIMUM_FOLDS
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,11 @@ class AggregateRules(Rules):
     validation_minimum_excess_folds: int
     final_minimum_bars: int
     final_minimum_fills: int
+
+
+@dataclass(frozen=True)
+class UncertaintyRules(AggregateRules):
+    validation_minimum_excess_lower_95: Decimal
 
 
 @dataclass(frozen=True)
@@ -153,21 +159,33 @@ def parse_rules(value: object) -> Rules:
         "final_minimum_bars",
         "final_minimum_fills",
     }
-    extended = isinstance(value, dict) and bool(value.keys() & aggregate)
-    rules = _fields(value, basic | aggregate if extended else basic)
+    lower_bound = "validation_minimum_excess_lower_95"
+    uncertainty = isinstance(value, dict) and lower_bound in value
+    extended = isinstance(value, dict) and bool(value.keys() & (aggregate | {lower_bound}))
+    expected = basic | aggregate if extended else basic
+    rules = _fields(value, expected | {lower_bound} if uncertainty else expected)
     fills = _integer(rules["minimum_fills"], "minimum_fills", 1)
     drawdown = _decimal(rules["maximum_drawdown"], "maximum_drawdown", Decimal(0), Decimal(1))
     if not extended:
         return Rules(fills, drawdown)
-    return AggregateRules(
+    aggregate_values = (
         fills,
         drawdown,
-        _integer(rules["validation_minimum_folds"], "validation_minimum_folds", 2),
+        _integer(
+            rules["validation_minimum_folds"],
+            "validation_minimum_folds",
+            MINIMUM_FOLDS if uncertainty else 2,
+        ),
         _integer(rules["validation_minimum_fills"], "validation_minimum_fills", 1),
         _integer(rules["validation_minimum_excess_folds"], "validation_minimum_excess_folds", 1),
         _integer(rules["final_minimum_bars"], "final_minimum_bars", 2),
         _integer(rules["final_minimum_fills"], "final_minimum_fills", 1),
     )
+    if uncertainty:
+        return UncertaintyRules(
+            *aggregate_values, _decimal(rules[lower_bound], lower_bound, Decimal(0))
+        )
+    return AggregateRules(*aggregate_values)
 
 
 def _fields(value: object, expected: set[str]) -> dict[str, object]:

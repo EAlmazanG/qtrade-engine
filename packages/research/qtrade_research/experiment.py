@@ -23,6 +23,7 @@ from qtrade_research.backtest import (
     load_equity_history,
     validate_cost_source,
 )
+from qtrade_research.block_bootstrap import paired_intervals
 from qtrade_research.experiment_metrics import BuyAndHold, Metrics, summarize
 from qtrade_research.experiment_spec import (
     AggregateRules,
@@ -31,6 +32,7 @@ from qtrade_research.experiment_spec import (
     ExperimentSpec,
     MovingAverageExperimentSpec,
     Rules,
+    UncertaintyRules,
     WindowPlan,
 )
 
@@ -39,6 +41,7 @@ MOVING_PROTOCOL = "hourly-moving-average-walk-forward-v1"
 EQUITY_PROTOCOL = "equity-minute-walk-forward-v1"
 EQUITY_MOVING_PROTOCOL = "equity-minute-moving-average-walk-forward-v1"
 AGGREGATE_SUFFIX = "-aggregate-v1"
+UNCERTAINTY_SUFFIX = "-aggregate-uncertainty-v1"
 
 
 @dataclass(frozen=True)
@@ -156,11 +159,15 @@ def protocol_version(equity: bool, moving: bool, rules: Rules | None = None) -> 
         protocol = EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
     else:
         protocol = MOVING_PROTOCOL if moving else PROTOCOL
+    if isinstance(rules, UncertaintyRules):
+        return protocol + UNCERTAINTY_SUFFIX
     return protocol + AGGREGATE_SUFFIX if isinstance(rules, AggregateRules) else protocol
 
 
 def base_protocol(value: object) -> str | None:
-    return value.removesuffix(AGGREGATE_SUFFIX) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    return value.removesuffix(UNCERTAINTY_SUFFIX).removesuffix(AGGREGATE_SUFFIX)
 
 
 def _fold_starts(count: int, plan: WindowPlan) -> range:
@@ -518,6 +525,7 @@ def _aggregate_validation(
     for index, name in enumerate(scenarios):
         strategy_return = benchmark_return = Decimal(1)
         fills = excess_folds = 0
+        differences: list[Decimal] = []
         for fold in reports:
             if len(fold.validation) != len(scenarios) or fold.validation[index].scenario != name:
                 return base_strategy, base_benchmark, None
@@ -535,6 +543,8 @@ def _aggregate_validation(
             )
             fills += strategy.fills
             excess_folds += int(strategy.net_return > benchmark.net_return)
+            if isinstance(rules, UncertaintyRules):
+                differences.append(strategy.net_return - benchmark.net_return)
             strategy_return *= 1 + strategy.net_return
             benchmark_return *= 1 + benchmark.net_return
         if index == 0:
@@ -544,6 +554,11 @@ def _aggregate_validation(
             and excess_folds >= rules.validation_minimum_excess_folds
             and strategy_return > max(benchmark_return, Decimal(1))
         )
+        if eligible and isinstance(rules, UncertaintyRules):
+            eligible = all(
+                interval["lower_95"] > rules.validation_minimum_excess_lower_95
+                for interval in paired_intervals(differences)
+            )
     last = reports[-1]
     proposed = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
     return base_strategy, base_benchmark, proposed if eligible else None

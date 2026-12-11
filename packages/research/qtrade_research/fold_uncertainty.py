@@ -1,12 +1,7 @@
 from decimal import Context, Decimal, localcontext
-from random import Random
 
+from qtrade_research.block_bootstrap import DRAWS, MINIMUM_FOLDS, SEED, paired_intervals
 from qtrade_research.experiment import digest
-
-DRAWS = 4_000
-SEED = 1
-BLOCK_LENGTHS = (2, 3)
-MINIMUM_FOLDS = 12
 
 
 def diagnose_folds(report: object, scenario: str) -> dict[str, object]:
@@ -69,9 +64,7 @@ def diagnose_folds(report: object, scenario: str) -> dict[str, object]:
             "interval_unavailable_reason": reason,
             "resamples": DRAWS,
             "seed": SEED,
-            "intervals": [_interval(differences, length) for length in BLOCK_LENGTHS]
-            if reason is None
-            else [],
+            "intervals": paired_intervals(differences) if reason is None else [],
         }
 
 
@@ -105,24 +98,3 @@ def _net_return(trial: dict[str, object]) -> Decimal:
         if result.is_finite() and result >= -1:
             return result
     raise ValueError("Expected a finite net return in each completed trial")
-
-
-def _interval(values: list[Decimal], length: int) -> dict[str, object]:
-    whole_blocks, tail = divmod(len(values), length)
-    starts = range(len(values) - length + 1)
-    zero = Decimal(0)
-    sums = [sum(values[start : start + length], zero) for start in starts]
-    tail_sums = [sum(values[start : start + tail], zero) for start in starts]
-    random = Random(SEED)
-    means = []
-    for _ in range(DRAWS):
-        total = sum((random.choice(sums) for _ in range(whole_blocks)), zero)
-        if tail:
-            total += random.choice(tail_sums)
-        means.append(total / len(values))
-    means.sort()
-    return {
-        "block_length": length,
-        "lower_95": means[DRAWS // 40 - 1],
-        "upper_95": means[DRAWS * 39 // 40 - 1],
-    }

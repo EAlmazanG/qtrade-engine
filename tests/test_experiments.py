@@ -36,6 +36,54 @@ class ExperimentTest(TestCase):
             raw, "BTC/EUR", "kraken-ohlcvt", parse_experiment(json.loads(CONFIG.read_bytes()))
         )
 
+    def test_uncertainty_gate_rejects_unstable_excess_under_cost_stress(self) -> None:
+        config = json.loads(CONFIG.read_bytes())
+        config["rules"].update(
+            validation_minimum_folds=12,
+            validation_minimum_fills=4,
+            validation_minimum_excess_folds=3,
+            final_minimum_bars=6,
+            final_minimum_fills=2,
+        )
+        aggregate = parse_experiment(config)
+        config["rules"]["validation_minimum_excess_lower_95"] = "0"
+        gated = parse_experiment(config)
+        original = self.run_model()
+        template = original.folds[0]
+
+        def folds(stressed_returns):
+            reports = []
+            for stressed in stressed_returns:
+                comparisons = []
+                for comparison, net in zip(
+                    template.validation, (Decimal("0.02"), stressed), strict=True
+                ):
+                    strategy, benchmark = comparison.strategy, comparison.benchmark
+                    assert strategy.metrics and benchmark.metrics
+                    comparisons.append(
+                        replace(
+                            comparison,
+                            strategy=replace(
+                                strategy, metrics=replace(strategy.metrics, net_return=net)
+                            ),
+                            benchmark=replace(
+                                benchmark, metrics=replace(benchmark.metrics, net_return=Decimal(0))
+                            ),
+                        )
+                    )
+                reports.append(replace(template, validation=tuple(comparisons)))
+            return reports
+
+        stable = folds([Decimal("0.02")] * 12)
+        unstable = folds([Decimal("0.02")] * 8 + [Decimal("-0.02")] * 4)
+        self.assertEqual(_aggregate(stable, gated)[2], Decimal(100))
+        self.assertEqual(_aggregate(unstable, aggregate)[2], Decimal(100))
+        self.assertIsNone(_aggregate(unstable, gated)[2])
+        self.assertIsNone(_aggregate(stable[:-1], gated)[2])
+        config["rules"]["validation_minimum_folds"] = 11
+        with self.assertRaisesRegex(ValueError, "validation_minimum_folds"):
+            parse_experiment(config)
+
     def test_selection_returns_benchmark_and_attempts_are_reproducible(self) -> None:
         report = self.run_model()
         self.assertEqual(report, self.run_model())
