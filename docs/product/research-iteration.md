@@ -44,6 +44,8 @@ In local staging, the public BTC/EUR close at 13:00 UTC on 30 November 2026 prod
 
 The local recovery drill cut the runner's network and observed stale feed followed by ready state. Both SQLite ledgers restored and reconciled on isolated volumes. A second release remained reachable through the same portal container after the gateway changed IP. Rolling back to the first release preserved the confirmed commands and fills. Chrome verified auditor and operator views. One idle-stage sample showed about 18 MiB for the runner, 22 MiB for the API and 3 MiB for the web gateway.
 
+On 11 December 2026, local staging repeated both workflows after the zero-trade-hour guard. The public Kraken check observed a fresh quote, reported stale data after the feed network was disconnected and recovered a newer quote after reconnection. The simulated account stayed paused and recorded zero fills. The separate deterministic check verified gateway roles, reconciliation after a process crash, the exact ledger, release rollback and restoration of both databases. [Staging procedure](../runbooks/docker-deployment.md#reproduce-a-local-staging-check).
+
 Local staging uses an independent portal fixture and disposable authorization. A deployment to an actual VPS and a live LifeHub link require the corresponding staging setup. This iteration uses the deterministic simulated venue. Exchange-side order handling belongs to the real pilot.
 
 ## Current delivery · local research and supervised paper
