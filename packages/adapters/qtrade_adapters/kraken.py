@@ -104,6 +104,19 @@ def _rest_rows(raw: bytes, pair_keys: tuple[str, ...]) -> list[object]:
     return list(rows)
 
 
+def closed_rest_history(raw: bytes, instrument: str) -> tuple[tuple[Candle, int], ...]:
+    dataset = load_hourly(raw, instrument, "kraken-ohlc-rest")
+    rows = _rest_rows(raw, PAIR_KEYS[instrument])
+    observations = []
+    for candle, row in zip(dataset.candles, rows[:-1], strict=True):
+        assert isinstance(row, list)
+        count = _integer(row[-1])
+        if count == 0 or candle.volume == 0:
+            raise ValueError(f"No observed trades at {candle.opened_at.isoformat()}")
+        observations.append((candle, count))
+    return tuple(observations)
+
+
 def _candle(row: object, source_format: SourceFormat) -> Candle:
     rest = source_format == "kraken-ohlc-rest"
     if not isinstance(row, list) or len(row) != (8 if rest else 7):

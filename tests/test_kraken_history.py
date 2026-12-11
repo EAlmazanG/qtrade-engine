@@ -14,6 +14,7 @@ from qtrade_adapters.kraken import load_hourly
 from qtrade_research.experiment_batch import run_prepared_batch
 from qtrade_research.experiment_spec import Budget, parse_experiment
 from qtrade_research.kraken_history import partition_history
+from qtrade_research.kraken_rolling import merge_snapshots
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -26,7 +27,35 @@ def _rows(*offsets: int) -> bytes:
     ).encode()
 
 
+def _rest_snapshot(*offsets: int, count: int = 2, price: str = "100") -> bytes:
+    rows = [
+        [int((START + offset * HOUR).timestamp()), price, "105", "95", "101", "100", "12", count]
+        for offset in offsets
+    ]
+    return json.dumps({"error": [], "result": {"XXBTZEUR": rows, "last": rows[-1][0]}}).encode()
+
+
 class KrakenHistoryTest(TestCase):
+    def test_rest_extension_preserves_exact_overlap_and_excludes_current_bar(self) -> None:
+        first = _rest_snapshot(0, 1, 2)
+        second = _rest_snapshot(1, 2, 3)
+        merged, manifest = merge_snapshots([first, second], "BTC/EUR")
+        self.assertEqual(merge_snapshots([second, first], "BTC/EUR"), (merged, manifest))
+        self.assertEqual(manifest["bar_count"], 3)
+        self.assertEqual(manifest["repeated_closed_rows"], 1)
+        self.assertEqual(manifest["last_closed_at"], START + 3 * HOUR)
+        with ZipFile(BytesIO(merged)) as archive:
+            rows = archive.read("XBTEUR_60.csv")
+            self.assertEqual(sha256(rows).hexdigest(), manifest["sha256"])
+            self.assertEqual([row.split(b",")[-1] for row in rows.splitlines()], [b"2"] * 3)
+            self.assertEqual(len(load_hourly(rows, "BTC/EUR", "kraken-ohlcvt").candles), 3)
+        with self.assertRaisesRegex(ValueError, "OHLCVT conflict"):
+            merge_snapshots([first, _rest_snapshot(1, 2, 3, count=3)], "BTC/EUR")
+        with self.assertRaisesRegex(ValueError, "shared closed hour"):
+            merge_snapshots([first, _rest_snapshot(2, 3, 4)], "BTC/EUR")
+        with self.assertRaisesRegex(ValueError, "No observed trades"):
+            merge_snapshots([first, _rest_snapshot(1, 2, 3, count=0)], "BTC/EUR")
+
     def test_batch_checks_total_budget_and_resets_at_each_segment(self) -> None:
         interval = BytesIO()
         raw = _rows(*range(30), 32, 33, *range(36, 66))

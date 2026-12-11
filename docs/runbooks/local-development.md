@@ -54,6 +54,19 @@ The backtest catalog also includes **Moving average crossover**. Select it in th
 
 For a Kraken hourly archive, pass `--source-format kraken-ohlcvt` and the headerless CSV for the chosen pair. The archive's filename and provenance establish pair and interval because the rows carry neither field. The adapter rejects unexpected gaps in the continuous hourly sequence. REST input includes a current candle that the adapter excludes. [Kraken archive format](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) · [REST behavior](https://docs.kraken.com/api-reference/market-data/get-ohlc-data).
 
+### Extend a rolling Kraken history
+
+Save repeated public Kraken hourly OHLC responses as immutable JSON files. Merge overlapping snapshots for the same instrument before the older hours roll out of the endpoint.
+
+```sh
+python3 -m qtrade_research.kraken_rolling --instrument BTC/EUR \
+  --snapshot var/market-data/kraken-initial.json \
+  --snapshot var/market-data/kraken-update.json \
+  --output var/market-data/kraken-development-history.zip
+```
+
+The merge excludes the current candle in each response and requires at least one exactly matching closed hour when extending the series. It checks OHLC, volume and trade count, and rejects gaps, conflicting evidence and zero-trade hours. The ZIP contains the hourly CSV and a manifest with the source digests and time bounds. Retain the original responses, then extract the CSV to replay it using `kraken-ohlcvt` or to prepare comparable histories. This export uses the archive row format and preserves REST provenance. [Kraken REST OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data).
+
 ### Prepare comparable Kraken histories
 
 Extract the official hourly CSV for each pair and supply an explicit development interval. This command groups the hours shared by the supplied pairs into continuous segments. It retains coverage and checksums for the sources and exported segments. Short segments remain listed in the manifest, with no files. The end timestamp is exclusive.
