@@ -162,7 +162,9 @@ python3 -m qtrade_research.lean_forex_profile \
   --instrument EUR/USD --data var/market-data/eurusd.zip
 ```
 
-The report checks the original archive and UTC hour order. It retains the feed identity and reports gaps, positive quote sizes and opening spreads. Gap totals count calendar hours, including scheduled closures. A quote bar has separate bid and ask prices and sizes. These reports do not measure fills, traded volume, calendar completeness or financing. [LEAN quote format](https://github.com/QuantConnect/Lean/blob/master/Data/forex/readme.md).
+The report checks the original archive and UTC hour order. It retains the feed identity and reports gaps, positive quote sizes and opening spreads. A quote bar has separate bid and ask prices and sizes.
+
+Pass `--calendar PATH` with a local copy of the LEAN market hours database to report gaps during expected sessions separately from scheduled closures. The check uses the instrument's schedule, falling back to the OANDA default when no specific entry exists. An hour is expected if any part of it intersects a regular market session. Calendar timestamps use the exchange's time zone, including daylight saving time. The report records both the calendar digest and entry. A calendar snapshot may differ from actual historical trading hours. [LEAN quote format](https://github.com/QuantConnect/Lean/blob/master/Data/forex/readme.md) · [LEAN market hours database](https://github.com/QuantConnect/Lean/blob/master/Data/market-hours/market-hours-database.json).
 
 ### Import LEAN equity history
 
