@@ -153,6 +153,17 @@ uv run --project apps/research-api --locked python -m qtrade_research \
 
 In the workbench, choose **US equity series ZIP** and upload the same file. The archive accepts up to 252 sessions subject to the 16 MiB upload limit. It must contain every declared session and use one provider and feed. Verify the calendar and corporate actions against their references before packing. Provide empty action lists only when the reference confirms there were no applicable events. Positions and pending signals carry into the next declared market session. Splits and dividend entitlements are applied before opening fills. A dividend on a split date uses the post-split share count.
 
+### Profile LEAN foreign exchange quotes
+
+Pass an authorized LEAN hourly OANDA quote ZIP to inspect bid and ask coverage without trading credentials.
+
+```sh
+python3 -m qtrade_research.lean_forex_profile \
+  --instrument EUR/USD --data var/market-data/eurusd.zip
+```
+
+The report checks the original archive and UTC hour order. It retains the feed identity and reports gaps, positive quote sizes and opening spreads. Gap totals count calendar hours, including scheduled closures. A quote bar has separate bid and ask prices and sizes. These reports do not measure fills, traded volume, calendar completeness or financing. [LEAN quote format](https://github.com/QuantConnect/Lean/blob/master/Data/forex/readme.md).
+
 ### Import LEAN equity history
 
 Use an authorized raw QuantConnect LEAN US equity minute trade ZIP for one symbol and market date. Supply the verified regular session boundaries with UTC offsets.

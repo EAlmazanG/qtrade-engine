@@ -200,3 +200,7 @@ On 11 December 2026, Kraken's public recent-spread endpoint returned 250 quote u
 | SOL/EUR | 338 s | 3.77 bp | 3.78 bp | 5.68 bp | 1.12 bp |
 
 The sample sits below the 10 bp full-spread assumption used in prior research. Displayed depth describes one source of slippage. These snapshots exclude delay, queue effects, changing liquidity and fees, and cover a short period on one day. Keep the historical assumptions and stress scenarios in place. The protocol, original captures and reproducible summary remain in ignored local research storage. The protocol SHA-256 is `4dc1b6a68e6c3e03fd0694131cbd9ffb71de8b3b95479d87d4c11b44c5462b33`.
+
+## Public OANDA foreign exchange history
+
+The LEAN repository's public hourly samples for EUR/USD and NZD/USD contain bid and ask bars from 1 January 2007 through the last close on 31 December 2018. The local profile verified 74,439 and 74,451 strictly ordered hours, respectively. Their median opening spreads were 1.02 and 3.19 bp. Both archives carried zero quote sizes throughout, so they do not establish displayed liquidity. Calendar coverage needs the instrument's trading schedule before gaps can be classified. Keep the samples and reports local. This verifies offline quote ingestion and does not qualify a live feed or an FX execution model. [Public OANDA hourly samples](https://github.com/QuantConnect/Lean/tree/master/Data/forex/oanda/hour) · [Local profile](../runbooks/local-development.md#profile-lean-foreign-exchange-quotes).
