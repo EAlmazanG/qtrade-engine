@@ -393,6 +393,26 @@ class PaperRunnerTest(TestCase):
         with self.assertRaisesRegex(ValueError, "current UTC hour"):
             decode_snapshot(raw, "BTC/EUR", now + HOUR)
 
+    def test_empty_kraken_hours_block_quoted_orders_and_reset_warmup(self) -> None:
+        now = self.quote(0).observed_at
+        epoch = int(now.timestamp())
+        rows = [
+            [epoch - hours * 3600, "100", "100", "100", "100", "100", "1", 1]
+            for hours in (3, 2, 1, 0)
+        ]
+        payload = {"error": [], "result": {"last": epoch, "XXBTZEUR": rows}}
+        for index in (-1, -2):
+            rows[index][-2:] = ["0", 0]
+            with self.assertRaisesRegex(ValueError, "needs observed trades"):
+                decode_snapshot(json.dumps(payload).encode(), "BTC/EUR", now)
+            rows[index][-2:] = ["1", 1]
+
+        rows[-3][-2:] = ["0", 0]
+        recovered = decode_snapshot(json.dumps(payload).encode(), "BTC/EUR", now)
+        self.assertEqual(recovered.history, (recovered.closed,))
+        self.assertEqual(recovered.closed.closed_at, now)
+        self.assertEqual(recovered.opening, Decimal("100"))
+
     def test_feed_requests_capacity_without_committing_the_open_bar(self) -> None:
         now = self.quote(0).observed_at
         epoch = int(now.timestamp())
