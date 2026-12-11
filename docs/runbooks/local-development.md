@@ -232,6 +232,18 @@ sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
 
 Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. The ledger records one final attempt per candidate and source experiment, including rejection. An exact retry returns the existing receipt. Reserve a new interval and run a new development experiment for a retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
 
+Reserve exact bounds before opening or selecting the held-out file. From the operator's environment, use the same receipt ledger the isolated evaluator will mount. The end is the last close, and the bounds include warm-up bars. The reservation command reads the candidate and ledger.
+
+```sh
+python3 -m qtrade_research.experiments reserve-final \
+  --candidate var/experiments/frozen-candidate.json \
+  --ledger /operator/private/receipts/evaluations.sqlite3 \
+  --source-format kraken-ohlcvt \
+  --start 2026-12-01T00:00:00Z --end 2027-01-01T00:00:00Z
+```
+
+The ledger keeps the first reservation, blocks other candidates from consuming the interval for that instrument, and requires the exact candidate, format and bounds when recording the receipt. An identical reservation returns the same ID. Migrate earlier receipt ledgers by continuing to use the same file. Past receipts remain readable.
+
 For equities, add `--research-data PATH` to `freeze` with the original development ZIP. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation.
 
 ### Review a completed paper period

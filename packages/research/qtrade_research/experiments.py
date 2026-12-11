@@ -3,12 +3,13 @@ import json
 import sqlite3
 import sys
 from dataclasses import asdict
+from datetime import datetime
 from decimal import Decimal, DecimalException
 from pathlib import Path
 
 from qtrade_research.__main__ import BacktestArguments
 from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
-from qtrade_research.evaluation_ledger import record_evaluation
+from qtrade_research.evaluation_ledger import record_evaluation, reserve_final
 from qtrade_research.experiment import run_experiment
 from qtrade_research.experiment_batch import run_prepared_batch
 from qtrade_research.experiment_client import queue_request
@@ -44,10 +45,15 @@ def main() -> int:
     diagnose.add_argument("--report", type=Path, required=True)
     diagnose.add_argument("--scenario", default="base")
     evaluate = commands.add_parser("evaluate", help="Run a fixed candidate on the final sample")
-    evaluate.add_argument("--candidate", type=Path, required=True)
-    evaluate.add_argument("--ledger", type=Path, required=True)
+    reserve = commands.add_parser("reserve-final", help="Reserve exact final sample bounds")
+    reserve.add_argument("--start", required=True)
+    reserve.add_argument("--end", required=True)
+    for command in (reserve, evaluate):
+        command.add_argument("--candidate", type=Path, required=True)
+        command.add_argument("--ledger", type=Path, required=True)
     for command in (batch, sensitivity, evaluate):
         command.add_argument("--data", type=Path, required=True)
+    for command in (batch, sensitivity, evaluate, reserve):
         command.add_argument(
             "--source-format",
             choices=("kraken-ohlcvt", "kraken-ohlc-rest", EQUITY_FORMAT, EQUITY_SERIES_FORMAT),
@@ -100,6 +106,14 @@ def main() -> int:
                 window_notional=Decimal(args.window_notional)
                 if args.window_notional is not None
                 else None,
+            )
+        elif args.command == "reserve-final":
+            output = reserve_final(
+                args.ledger,
+                json.loads(args.candidate.read_bytes()),
+                args.source_format,
+                datetime.fromisoformat(args.start),
+                datetime.fromisoformat(args.end),
             )
         elif args.command == "evaluate":
             output = evaluate_final(

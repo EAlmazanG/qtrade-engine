@@ -2,7 +2,7 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict, replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from qtrade_research.backtest import encode_json
-from qtrade_research.evaluation_ledger import record_evaluation
+from qtrade_research.evaluation_ledger import record_evaluation, reserve_final
 from qtrade_research.experiment import (
     ExperimentReport,
     _aggregate,
@@ -355,6 +355,60 @@ class ExperimentTest(TestCase):
                 with self.assertRaisesRegex(ValueError, "already has a final evaluation"):
                     record_evaluation(ledger, another)
             self.assertEqual(receipt, record_evaluation(ledger, rejected))
+
+    def test_final_reservation_is_immutable_and_binds_the_receipt(self) -> None:
+        candidate = freeze_candidate(json.loads(encode_json(asdict(self.run_model()))))
+        raw = HOLDOUT.read_bytes()
+        times = [int(row.split(b",", 1)[0]) for row in raw.splitlines()]
+        start = datetime.fromtimestamp(times[0], UTC)
+        end = datetime.fromtimestamp(times[-1], UTC) + timedelta(hours=1)
+        second = json.loads(encode_json(candidate))
+        second["candidate"]["source_experiment_id"] = "0" * 64
+        second["candidate_id"] = digest(second["candidate"])
+        with TemporaryDirectory() as scratch:
+            ledger = Path(scratch) / "private.sqlite3"
+            frozen = Path(scratch) / "frozen.json"
+            frozen.write_text(encode_json(candidate))
+            command = [
+                sys.executable,
+                "-m",
+                "qtrade_research.experiments",
+                "reserve-final",
+                "--candidate",
+                str(frozen),
+                "--ledger",
+                str(ledger),
+                "--source-format",
+                "kraken-ohlcvt",
+                "--start",
+                start.isoformat(),
+                "--end",
+                end.isoformat(),
+            ]
+            reserved = json.loads(subprocess.check_output(command))
+            self.assertEqual(
+                reserve_final(ledger, candidate, "kraken-ohlcvt", start, end), reserved
+            )
+            with self.assertRaisesRegex(ValueError, "already has a reservation"):
+                reserve_final(ledger, candidate, "kraken-ohlcvt", start, end + timedelta(hours=1))
+            with self.assertRaisesRegex(ValueError, "existing final reservation"):
+                reserve_final(ledger, second, "kraken-ohlcvt", start, end)
+            with self.assertRaisesRegex(ValueError, "reserved candidate, format and interval"):
+                record_evaluation(ledger, evaluate_final(raw, "kraken-ohlcvt", second))
+            truncated = b"\n".join(raw.splitlines()[:-1])
+            with self.assertRaisesRegex(ValueError, "reserved candidate, format and interval"):
+                record_evaluation(ledger, evaluate_final(truncated, "kraken-ohlcvt", candidate))
+            matching = evaluate_final(raw, "kraken-ohlcvt", candidate)
+            result = json.loads(record_evaluation(ledger, matching))
+            self.assertEqual(result["reservation_id"], reserved["reservation_id"])
+            self.assertTrue(result["accepted"])
+            self.assertEqual(json.loads(record_evaluation(ledger, matching)), result)
+            self.assertEqual(
+                prepare(candidate, ledger, result["evaluation_id"], Decimal(300), Decimal(100))[
+                    "research_evidence"
+                ]["evaluation_id"],
+                result["evaluation_id"],
+            )
 
     def test_cli_batch_is_byte_reproducible(self) -> None:
         command = [
