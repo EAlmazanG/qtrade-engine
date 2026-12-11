@@ -220,17 +220,13 @@ In a completed experiment, open **Return uncertainty**, select a cost scenario a
 
 ### Operator-only final validation
 
-Freeze a proposal from a trusted completed report. Keep the real final sample and receipt directory under the operator's account outside the research volume, repository and agent sandbox.
+Verify an agent-produced proposal against the original development data and configuration before freezing it. Keep the real final sample and receipt directory under the operator's account outside the research volume, repository and agent sandbox.
 
 ```sh
 python3 -m qtrade_research.experiments freeze \
-  --report var/experiments/report.json > var/experiments/frozen-candidate.json
-sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
-  var/experiments/frozen-candidate.json /operator/private/final.csv \
-  kraken-ohlcvt /operator/private/receipts
+  --report var/experiments/report.json --research-data var/experiments/development.csv \
+  --research-config var/experiments/config.json > var/experiments/frozen-candidate.json
 ```
-
-Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. The ledger records one final attempt per candidate and source experiment, including rejection. An exact retry returns the existing receipt. Reserve a new interval and run a new development experiment for a retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
 
 Reserve exact bounds before opening or selecting the held-out file. From the operator's environment, use the same receipt ledger the isolated evaluator will mount. The end is the last close, and the bounds include warm-up bars. The reservation command reads the candidate and ledger.
 
@@ -244,7 +240,15 @@ python3 -m qtrade_research.experiments reserve-final \
 
 The ledger keeps the first reservation, blocks other candidates from consuming the interval for that instrument, and requires the exact candidate, format and bounds when recording the receipt. An identical reservation returns the same ID. Migrate earlier receipt ledgers by continuing to use the same file. Past receipts remain readable.
 
-For equities, add `--research-data PATH` to `freeze` with the original development ZIP. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation.
+```sh
+sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
+  var/experiments/frozen-candidate.json /operator/private/final.csv \
+  kraken-ohlcvt /operator/private/receipts
+```
+
+Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. The ledger records one final attempt per candidate and source experiment, including rejection. An exact retry returns the existing receipt. Reserve a new interval and run a new development experiment for a retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
+
+For equities, pass the original development ZIP as `--research-data`. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation. For a trusted existing report, `freeze` can still read the report and its required source metadata without repeating the development replay.
 
 ### Review a completed paper period
 

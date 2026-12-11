@@ -356,6 +356,29 @@ class ExperimentTest(TestCase):
                     record_evaluation(ledger, another)
             self.assertEqual(receipt, record_evaluation(ledger, rejected))
 
+    def test_freeze_can_verify_proposal_and_cutoff_from_original_replay(self) -> None:
+        report = json.loads(encode_json(asdict(self.run_model())))
+        config = parse_experiment(json.loads(CONFIG.read_bytes()))
+        data = DATA.read_bytes()
+        expected = freeze_candidate(report)
+        self.assertEqual(
+            freeze_candidate(report, research_data=data, research_spec=config), expected
+        )
+        with self.assertRaisesRegex(ValueError, "original development data"):
+            freeze_candidate(report, research_data=HOLDOUT.read_bytes(), research_spec=config)
+        changed = json.loads(CONFIG.read_bytes())
+        changed["budget"]["max_replays"] += 1
+        with self.assertRaisesRegex(ValueError, "configuration does not match"):
+            freeze_candidate(report, research_data=data, research_spec=parse_experiment(changed))
+        with self.assertRaisesRegex(ValueError, "did not qualify"):
+            freeze_candidate({**report, "proposed_threshold": "101"})
+        for changes in (
+            {"research_closed_at": "2025-01-01T00:00:00+00:00"},
+            {"proposed_threshold": "120"},
+        ):
+            with self.assertRaisesRegex(ValueError, "does not reproduce"):
+                freeze_candidate({**report, **changes}, research_data=data, research_spec=config)
+
     def test_final_reservation_is_immutable_and_binds_the_receipt(self) -> None:
         candidate = freeze_candidate(json.loads(encode_json(asdict(self.run_model()))))
         raw = HOLDOUT.read_bytes()

@@ -40,7 +40,10 @@ def main() -> int:
         command.add_argument("--config", type=Path, required=True)
     freeze = commands.add_parser("freeze", help="Freeze a qualified candidate from a report")
     freeze.add_argument("--report", type=Path, required=True)
-    freeze.add_argument("--research-data", type=Path, help="Original research archive for equities")
+    freeze.add_argument("--research-data", type=Path, help="Original development dataset")
+    freeze.add_argument(
+        "--research-config", type=Path, help="Replay and verify the completed report"
+    )
     diagnose = commands.add_parser("diagnose", help="Estimate paired walk-forward uncertainty")
     diagnose.add_argument("--report", type=Path, required=True)
     diagnose.add_argument("--scenario", default="base")
@@ -79,6 +82,9 @@ def main() -> int:
             output = freeze_candidate(
                 json.loads(args.report.read_bytes()),
                 research_data=args.research_data.read_bytes() if args.research_data else None,
+                research_spec=parse_experiment(json.loads(args.research_config.read_bytes()))
+                if args.research_config
+                else None,
             )
         elif args.command == "run-batch":
             output = run_prepared_batch(

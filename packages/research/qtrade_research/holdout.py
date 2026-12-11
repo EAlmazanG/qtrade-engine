@@ -32,6 +32,7 @@ from qtrade_research.experiment import (
     digest,
     equity_window,
     protocol_version,
+    run_experiment,
     score,
 )
 from qtrade_research.experiment_metrics import BuyAndHold
@@ -39,6 +40,7 @@ from qtrade_research.experiment_spec import (
     AggregateRules,
     Candidate,
     CostScenario,
+    ExperimentSpec,
     Rules,
     parse_rules,
 )
@@ -47,7 +49,12 @@ if TYPE_CHECKING:
     from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
 
 
-def freeze_candidate(report: object, *, research_data: bytes | None = None) -> dict[str, object]:
+def freeze_candidate(
+    report: object,
+    *,
+    research_data: bytes | None = None,
+    research_spec: ExperimentSpec | None = None,
+) -> dict[str, object]:
     if not isinstance(report, dict) or report.get("schema_version") != 1:
         raise ValueError("Expected an experiment report with schema version 1")
     identity = report.get("identity")
@@ -71,12 +78,23 @@ def freeze_candidate(report: object, *, research_data: bytes | None = None) -> d
         warmup = {"warmup_bars": spec["windows"]["warmup_bars"]}
     else:
         selected = report.get("proposed_threshold")
-        if not isinstance(selected, str):
+        if not isinstance(selected, str) or selected not in spec["thresholds"]:
             raise ValueError("This experiment did not qualify a candidate")
         strategy_parameters = {"threshold": selected}
+    source_format = identity["source_format"]
+    if research_spec is not None:
+        if research_data is None or sha256(research_data).hexdigest() != identity["data_sha256"]:
+            raise ValueError("Provide the original development data matching the report")
+        if digest(asdict(research_spec)) != digest(spec):
+            raise ValueError("Development configuration does not match the report")
+        reproduced = run_experiment(
+            research_data, identity["instrument"], source_format, research_spec
+        )
+        if digest(asdict(reproduced)) != digest(report):
+            raise ValueError("The original development replay does not reproduce this report")
+
     equity_source = {}
     if equity:
-        source_format = identity["source_format"]
         if source_format not in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT):
             raise ValueError("Expected an equity research source format")
         if research_data is None or sha256(research_data).hexdigest() != identity["data_sha256"]:
