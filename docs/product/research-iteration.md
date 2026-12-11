@@ -161,3 +161,14 @@ The archive had seven missing common hours. The continuity rule retained one seg
 The study failed the coverage and positive-return criteria. The reports proposed no candidate on either market. The final sample remains reserved. The protocol, configuration and reports are retained locally under the ignored research directory. The protocol SHA-256 is `8aeb5b7c83a7d977093082fc8af35207b284c955e0909b6fca6181fe090330eb` and the configuration SHA-256 is `c15c658d98c0b7de179fbd61f96adbc138846ea4b00cf762cfe471d853ee1ef7`.
 
 A follow-up queried Kraken's public trade history at each missing pair-hour and at one control hour per pair. The first trade at or after each missing hour fell outside it on all 13 queries. Both controls returned trades within the reference hour. The archived gaps therefore match the trade history for this interval. Interpolated candles would add execution opportunities unsupported by the source. Provider responses and their digests are retained locally. [Archive semantics](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) · [Historical trades endpoint](https://support.kraken.com/articles/360029077772-python-code-to-retrieve-historical-time-and-sales-trading-history-).
+
+## Moving-average hysteresis development study
+
+A fixed symmetric 1% band around the slow mean aimed to reduce entries and exits from small crossovers. The zero-band control and the band each selected among the same four period pairs using training data alone. The engine compared them with a matched EUR 500 position in buy and hold, with EUR 1,000 starting cash in each independently reset validation fold. Base costs were 80 bp commission, 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× stress. The study reused inspected Kraken hourly bars from four calendar groups spanning 2019 through September 2026.
+
+| Market | Paired folds | Fills with band / zero-band control | Base band / control / buy and hold | Double-cost band / control / buy and hold |
+| --- | ---: | ---: | ---: | ---: |
+| BTC/EUR | 100 of 100 | 134 / 165 | +27.59% / +43.66% / +134.90% | −30.68% / −32.49% / +49.98% |
+| ETH/EUR | 99 of 100 | 137 / 171 | +63.37% / +29.37% / +190.44% | −12.76% / −41.25% / +86.32% |
+
+Returns compound the paired validation folds. One ETH/EUR fold lacked an eligible training setting. At every cost level the band beat buy and hold in one of four calendar groups on each market, below the required three. The fill reductions of 18.8% and 19.9% also fell short of the declared 20%. Neither market qualified. The protocol, study code and full reports remain in ignored local research storage. The protocol SHA-256 is `dca60aac449756b8950bab330f16656261cbd64c1d4ee56f2d58b6f1601794c3`.
