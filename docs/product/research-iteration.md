@@ -176,3 +176,15 @@ A fixed symmetric 1% band around the slow mean aimed to reduce entries and exits
 | ETH/EUR | 99 of 100 | 137 / 171 | +63.37% / +29.37% / +190.44% | −12.76% / −41.25% / +86.32% |
 
 Returns compound the paired validation folds. One ETH/EUR fold lacked an eligible training setting. At every cost level the band beat buy and hold in one of four calendar groups on each market, below the required three. The fill reductions of 18.8% and 19.9% also fell short of the declared 20%. Neither market qualified. The protocol, study code and full reports remain in ignored local research storage. The protocol SHA-256 is `dca60aac449756b8950bab330f16656261cbd64c1d4ee56f2d58b6f1601794c3`.
+
+## Trend-filtered pullback development study
+
+A long-or-cash rule entered after a six-hour drop of 2% or 3%, held for 12 or 24 hours, and required the current close above its 168-hour mean. The control omitted the trend filter and used the same parameter grid. Each model picked its parameters only from the training window. Validation used matched EUR 500 sizing, EUR 1,000 starting cash and the same costs for both rules and buy and hold. Costs were 80 bp commission, 10 bp full spread and 5 bp slippage per fill, with 1.5× and 2× stress. Inputs covered 2023–2025 Kraken segments, 2026 Q1–Q3 archives and the October–December 2026 rolling REST history.
+
+| Market | Paired / scheduled folds | Base filtered / unfiltered / buy and hold | Double-cost filtered / unfiltered / buy and hold |
+| --- | ---: | ---: | ---: |
+| BTC/EUR | 73 / 147 | −20.56% / −35.95% / +27.43% | −38.63% / −67.93% / −8.31% |
+| ETH/EUR | 103 / 147 | −44.01% / −76.60% / −11.82% | −70.05% / −94.27% / −44.71% |
+| SOL/EUR | 120 / 147 | −69.16% / −93.36% / +65.12% | −91.28% / −99.58% / −3.92% |
+
+Returns compound only paired validation folds. Missing training selections breached the requirement for complete pairing on every market. The filtered variant trailed buy and hold at all three cost levels and yielded no candidate. The protocol, study code and reports remain in ignored local research storage. The protocol SHA-256 is `87d8c2128b41de2450ac863ddb3bca3648ecadec9e56df9169422862b6b7ef75`.
