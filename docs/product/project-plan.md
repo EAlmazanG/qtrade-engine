@@ -73,6 +73,19 @@ El portal puede abrir el panel de operaciones mediante una URL HTTPS estable. El
 - **Actualizaciones.** Construir y publicar imágenes versionadas fuera del VPS. El despliegue selecciona por digest las imágenes que corresponda actualizar dentro de qtrade-engine. Un cambio de estrategia puede actualizar solo el runner si conserva los contratos de API y datos. Mantener persistencia, límites medidos de CPU, RAM y disco, healthchecks, rotación de logs y restauración probada. En staging, recrear el origen y verificar que el conector vuelve a resolver su nombre tras un cambio de IP. Desplegar dos versiones y revertir una con el mismo enlace, comprobando que el portal anfitrión conserva su versión y sus contenedores. [Actualización de contenedores y DNS de Compose](https://docs.docker.com/compose/how-tos/networking/#updating-containers-on-the-network).
 - Guardar secretos fuera de Git y el navegador, con permisos de trading mínimos, retiros deshabilitados cuando la plataforma lo permita y claves separadas por entorno. Validar recuperación y revocación antes de activar trading real.
 
+## Current priority · local backtesting
+
+The next delivery focuses on the local research workspace, replay fidelity and strategy investigation. It starts with market archives already available for local use. Keep the existing paper runtime, separate deployment configuration and operations panel ready for a later phase.
+
+| Order | Work | Acceptance evidence |
+| --- | --- | --- |
+| 1. Dataset to report | Use a representative public Kraken history and an authorized US equity archive. Make coverage, gaps, session calendar, adjustments, provenance and costs visible before launching a run. Reuse the same input validation in the CLI and web. | From a fresh local workspace, register a dataset, run a strategy, reopen the saved report and reproduce it through the CLI. No provider account is required. |
+| 2. Research workbench | Refine Backtesting, Experiments and Compare. Make strategy parameters, job state, filters, benchmark, equity curve, drawdown, costs and the signal-to-fill trail easy to inspect. | Verify the full browser workflow, including failed and cancelled jobs, report persistence after restart, and navigation with a representative trade history. Record job and report-loading times and use them to check for regressions. |
+| 3. Replay fidelity | Audit next-eligible fills, fees, spread, slippage and corporate actions against hand-calculated cases. If daily US equities are selected for the first study, add daily sessions to the supported replay workflow with quantity fixed before the simulated fill and explicit auction assumptions. | Match the CLI and web reports and verify causal sizing, costs and gaps with regression cases. |
+| 4. Strategy research | Preregister the comparison, cost stresses, time splits and trial budget. Run bounded experiments from the workbench or agent CLI. Freeze a candidate only after it meets the development criteria. | Produce a reproducible report with a matched benchmark and explain the selection. Score the frozen candidate once on an operator-controlled reserved sample. |
+
+Use the [local development runbook](../runbooks/local-development.md#research-access-and-local-paper) for access requirements. Provider accounts become relevant when the research needs additional entitled data or fresh feed verification. Resume a supervised paper trial after a suitable candidate qualifies. VPS staging, LifeHub and real-money execution are later milestones.
+
 ## Orden de entrega
 
 | Fase | Entregable | Criterio de salida |

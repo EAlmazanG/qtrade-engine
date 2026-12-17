@@ -17,6 +17,16 @@ To enable local paper operations, run `make up PAPER=1`. On first use, save the 
 
 Use `make status` to see which services are running. To switch an active workspace back to research only, run `make down` followed by `make up`.
 
+### Research access and local paper
+
+Backtesting, experiments and report comparison use local datasets. Start with `make up` and use public Kraken history or archives you are authorized to import. These workflows require no broker or exchange credentials. The final evaluation requires an operator-controlled dataset and ledger.
+
+If you choose to collect new US equity data through Connections, Alpaca requires its Paper account API key ID and secret for the configured market-data feed. Massive requires its market-data API key when used as a historical SIP reference. Confirm feed entitlement before collecting data. See the [Alpaca capture runbook](alpaca-market-data.md). Trading permissions and VPS access are outside the local research workflow.
+
+Local paper follows new public Kraken hourly bars as they arrive. The bot applies a supported strategy and risk limits to a virtual balance, simulates fills and costs, and records signals, orders and operator actions in its journal. This checks how a strategy and runner behave over elapsed time, including warm-up, stale data and reconnects. Historical replay processes an existing dataset and is the workflow for parameter exploration. Paper fills model execution and cannot establish actual broker fill quality.
+
+The Bots page uses a locally generated operator token. The simulator uses the public feed and needs no exchange account. An Alpaca Paper key in Connections authenticates market-data requests to Alpaca. The local paper venue is operated by qtrade-engine.
+
 ### Prepare a qualified candidate for local paper
 
 After an accepted final evaluation on real data, the operator can prepare a paper configuration from the frozen candidate and its receipt in the private SQLite ledger. From the repository root, run the following command using the same research Python path as the CLI:
