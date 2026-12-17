@@ -1,6 +1,7 @@
 export type Dataset = {
   id: string;
   instrument: string;
+  source_format?: string;
   candle_count: number;
   first_opened_at: string;
   last_closed_at: string;
@@ -16,6 +17,8 @@ export type Strategy = {
   name: string;
   version: number;
   fields: Field[];
+  share_cost_fields?: Field[];
+  assessment_cost_fields?: Field[];
 };
 export type Run = {
   id: string;
@@ -30,11 +33,12 @@ export type Fill = {
   reference_price: string;
   quantity: string;
   commission: string;
+  sell_assessments?: string;
   cash_after: string;
 };
 export type Report = {
   run_id: string;
-  manifest: { instrument: string };
+  manifest: { instrument: string; currency: 'EUR' | 'USD' };
   result: {
     gross_pnl: string;
     net_pnl: string;
@@ -58,6 +62,8 @@ function dataset(value: unknown): value is Dataset {
   return (
     record(value) &&
     strings(value, ['id', 'instrument', 'first_opened_at', 'last_closed_at']) &&
+    (value.source_format === undefined ||
+      typeof value.source_format === 'string') &&
     typeof value.candle_count === 'number'
   );
 }
@@ -72,7 +78,13 @@ function strategy(value: unknown): value is Strategy {
     strings(value, ['id', 'name']) &&
     typeof value.version === 'number' &&
     Array.isArray(value.fields) &&
-    value.fields.every(field)
+    value.fields.every(field) &&
+    (value.share_cost_fields === undefined ||
+      (Array.isArray(value.share_cost_fields) &&
+        value.share_cost_fields.every(field))) &&
+    (value.assessment_cost_fields === undefined ||
+      (Array.isArray(value.assessment_cost_fields) &&
+        value.assessment_cost_fields.every(field)))
   );
 }
 
@@ -87,6 +99,8 @@ function fill(value: unknown): value is Fill {
       'commission',
       'cash_after',
     ]) &&
+    (value.sell_assessments === undefined ||
+      typeof value.sell_assessments === 'string') &&
     record(value.signal) &&
     (value.signal.side === 'buy' || value.signal.side === 'sell') &&
     typeof value.signal.available_at === 'string'
@@ -102,6 +116,9 @@ export function report(value: unknown): Report {
     record(value) &&
     typeof value.run_id === 'string' &&
     record(value.manifest) &&
+    (value.manifest.currency === undefined ||
+      value.manifest.currency === 'EUR' ||
+      value.manifest.currency === 'USD') &&
     typeof value.manifest.instrument === 'string' &&
     record(value.result) &&
     strings(value.result, [
@@ -118,7 +135,10 @@ export function report(value: unknown): Report {
   ) {
     return {
       run_id: value.run_id,
-      manifest: { instrument: value.manifest.instrument },
+      manifest: {
+        instrument: value.manifest.instrument,
+        currency: value.manifest.currency ?? 'EUR',
+      },
       result: {
         gross_pnl: String(value.result.gross_pnl),
         net_pnl: String(value.result.net_pnl),

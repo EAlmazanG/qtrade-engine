@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
@@ -5,14 +7,41 @@ from decimal import Context, Decimal, DecimalException, localcontext
 from hashlib import sha256
 from typing import Literal
 
-from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
-from qtrade_engine.backtest import Candle, CloseThreshold, run_backtest
+from qtrade_adapters.kraken import Dataset, load_hourly
+from qtrade_engine.backtest import Candle, CloseThreshold, Strategy, run_backtest
+from qtrade_engine.equity_replay import EquitySession, replay_equity
+from qtrade_engine.moving_average import MovingAverage
 
-from qtrade_research.backtest import MODEL_VERSION, Parameters, encode_json
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_MODEL_VERSION,
+    EQUITY_SERIES_FORMAT,
+    MODEL_VERSION,
+    Parameters,
+    ResearchSourceFormat,
+    encode_json,
+    load_equity_history,
+    validate_cost_source,
+)
+from qtrade_research.block_bootstrap import paired_intervals
 from qtrade_research.experiment_metrics import BuyAndHold, Metrics, summarize
-from qtrade_research.experiment_spec import CostScenario, ExperimentSpec, WindowPlan
+from qtrade_research.experiment_spec import (
+    AggregateRules,
+    Candidate,
+    CostScenario,
+    ExperimentSpec,
+    MovingAverageExperimentSpec,
+    Rules,
+    UncertaintyRules,
+    WindowPlan,
+)
 
 PROTOCOL = "hourly-walk-forward-v1"
+MOVING_PROTOCOL = "hourly-moving-average-walk-forward-v1"
+EQUITY_PROTOCOL = "equity-minute-walk-forward-v1"
+EQUITY_MOVING_PROTOCOL = "equity-minute-moving-average-walk-forward-v1"
+AGGREGATE_SUFFIX = "-aggregate-v1"
+UNCERTAINTY_SUFFIX = "-aggregate-uncertainty-v1"
 
 
 @dataclass(frozen=True)
@@ -24,7 +53,7 @@ class Identity:
     benchmark_version: int
     data_sha256: str
     instrument: str
-    source_format: SourceFormat
+    source_format: ResearchSourceFormat
     specification: ExperimentSpec
 
 
@@ -51,6 +80,11 @@ class Trial:
 
 
 @dataclass(frozen=True)
+class MovingAverageTrial(Trial):
+    periods: MovingAverage
+
+
+@dataclass(frozen=True)
 class Comparison:
     scenario: str
     strategy: Trial
@@ -70,6 +104,11 @@ class FoldReport:
 
 
 @dataclass(frozen=True)
+class MovingAverageFold(FoldReport):
+    selected_periods: MovingAverage | None
+
+
+@dataclass(frozen=True)
 class ExperimentReport:
     schema_version: int
     experiment_id: str
@@ -84,6 +123,11 @@ class ExperimentReport:
     proposed_threshold: Decimal | None
 
 
+@dataclass(frozen=True)
+class MovingAverageReport(ExperimentReport):
+    proposed_periods: MovingAverage | None
+
+
 class ExperimentCancelledError(Exception):
     pass
 
@@ -93,11 +137,13 @@ def digest(value: object) -> str:
 
 
 def identify(
-    data_sha256: str, instrument: str, source_format: SourceFormat, spec: ExperimentSpec
+    data_sha256: str, instrument: str, source_format: ResearchSourceFormat, spec: ExperimentSpec
 ) -> Identity:
+    validate_cost_source(spec.parameters, source_format)
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
     return Identity(
-        PROTOCOL,
-        MODEL_VERSION,
+        protocol_version(equity, isinstance(spec, MovingAverageExperimentSpec), spec.rules),
+        EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
         spec.parameters.strategy.version,
         spec.parameters.costs.version,
         BuyAndHold.version,
@@ -108,11 +154,33 @@ def identify(
     )
 
 
-def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
-    first = plan.warmup_bars
+def protocol_version(equity: bool, moving: bool, rules: Rules | None = None) -> str:
+    if equity:
+        protocol = EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
+    else:
+        protocol = MOVING_PROTOCOL if moving else PROTOCOL
+    if isinstance(rules, UncertaintyRules):
+        return protocol + UNCERTAINTY_SUFFIX
+    return protocol + AGGREGATE_SUFFIX if isinstance(rules, AggregateRules) else protocol
+
+
+def base_protocol(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.removesuffix(UNCERTAINTY_SUFFIX).removesuffix(AGGREGATE_SUFFIX)
+
+
+def _fold_starts(count: int, plan: WindowPlan) -> range:
     width = plan.training_bars + plan.gap_bars + plan.test_bars
+    starts = range(plan.warmup_bars, count - width + 1, plan.test_bars)
+    if len(starts) < 2:
+        raise ValueError("Walk-forward requires at least two complete validation windows")
+    return starts
+
+
+def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
     folds = []
-    for start in range(first, count - width + 1, plan.test_bars):
+    for start in _fold_starts(count, plan):
         train_end = start + plan.training_bars
         test_start = train_end + plan.gap_bars
         folds.append(
@@ -121,35 +189,36 @@ def plan_folds(count: int, plan: WindowPlan) -> tuple[Fold, ...]:
                 Window(test_start, test_start + plan.test_bars, test_start - plan.warmup_bars),
             )
         )
-    if len(folds) < 2:
-        raise ValueError("Walk-forward requires at least two complete validation windows")
     return tuple(folds)
 
 
 def check_budget(count: int, spec: ExperimentSpec) -> tuple[tuple[Fold, ...], int, int]:
-    folds = plan_folds(count, spec.windows)
-    candidates = len(spec.thresholds)
+    fold_count = len(_fold_starts(count, spec.windows))
+    candidates = len(spec.candidates)
     comparisons = 2 * (1 + len(spec.stress))
-    planned = len(folds) * (candidates + comparisons)
-    work = len(folds) * (
+    planned = fold_count * (candidates + comparisons)
+    work = fold_count * (
         candidates * (spec.windows.training_bars + spec.windows.warmup_bars)
         + comparisons * (spec.windows.test_bars + spec.windows.warmup_bars)
     )
     if planned > spec.budget.max_replays or work > spec.budget.max_bar_work:
         raise ValueError(f"Experiment exceeds its budget of replays or bars ({planned}, {work})")
-    return folds, planned, work
+    return plan_folds(count, spec.windows), planned, work
 
 
 def run_experiment(
     raw: bytes,
     instrument: str,
-    source_format: SourceFormat,
+    source_format: ResearchSourceFormat,
     spec: ExperimentSpec,
     *,
     checkpoint: Callable[[], None] | None = None,
 ) -> ExperimentReport:
-    dataset = load_hourly(raw, instrument, source_format)
     identity = identify(sha256(raw).hexdigest(), instrument, source_format, spec)
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+        sessions = load_equity_history(raw, instrument, source_format)
+        return run_equity_experiment(sessions, identity, checkpoint=checkpoint)
+    dataset = load_hourly(raw, instrument, source_format)
     return run_normalized_experiment(dataset, identity, checkpoint=checkpoint)
 
 
@@ -159,37 +228,70 @@ def run_normalized_experiment(
     *,
     checkpoint: Callable[[], None] | None = None,
 ) -> ExperimentReport:
+    return _run_walk_forward(
+        dataset.candles, identity, lambda window: candle_window(dataset.candles, window), checkpoint
+    )
+
+
+def run_equity_experiment(
+    sessions: tuple[EquitySession, ...],
+    identity: Identity,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> ExperimentReport:
+    quantity = identity.specification.parameters.order_quantity
+    if quantity != quantity.to_integral_value():
+        raise ValueError("Equity experiments require a whole-share order quantity")
+    candles = tuple(candle for session in sessions for candle in session.candles)
+    return _run_walk_forward(
+        candles, identity, lambda window: equity_window(sessions, window), checkpoint
+    )
+
+
+def _run_walk_forward(
+    candles: Sequence[Candle],
+    identity: Identity,
+    read_window: Callable[[Window], CandleWindow],
+    checkpoint: Callable[[], None] | None,
+) -> ExperimentReport:
     spec = identity.specification
-    folds, planned, work = check_budget(len(dataset.candles), spec)
+    folds, planned, work = check_budget(len(candles), spec)
     with localcontext(Context(prec=34)):
-        reports = tuple(_fold(dataset.candles, fold, spec, checkpoint) for fold in folds)
+        reports = tuple(_fold(candles, fold, spec, read_window, checkpoint) for fold in folds)
         strategy, benchmark, proposal = _aggregate(reports, spec)
-    return ExperimentReport(
+    report = ExperimentReport(
         1,
         digest(asdict(identity)),
         identity,
-        dataset.candles[-1].closed_at,
+        candles[-1].closed_at,
         sum(len(report.trials) + 2 * len(report.validation) for report in reports),
         planned,
         work,
         reports,
         strategy,
         benchmark,
-        proposal,
+        proposal if isinstance(proposal, Decimal) else None,
     )
+    if isinstance(spec, MovingAverageExperimentSpec):
+        return MovingAverageReport(
+            **vars(report),
+            proposed_periods=proposal if isinstance(proposal, MovingAverage) else None,
+        )
+    return report
 
 
 def _fold(
     candles: Sequence[Candle],
     fold: Fold,
     spec: ExperimentSpec,
+    read_window: Callable[[Window], CandleWindow],
     checkpoint: Callable[[], None] | None,
 ) -> FoldReport:
-    training = _window(candles, fold.training)
+    training = read_window(fold.training)
     trials = []
     base = CostScenario("base", Decimal(1))
-    for threshold in spec.thresholds:
-        trial = score(training, spec.parameters, threshold, base)
+    for candidate in spec.candidates:
+        trial = score(training, spec.parameters, candidate, base)
         if checkpoint is not None:
             checkpoint()
         metrics = trial.metrics
@@ -210,20 +312,23 @@ def _fold(
         candles[fold.validation.start].opened_at,
         candles[fold.validation.stop - 1].closed_at,
     )
-    if not ranking:
-        return FoldReport(fold, *bounds, tuple(trials), None, ())
-    selected = ranking[0].threshold
-    validation = _window(candles, fold.validation)
+    selected = _candidate(ranking[0]) if ranking else None
     comparisons = []
-    for scenario in (base, *spec.stress):
-        trial = score(validation, spec.parameters, selected, scenario)
-        if checkpoint is not None:
-            checkpoint()
-        benchmark = score(validation, spec.parameters, None, scenario)
-        if checkpoint is not None:
-            checkpoint()
-        comparisons.append(Comparison(scenario.name, trial, benchmark))
-    return FoldReport(fold, *bounds, tuple(trials), selected, tuple(comparisons))
+    if selected is not None:
+        validation = read_window(fold.validation)
+        for scenario in (base, *spec.stress):
+            trial = score(validation, spec.parameters, selected, scenario)
+            if checkpoint is not None:
+                checkpoint()
+            benchmark = score(validation, spec.parameters, None, scenario)
+            if checkpoint is not None:
+                checkpoint()
+            comparisons.append(Comparison(scenario.name, trial, benchmark))
+    if isinstance(spec, MovingAverageExperimentSpec):
+        periods = selected if isinstance(selected, MovingAverage) else None
+        return MovingAverageFold(fold, *bounds, tuple(trials), None, tuple(comparisons), periods)
+    threshold = selected if isinstance(selected, Decimal) else None
+    return FoldReport(fold, *bounds, tuple(trials), threshold, tuple(comparisons))
 
 
 @dataclass(frozen=True)
@@ -233,7 +338,7 @@ class CandleWindow:
     fingerprint: str
 
 
-def _window(candles: Sequence[Candle], window: Window) -> CandleWindow:
+def candle_window(candles: Sequence[Candle], window: Window) -> CandleWindow:
     warmup = candles[window.warmup_start : window.start]
     scored = candles[window.start : window.stop]
     fingerprint = digest(
@@ -245,20 +350,69 @@ def _window(candles: Sequence[Candle], window: Window) -> CandleWindow:
     return CandleWindow(warmup, scored, fingerprint)
 
 
+@dataclass(frozen=True)
+class EquityWindow(CandleWindow):
+    warmup_sessions: tuple[EquitySession, ...]
+    scored_sessions: tuple[EquitySession, ...]
+
+
+def equity_window(sessions: Sequence[EquitySession], window: Window) -> EquityWindow:
+    warmup: list[EquitySession] = []
+    scored: list[EquitySession] = []
+    start = 0
+    for session in sessions:
+        end = start + len(session.candles)
+        for collections, first, last in (
+            (warmup, window.warmup_start, window.start),
+            (scored, window.start, window.stop),
+        ):
+            left, right = max(first, start), min(last, end)
+            if left < right:
+                collections.append(
+                    replace(
+                        session,
+                        candles=session.candles[left - start : right - start],
+                        split=session.split if left == start else None,
+                        dividends=session.dividends if left == start else (),
+                    )
+                )
+        start = end
+        if start >= window.stop:
+            break
+    return EquityWindow(
+        tuple(candle for session in warmup for candle in session.candles),
+        tuple(candle for session in scored for candle in session.candles),
+        digest(
+            {
+                "warmup_sessions": [asdict(session) for session in warmup],
+                "scored_sessions": [asdict(session) for session in scored],
+            }
+        ),
+        tuple(warmup),
+        tuple(scored),
+    )
+
+
 def score(
-    window: CandleWindow, parameters: Parameters, threshold: Decimal | None, scenario: CostScenario
+    window: CandleWindow,
+    parameters: Parameters,
+    candidate: Candidate | None,
+    scenario: CostScenario,
 ) -> Trial:
+    equity = isinstance(window, EquityWindow)
+    threshold = candidate if isinstance(candidate, Decimal) else None
     trial_id = digest(
         {
-            "protocol": PROTOCOL,
-            "simulator": MODEL_VERSION,
+            "protocol": protocol_version(equity, isinstance(parameters.strategy, MovingAverage)),
+            "simulator": EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
             "strategy_version": parameters.strategy.version
-            if threshold is not None
+            if candidate is not None
             else BuyAndHold.version,
             "cost_model_version": parameters.costs.version,
             "window": window.fingerprint,
             "parameters": asdict(parameters),
             "threshold": threshold,
+            **({"periods": asdict(candidate)} if isinstance(candidate, MovingAverage) else {}),
             "scenario": asdict(scenario),
         }
     )
@@ -270,32 +424,66 @@ def score(
                 for name, value in asdict(parameters.costs).items()
             },
         )
-        strategy = CloseThreshold(threshold) if threshold is not None else BuyAndHold()
-        result = run_backtest(
-            window.scored,
-            strategy,
-            costs,
-            initial_cash=parameters.initial_cash,
-            order_quantity=parameters.order_quantity,
-            warmup=window.warmup,
-        )
-        metrics = summarize(result, window.scored, parameters.initial_cash)
+        strategy: Strategy
+        if isinstance(candidate, MovingAverage):
+            strategy = candidate.start()
+        else:
+            strategy = CloseThreshold(threshold) if threshold is not None else BuyAndHold()
+        if isinstance(window, EquityWindow):
+            result = replay_equity(
+                window.scored_sessions,
+                strategy,
+                costs,
+                initial_cash=parameters.initial_cash,
+                order_quantity=parameters.order_quantity,
+                warmup=window.warmup_sessions,
+            )
+        else:
+            result = run_backtest(
+                window.scored,
+                strategy,
+                costs,
+                initial_cash=parameters.initial_cash,
+                order_quantity=parameters.order_quantity,
+                warmup=window.warmup,
+            )
+        metrics = summarize(result, window.scored, parameters.initial_cash, hourly=not equity)
     except (ValueError, DecimalException):
-        return Trial(trial_id, threshold, "failed", None, "simulation_error")
-    if threshold is None and (metrics.rejected_orders or not metrics.fills):
-        return Trial(trial_id, threshold, "rejected", metrics, "benchmark_entry_unavailable")
-    return Trial(trial_id, threshold, "completed", metrics, None)
+        trial = Trial(trial_id, threshold, "failed", None, "simulation_error")
+    else:
+        if candidate is None and (metrics.rejected_orders or not metrics.fills):
+            trial = Trial(trial_id, threshold, "rejected", metrics, "benchmark_entry_unavailable")
+        else:
+            trial = Trial(trial_id, threshold, "completed", metrics, None)
+    if isinstance(candidate, MovingAverage):
+        return MovingAverageTrial(**vars(trial), periods=candidate)
+    return trial
 
 
-def _rank(trial: Trial) -> tuple[Decimal, Decimal, Decimal]:
-    assert trial.metrics is not None and trial.threshold is not None
-    return -trial.metrics.net_return, trial.metrics.max_drawdown, trial.threshold
+def _candidate(trial: Trial) -> Candidate | None:
+    return trial.periods if isinstance(trial, MovingAverageTrial) else trial.threshold
+
+
+def _rank(trial: Trial) -> tuple[Decimal, Decimal, Decimal, int]:
+    assert trial.metrics is not None
+    candidate = _candidate(trial)
+    assert candidate is not None
+    tie = (
+        (Decimal(candidate.fast_period), candidate.slow_period)
+        if isinstance(candidate, MovingAverage)
+        else (candidate, 0)
+    )
+    return -trial.metrics.net_return, trial.metrics.max_drawdown, *tie
 
 
 def _aggregate(
     reports: Sequence[FoldReport],
     spec: ExperimentSpec,
-) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+) -> tuple[Decimal | None, Decimal | None, Candidate | None]:
+    if isinstance(spec.rules, AggregateRules):
+        return _aggregate_validation(
+            reports, spec.rules, ("base", *(item.name for item in spec.stress))
+        )
     strategy_return = benchmark_return = Decimal(1)
     eligible = True
     for fold in reports:
@@ -322,5 +510,55 @@ def _aggregate(
             )
     strategy = strategy_return - 1
     benchmark = benchmark_return - 1
-    proposal = reports[-1].selected if eligible and strategy > benchmark and strategy > 0 else None
+    last = reports[-1]
+    proposal = None
+    if eligible and strategy > benchmark and strategy > 0:
+        proposal = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
     return strategy, benchmark, proposal
+
+
+def _aggregate_validation(
+    reports: Sequence[FoldReport], rules: AggregateRules, scenarios: tuple[str, ...]
+) -> tuple[Decimal | None, Decimal | None, Candidate | None]:
+    eligible = len(reports) >= rules.validation_minimum_folds
+    base_strategy = base_benchmark = None
+    for index, name in enumerate(scenarios):
+        strategy_return = benchmark_return = Decimal(1)
+        fills = excess_folds = 0
+        differences: list[Decimal] = []
+        for fold in reports:
+            if len(fold.validation) != len(scenarios) or fold.validation[index].scenario != name:
+                return base_strategy, base_benchmark, None
+            comparison = fold.validation[index]
+            strategy, benchmark = comparison.strategy.metrics, comparison.benchmark.metrics
+            if (
+                strategy is None
+                or benchmark is None
+                or comparison.strategy.status != "completed"
+                or comparison.benchmark.status != "completed"
+            ):
+                return base_strategy, base_benchmark, None
+            eligible &= (
+                strategy.rejected_orders == 0 and strategy.max_drawdown <= rules.maximum_drawdown
+            )
+            fills += strategy.fills
+            excess_folds += int(strategy.net_return > benchmark.net_return)
+            if isinstance(rules, UncertaintyRules):
+                differences.append(strategy.net_return - benchmark.net_return)
+            strategy_return *= 1 + strategy.net_return
+            benchmark_return *= 1 + benchmark.net_return
+        if index == 0:
+            base_strategy, base_benchmark = strategy_return - 1, benchmark_return - 1
+        eligible &= (
+            fills >= rules.validation_minimum_fills
+            and excess_folds >= rules.validation_minimum_excess_folds
+            and strategy_return > max(benchmark_return, Decimal(1))
+        )
+        if eligible and isinstance(rules, UncertaintyRules):
+            eligible = all(
+                interval["lower_95"] > rules.validation_minimum_excess_lower_95
+                for interval in paired_intervals(differences)
+            )
+    last = reports[-1]
+    proposed = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
+    return base_strategy, base_benchmark, proposed if eligible else None

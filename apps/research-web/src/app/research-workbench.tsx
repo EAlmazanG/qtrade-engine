@@ -1,6 +1,7 @@
 'use client';
 
 import { type FormEvent, useEffect, useState } from 'react';
+import { KrakenFeeReference } from './kraken-fee-reference';
 import {
   type Dataset,
   type Report,
@@ -24,12 +25,17 @@ export function ResearchWorkbench({
 }) {
   const [catalog, setCatalog] = useState<Dataset[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [availableStrategies, setAvailableStrategies] = useState<Strategy[]>(
+    [],
+  );
   const [strategy, setStrategy] = useState<Strategy>();
   const [datasetId, setDatasetId] = useState('');
+  const [format, setFormat] = useState('kraken-ohlcvt');
   const [runId, setRunId] = useState(initialRunId);
   const [pollAttempt, setPollAttempt] = useState(0);
   const [result, setResult] = useState<Report>();
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [commissionModel, setCommissionModel] = useState('notional');
   const [message, setMessage] = useState('Loading research catalog…');
   const [error, setError] = useState('');
   const [fieldError, setFieldError] = useState<{
@@ -37,6 +43,27 @@ export function ResearchWorkbench({
     message: string;
   }>();
   const [busy, setBusy] = useState(false);
+  const selected = catalog.find((item) => item.id === datasetId);
+  const equityFormats = ['us-equity-session', 'us-equity-series'];
+  const equity = equityFormats.includes(selected?.source_format ?? '');
+  const equityUpload = equityFormats.includes(format);
+  const shareCosts =
+    equity && commissionModel !== 'notional'
+      ? strategy?.share_cost_fields
+      : undefined;
+  const assessmentCosts =
+    commissionModel === 'assessed'
+      ? strategy?.assessment_cost_fields
+      : undefined;
+  const fields = shareCosts
+    ? [
+        ...(strategy?.fields ?? []).filter(
+          (field) => field.path !== 'costs.commission_bps',
+        ),
+        ...shareCosts,
+        ...(assessmentCosts ?? []),
+      ]
+    : (strategy?.fields ?? []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,10 +73,12 @@ export function ResearchWorkbench({
     ])
       .then(([saved, schema]) => {
         const page = datasets(saved);
-        const first = strategies(schema)[0];
+        const available = strategies(schema);
+        const first = available[0];
         setCatalog(page.items);
         setNextCursor(page.next_cursor);
         setDatasetId((selected) => selected || page.items[0]?.id || '');
+        setAvailableStrategies(available);
         setStrategy(first);
         setInputs(
           Object.fromEntries(
@@ -118,7 +147,11 @@ export function ResearchWorkbench({
     setFieldError(undefined);
     setError('');
     setBusy(true);
-    const entries = Object.entries(inputs);
+    const entries = fields.map((field) => [
+      field.path,
+      inputs[field.path] ?? field.default,
+    ]);
+    if (shareCosts) entries.push(['costs.commission_bps', '0']);
     const parameters = {
       ...Object.fromEntries(entries.filter(([name]) => !name.includes('.'))),
       costs: Object.fromEntries(
@@ -168,11 +201,15 @@ export function ResearchWorkbench({
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
+    const uploadInput = form.elements.namedItem('file');
+    const file =
+      uploadInput instanceof HTMLInputElement
+        ? uploadInput.files?.[0]
+        : undefined;
+    if (!file?.size) return;
     const values = new FormData(form);
-    const file = values.get('file');
-    if (!(file instanceof File) || !file.size) return;
     const query = new URLSearchParams({
-      instrument: String(values.get('instrument')),
+      instrument: String(values.get('instrument')).trim().toUpperCase(),
       source_format: String(values.get('format')),
     });
     setError('');
@@ -221,7 +258,6 @@ export function ResearchWorkbench({
     }
   }
 
-  const selected = catalog.find((item) => item.id === datasetId);
   return (
     <div className="workbench">
       <aside className="controls" aria-label="Backtest configuration">
@@ -229,24 +265,47 @@ export function ResearchWorkbench({
           <h2>Register dataset</h2>
           <div className="field-grid">
             <label>
-              Pair
-              <select name="instrument">
-                <option>BTC/EUR</option>
-                <option>ETH/EUR</option>
-                <option>SOL/EUR</option>
-              </select>
-            </label>
-            <label>
               File format
-              <select name="format">
+              <select
+                name="format"
+                value={format}
+                onChange={(event) => setFormat(event.target.value)}
+              >
                 <option value="kraken-ohlcvt">Kraken archive CSV</option>
                 <option value="kraken-ohlc-rest">Kraken REST JSON</option>
+                <option value="us-equity-session">US equity session ZIP</option>
+                <option value="us-equity-series">US equity series ZIP</option>
               </select>
             </label>
+            {equityUpload ? (
+              <label>
+                Symbol
+                <input
+                  name="instrument"
+                  placeholder="AAPL"
+                  maxLength={15}
+                  required
+                />
+              </label>
+            ) : (
+              <label>
+                Pair
+                <select name="instrument">
+                  <option>BTC/EUR</option>
+                  <option>ETH/EUR</option>
+                  <option>SOL/EUR</option>
+                </select>
+              </label>
+            )}
           </div>
           <label>
             Historical file
-            <input name="file" type="file" accept=".csv,.json" required />
+            <input
+              name="file"
+              type="file"
+              accept={equityUpload ? '.zip' : '.csv,.json'}
+              required
+            />
           </label>
           <button disabled={busy}>Register file</button>
         </form>
@@ -284,17 +343,79 @@ export function ResearchWorkbench({
           )}
           {strategy && (
             <>
-              <p className="strategy-name">
-                {strategy.name} <span>v{strategy.version}</span>
-              </p>
+              {availableStrategies.length > 1 ? (
+                <label>
+                  Strategy
+                  <select
+                    value={strategy.id}
+                    onChange={(event) => {
+                      const next = availableStrategies.find(
+                        (item) => item.id === event.target.value,
+                      );
+                      if (!next) return;
+                      setStrategy(next);
+                      setInputs((previous) =>
+                        Object.fromEntries(
+                          [
+                            ...next.fields,
+                            ...(next.share_cost_fields ?? []),
+                            ...(next.assessment_cost_fields ?? []),
+                          ].map((field) => [
+                            field.path,
+                            previous[field.path] ?? field.default,
+                          ]),
+                        ),
+                      );
+                      setFieldError(undefined);
+                    }}
+                  >
+                    {availableStrategies.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} · v{item.version}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p className="strategy-name">
+                  {strategy.name} <span>v{strategy.version}</span>
+                </p>
+              )}
+              {equity && strategy.share_cost_fields && (
+                <label>
+                  Commission model
+                  <select
+                    value={commissionModel}
+                    onChange={(event) => {
+                      setCommissionModel(event.target.value);
+                      setFieldError(undefined);
+                    }}
+                  >
+                    <option value="notional">Percentage of notional</option>
+                    <option value="shares">Per share with a cap</option>
+                    {strategy.assessment_cost_fields && (
+                      <option value="assessed">
+                        Per share with sell assessments
+                      </option>
+                    )}
+                  </select>
+                </label>
+              )}
               <div className="field-grid">
-                {strategy.fields.map((field) => (
+                {fields.map((field) => (
                   <label key={field.path}>
-                    {field.label} <span>{field.unit}</span>
+                    {field.label}{' '}
+                    <span>
+                      {equity && field.unit === 'EUR'
+                        ? 'USD'
+                        : equity && field.path === 'order_quantity'
+                          ? 'whole shares'
+                          : field.unit}
+                    </span>
                     <input
-                      value={inputs[field.path] ?? ''}
+                      value={inputs[field.path] ?? field.default}
                       required
-                      inputMode="decimal"
+                      inputMode={field.unit === 'bars' ? 'numeric' : 'decimal'}
                       aria-invalid={
                         fieldError?.field === field.path || undefined
                       }
@@ -322,6 +443,18 @@ export function ResearchWorkbench({
                   </label>
                 ))}
               </div>
+              <KrakenFeeReference
+                dataset={selected}
+                apply={(commissionBps) => {
+                  setInputs((previous) => ({
+                    ...previous,
+                    'costs.commission_bps': commissionBps,
+                  }));
+                  if (fieldError?.field === 'costs.commission_bps') {
+                    setFieldError(undefined);
+                  }
+                }}
+              />
             </>
           )}
           <button

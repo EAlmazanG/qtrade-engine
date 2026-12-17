@@ -6,7 +6,10 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -15,6 +18,8 @@ from qtrade_adapters.alpaca import get_session, history
 from qtrade_adapters.equities import MINUTE, Observation, Session, parse_minute_bar
 from qtrade_adapters.massive import historical_sip
 from qtrade_research.alpaca_evidence import Snapshot, compare, read_snapshot, write_snapshot
+from qtrade_research.equity_snapshot import load_equity_evidence
+from qtrade_research.lean_import import import_lean_session
 
 OPEN = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)
 CLOSE = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
@@ -27,6 +32,42 @@ THRESHOLDS = {"AAPL": Decimal("100")}
 
 def bar(timestamp: datetime, closing: str) -> dict[str, str | int]:
     return {"t": timestamp.isoformat(), "o": "100", "h": "105", "l": "95", "c": closing, "v": 500}
+
+
+def test_lean_import_pins_source_and_requires_complete_trade_minutes() -> None:
+    summer_open = datetime(2014, 6, 9, 13, 30, tzinfo=UTC)
+    session = Session(summer_open.date(), summer_open, summer_open + 2 * MINUTE)
+
+    def archive(rows: str) -> bytes:
+        output = BytesIO()
+        with ZipFile(output, "w") as data:
+            data.writestr("20140609_aapl_minute_trade.csv", rows)
+        return output.getvalue()
+
+    raw = archive(
+        "34140000,1000000,1010000,990000,1000000,15\n"
+        "34200000,1021234,1030000,1020000,1030000,42\n"
+        "34260000,1030000,1040000,1020000,1020000,80\n"
+    )
+    converted = import_lean_session(raw, "AAPL", session, session.closes_at)
+    assert converted == import_lean_session(raw, "AAPL", session, session.closes_at)
+    loaded, provider, feed = load_equity_evidence(converted, "AAPL")
+    assert (provider, feed) == ("quantconnect", "lean-us-equity")
+    assert loaded.candles[0].opened_at == summer_open
+    assert loaded.candles[0].opening == Decimal("102.1234")
+    assert loaded.candles[0].volume == 42
+    with ZipFile(BytesIO(converted)) as data:
+        manifest = json.loads(data.read("manifest.json"))
+    assert manifest["source_sha256"] == sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match="every minute"):
+        import_lean_session(
+            archive("34260000,1030000,1040000,1020000,1020000,80\n"),
+            "AAPL",
+            session,
+            session.closes_at,
+        )
+    with pytest.raises(ValueError, match="matching the symbol"):
+        import_lean_session(raw, "SPY", session, session.closes_at)
 
 
 def test_history_uses_calendar_pagination_raw_prices_and_feed() -> None:
@@ -194,6 +235,79 @@ def test_parquet_and_cli_preserve_missing_bars_and_decision_time(tmp_path: Path)
         read_snapshot(iex)
 
 
+def test_compare_series_aggregates_matched_dates_in_market_order(tmp_path: Path) -> None:
+    regular = Session(
+        date(2026, 11, 30),
+        datetime(2026, 11, 30, 14, 30, tzinfo=UTC),
+        datetime(2026, 11, 30, 21, 0, tzinfo=UTC),
+    )
+    pairs = []
+    for session, interrupted in ((regular, False), (SESSION, True)):
+        opened = session.opens_at + 14 * MINUTE
+        iex_bar, sip_bar = (parse_minute_bar(bar(opened, price)) for price in ("101", "99"))
+        iex = tmp_path / f"{session.day}-iex"
+        sip = tmp_path / f"{session.day}-sip"
+        write_snapshot(
+            iex,
+            Snapshot(
+                session,
+                "iex",
+                "stream",
+                SYMBOLS,
+                (Observation("AAPL", iex_bar, iex_bar.closed_at),),
+                session.opens_at,
+                session.closes_at + MINUTE,
+                interrupted=interrupted,
+            ),
+        )
+        write_snapshot(
+            sip,
+            Snapshot(
+                session,
+                "sip",
+                "history",
+                SYMBOLS,
+                (Observation("AAPL", sip_bar, None),),
+                session.closes_at,
+                session.closes_at + MINUTE,
+            ),
+        )
+        pairs.append(["--pair", str(iex), str(sip)])
+
+    command = [
+        sys.executable,
+        "-m",
+        "qtrade_research.alpaca",
+        "compare-series",
+        "--interval",
+        "15m",
+        "--threshold",
+        "AAPL=100",
+    ]
+    first = subprocess.check_output([*command, *pairs[0], *pairs[1]])
+    assert first == subprocess.check_output([*command, *pairs[1], *pairs[0]])
+    report = json.loads(first)
+    assert [session["session"] for session in report["sessions"]] == ["2026-11-27", "2026-11-30"]
+    assert report["interrupted_sessions"] == ["2026-11-27"]
+    assert report["results"] == [
+        {
+            "symbol": "AAPL",
+            "threshold_usd": "100",
+            "expected_minutes": 600,
+            "iex_missing_minutes": 598,
+            "sip_missing_minutes": 598,
+            "iex_revisions": 0,
+            "total_windows": 40,
+            "comparable_windows": 2,
+            "signal_disagreements": 2,
+        }
+    ]
+    duplicate = subprocess.run([*command, *pairs[0], *pairs[0]], capture_output=True, check=False)
+    assert duplicate.returncode == 2
+    assert b"Provide each market date once" in duplicate.stderr
+    assert not duplicate.stdout
+
+
 def test_empty_capture_preserves_evidence_and_short_session_windows(tmp_path: Path) -> None:
     snapshot = Snapshot(SESSION, "iex", "stream", SYMBOLS, (), START, END, interrupted=True)
     output = tmp_path / "empty"
@@ -226,3 +340,56 @@ def test_massive_reference_keeps_provider_and_unadjusted_minutes(tmp_path: Path)
     assert loaded == snapshot
     assert loaded.provider == "massive"
     assert loaded.observations[0].candle.closing == Decimal("100.123456789")
+
+
+def test_collect_series_uses_one_calendar_and_preserves_a_shortened_session() -> None:
+    from qtrade_research.alpaca import collect_series
+    from qtrade_research.equity_series import load_equity_series
+
+    calendar = [
+        {"date": "2026-11-27", "open": "09:30", "close": "13:00"},
+        {"date": "2026-11-30", "open": "09:30", "close": "16:00"},
+    ]
+    paths = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        params = request.url.params
+        if request.url.path == "/v2/calendar":
+            assert params["start"] == "2026-11-27"
+            assert params["end"] == "2026-11-30"
+            return httpx.Response(200, json=calendar)
+        begin = datetime.fromisoformat(params["start"])
+        end = datetime.fromisoformat(params["end"])
+        assert params["feed"] == "sip"
+        assert params["adjustment"] == "raw"
+        return httpx.Response(
+            200,
+            json={
+                "bars": {
+                    "AAPL": [
+                        bar(begin + MINUTE * i, "100") for i in range((end - begin) // MINUTE + 1)
+                    ]
+                }
+            },
+        )
+
+    actions = {
+        "source": "fixture",
+        "splits": [{"effective_date": "2026-11-30", "old_shares": 1, "new_shares": 2}],
+        "dividends": [],
+    }
+    start, end = SESSION.day, date(2026, 11, 30)
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        raw, count = collect_series(client, start, end, "AAPL", "sip", actions)
+        assert count == 2
+        sessions = load_equity_series(raw, "AAPL")
+        assert [len(session.candles) for session in sessions] == [210, 390]
+        assert sessions[0].candles[-1].closed_at == CLOSE
+        assert sessions[1].split is not None
+        assert sessions[1].split.new_shares == 2
+        assert paths.count("/v2/calendar") == 1
+        assert paths.count("/v2/stocks/bars") == 2
+        calendar.reverse()
+        with pytest.raises(ValueError, match="unordered"):
+            collect_series(client, start, end, "AAPL", "sip", actions)

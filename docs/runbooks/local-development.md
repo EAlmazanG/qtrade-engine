@@ -9,11 +9,38 @@ Configure alternate ports in `.env` using `.env.example`. Keep research inputs a
 
 ## Use the local workspace
 
-Open the workspace at `http://127.0.0.1:3000`. Use **Backtesting** for registered replay datasets and **Experiments** for walk-forward jobs. **Connections** takes Alpaca Paper or Massive market-data credentials. It stores them in the capture service's process memory. Clear them from Connections or restart the capture service. The browser does not persist them in local storage. Downloaded evidence is available as a ZIP with Parquet and its manifest. The current backtester still uses its supported Kraken imports.
+Open the workspace at `http://127.0.0.1:3000`. Use **Backtesting** for registered replay datasets and **Experiments** for walk-forward jobs. **Connections** takes Alpaca Paper or Massive market-data credentials. It stores them in the capture service's process memory. Clear them from Connections or restart the capture service. The browser does not persist them in local storage. Download the ZIP containing Parquet and its manifest to import a complete equity session into Backtesting.
+
+For Kraken data, both research forms can apply the published Kraken Pro Spot entry-tier taker commission to the draft. The control updates the percentage commission only. Set the minimum commission, spread and slippage for the scenario, and confirm the applicable pair, account tier and fee schedule date. Run separately priced scenarios when comparing historical fees with current fees. [Kraken Pro fees](https://www.kraken.com/pro/fees) · [Platform cost comparison](../product/platform-costs.md).
 
 To enable local paper operations, run `make up PAPER=1`. On first use, save the displayed operator token in your password manager. Its hash and the paper configuration stay in the ignored private `var/local-paper` directory. Enter the token on the **Bots** page. The bot starts paused on a clean paper volume. The standalone operations deployment serves the same bot controls with its existing authentication. Configure its identities independently.
 
 Use `make status` to see which services are running. To switch an active workspace back to research only, run `make down` followed by `make up`.
+
+### Research access and local paper
+
+Backtesting, experiments and report comparison use local datasets. Start with `make up` and use public Kraken history or archives you are authorized to import. These workflows require no broker or exchange credentials. The final evaluation requires an operator-controlled dataset and ledger.
+
+If you choose to collect new US equity data through Connections, Alpaca requires its Paper account API key ID and secret for the configured market-data feed. Massive requires its market-data API key when used as a historical SIP reference. Confirm feed entitlement before collecting data. See the [Alpaca capture runbook](alpaca-market-data.md). Trading permissions and VPS access are outside the local research workflow.
+
+Local paper follows new public Kraken hourly bars as they arrive. The bot applies a supported strategy and risk limits to a virtual balance, simulates fills and costs, and records signals, orders and operator actions in its journal. This checks how a strategy and runner behave over elapsed time, including warm-up, stale data and reconnects. Historical replay processes an existing dataset and is the workflow for parameter exploration. Paper fills model execution and cannot establish actual broker fill quality.
+
+The Bots page uses a locally generated operator token. The simulator uses the public feed and needs no exchange account. An Alpaca Paper key in Connections authenticates market-data requests to Alpaca. The local paper venue is operated by qtrade-engine.
+
+### Prepare a qualified candidate for local paper
+
+After an accepted final evaluation on real data, the operator can prepare a paper configuration from the frozen candidate and its receipt in the private SQLite ledger. From the repository root, run the following command using the same research Python path as the CLI:
+
+```sh
+PYTHONPATH=packages/engine:packages/adapters:packages/research \
+  python3 -m qtrade_research.paper_candidate \
+  --candidate var/frozen-candidate.json --ledger /operator/private/evaluations.sqlite3 \
+  --evaluation-id "$QTRADE_EVALUATION_ID" \
+  --max-notional "$QTRADE_PAPER_NOTIONAL" --max-loss "$QTRADE_PAPER_LOSS" \
+  > var/paper-candidate.json
+```
+
+The generator reads the ledger in read-only mode. It copies the validated parameters and associates the candidate, experiment and evaluation IDs with the configuration. Review the data provenance and explicit risk limits before supplying the file through `QTRADE_LOCAL_PAPER_CONFIG_FILE`. Use a fresh local paper account volume for a different configuration. It starts paused. The hourly Kraken paper runner accepts threshold and moving average strategies with up to 719 closed bars of lookback. Synthetic receipt fixtures verify the handoff during development.
 
 Run `make ci` for the full check suite. For smaller edits, run `make lint typecheck SCOPE=python` or `make lint typecheck test SCOPE=web`. Use `make test SCOPE=api` for API tests or `make test SCOPE=core` for engine and paper operations tests. Run `make stage` to verify the standalone operations deployment in disposable containers.
 
@@ -33,11 +60,147 @@ PYTHONPATH=packages/engine:packages/adapters:packages/research \
 
 Threshold, cash and minimum commission use the quote currency. Quantity uses the base asset. Use decimal strings. Commission is the greater of the configured minimum and the traded amount times the rate. Half the spread plus slippage adjusts each simulated fill in the adverse direction.
 
-For a Kraken hourly archive, pass `--source-format kraken-ohlcvt` and the headerless CSV for the chosen pair. The archive's filename and provenance establish pair and interval because the rows carry neither field. The adapter rejects unexpected gaps in the continuous hourly sequence. REST input includes a current candle that the adapter excludes. [Kraken archive format](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) · [REST behavior](https://docs.kraken.com/api-reference/market-data/get-ohlc-data).
+The backtest catalog also includes **Moving average crossover**. Select it in the workbench or pass `--strategy moving-average` on the CLI. Replace `threshold` in the configuration with `fast_period` and `slow_period`, both whole-number strings measured in bars. The fast period must be shorter than the slow period. The strategy waits for a full slow window, then targets a long position when the fast mean exceeds the slow mean. It uses closed prices, with fills eligible from the following bar. For an equity series, a declared split rescales prior prices in the rolling windows on its effective date.
+
+For a Kraken hourly archive, pass `--source-format kraken-ohlcvt` and the headerless CSV for the chosen pair. The archive's filename and provenance establish pair and interval because the rows carry neither field. The adapter rejects unexpected gaps in the continuous hourly sequence. REST input includes a current candle that the adapter excludes. Replay also rejects closed hours without observed trades, since a carried-forward OHLC price cannot establish a next-open fill. [Kraken archive format](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) · [REST behavior](https://docs.kraken.com/api-reference/market-data/get-ohlc-data).
+
+### Extend a rolling Kraken history
+
+Save repeated public Kraken hourly OHLC responses as immutable JSON files. Merge overlapping snapshots for the same instrument before the older hours roll out of the endpoint.
+
+```sh
+python3 -m qtrade_research.kraken_rolling --instrument BTC/EUR \
+  --snapshot var/market-data/kraken-initial.json \
+  --snapshot var/market-data/kraken-update.json \
+  --output var/market-data/kraken-development-history.zip
+```
+
+The merge excludes the current candle in each response and requires at least one exactly matching closed hour when extending the series. It checks OHLC, volume and trade count, and rejects gaps, conflicting evidence and zero-trade hours. The ZIP contains the hourly CSV and a manifest with the source digests and time bounds. Retain the original responses, then extract the CSV to replay it using `kraken-ohlcvt` or to prepare comparable histories. This export uses the archive row format and preserves REST provenance. [Kraken REST OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data).
+
+### Prepare comparable Kraken histories
+
+Extract the official hourly CSV for each pair and supply an explicit development interval. This command groups the hours shared by the supplied pairs into continuous segments. It retains coverage and checksums for the sources and exported segments. Short segments remain listed in the manifest, with no files. The end timestamp is exclusive.
+
+```sh
+python3 -m qtrade_research.kraken_history \
+  --series BTC/EUR var/market-data/XBTEUR_60.csv \
+  --series ETH/EUR var/market-data/ETHEUR_60.csv \
+  --start 2023-01-01T00:00:00Z --end 2026-01-01T00:00:00Z \
+  --minimum-bars 2784 --output var/market-data/development-segments.zip
+```
+
+Use the module path from the previous example. Choose the minimum from the warm-up, training, gap and validation lengths in the study protocol. Extract the selected CSVs and register each with `kraken-ohlcvt` or run them directly in the CLI. Keep the ZIP, inputs and any final evaluation material in their designated local storage. [Kraken historical archives](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data).
+
+Use the prepared ZIP directly for a development batch on one instrument.
+
+```sh
+python3 -m qtrade_research.experiments run-batch \
+  --archive var/market-data/development-segments.zip \
+  --instrument BTC/EUR --config var/experiments/config.json \
+  --max-replays 350 --max-bar-work 550000 --segment-notional 500 \
+  > var/experiments/batch.json
+```
+
+The batch verifies member digests and time boundaries, lists skipped segments and checks both the per-experiment and batch budgets before replay. With `--segment-notional`, it sets the order quantity from the first observed opening in each segment and keeps it fixed within that segment. The optional amount is in EUR. The batch resets independently across gaps and returns a separate walk-forward report per segment. Use the reports for development comparisons and keep the independent final sample reserved.
+
+Declare `--minimum-retained-coverage 0.60` before the study to require that replayable contiguous segments span at least 60% of the interval declared in the archive. The command exits with a JSON diagnostic before replay if coverage falls short. On success it records the threshold in the batch identity and reports scheduled, shared, retained and scheduled validation hours. Retained hours include training and warm-up. Scheduled validation hours describe the plan and can include folds where no training setting qualifies.
 
 The report writes JSON to stdout with strategy and cost versions and a run ID derived from the model, exact dataset bytes and parameters. Invalid arguments, datasets or configurations exit with code 2 and a JSON diagnostic on stderr. Returns and drawdown are ratios. Equity marks open positions at each candle close, and drawdown is measured over those marks and starting equity. Gross P&L marks the same fills at their reference prices before fees. Net P&L uses adjusted fills and commissions. A final signal remains pending when no following candle exists. Exchange-specific lot sizes, latency, price increments, and fee rounding require a later execution model.
 
+For US equities, choose **Per share with a cap** under **Commission model** in Backtesting. For a JSON backtest or experiment, add `commission_per_share` and `maximum_fee_bps` to the costs object and set `commission_bps` to `"0"`. Use decimal strings. The commission is the greater of the per-order minimum and the rate times executed shares, capped by the stated fraction of executed notional. Spread and slippage remain independent. This models a fixed commission tier. Set the applicable tier explicitly and account for exchange and regulatory charges separately. [Example broker schedule](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php).
+
+Select **Per share with sell assessments** to add a fee on executed sell notional and a capped fee on executed sell shares. In JSON, add `sell_assessment_bps`, `sell_assessment_per_share` and `maximum_sell_share_assessment` to the per-share cost configuration. The report records these amounts separately from the broker commission. Match the rates to the historical period, trade eligibility and broker pass-through terms. The model uses exact decimals and does not apply statement rounding or venue rebates. [SEC Section 31 advisory](https://www.sec.gov/rules-regulations/fee-rate-advisories/2026-2) · [FINRA fee schedule filing](https://www.finra.org/sites/default/files/2024-11/NOF-IMM-EFF-FINRA-2024-019.pdf#page=6).
+
 The original entry point still accepts `PYTHONPATH=packages/engine python3 -m qtrade_engine path/to/fixture.json`.
+
+### Replay a US equity session
+
+Download a completed historical session from **Connections**. In **Backtesting**, choose **US equity session ZIP**, enter one symbol in the bundle and upload it. The same ZIP and configuration can run offline from the repository root.
+
+```sh
+PYTHONPATH="$PWD/packages/engine:$PWD/packages/adapters:$PWD/packages/research" \
+  uv run --project apps/research-api --locked python -m qtrade_research \
+  --instrument AAPL --source-format us-equity-session \
+  --data var/session.zip --config tests/fixtures/hourly-backtest-config.json
+```
+
+The import checks the original manifest and Parquet checksum. It requires a minute bar at every opening in the selected symbol's regular session, including shortened sessions. The report uses USD and whole shares. The historical feed has no receipt timestamps, so the model assumes availability at each minute close. A final signal remains pending.
+
+### Replay several US equity sessions
+
+Put each captured ZIP in one directory and name it after its New York market date, such as `2026-11-27.zip`. Prepare a `series.json` manifest using the regular sessions from your calendar source and corporate actions from your chosen reference. The following values illustrate the file format with synthetic events.
+
+```json
+{
+  "schema_version": 1,
+  "symbol": "AAPL",
+  "calendar_source": "Synthetic US regular sessions",
+  "sessions": ["2026-11-27", "2026-11-30"],
+  "corporate_actions": {
+    "source": "Synthetic fixture",
+    "splits": [{"effective_date": "2026-11-30", "new_shares": 2, "old_shares": 1}],
+    "dividends": [
+      {
+        "event_id": "fixture",
+        "ex_date": "2026-11-30",
+        "pay_date": "2026-12-01",
+        "amount_per_share": "1"
+      }
+    ]
+  }
+}
+```
+
+```sh
+export PYTHONPATH="$PWD/packages/engine:$PWD/packages/adapters:$PWD/packages/research"
+uv run --project apps/research-api --locked python -m qtrade_research.equity_series \
+  --instrument AAPL --manifest var/series.json --sessions var/equity-sessions \
+  --output var/equity-series.zip
+uv run --project apps/research-api --locked python -m qtrade_research \
+  --instrument AAPL --source-format us-equity-series \
+  --data var/equity-series.zip --config tests/fixtures/hourly-backtest-config.json
+```
+
+In the workbench, choose **US equity series ZIP** and upload the same file. The archive accepts up to 252 sessions subject to the 16 MiB upload limit. It must contain every declared session and use one provider and feed. Verify the calendar and corporate actions against their references before packing. Provide empty action lists only when the reference confirms there were no applicable events. Positions and pending signals carry into the next declared market session. Splits and dividend entitlements are applied before opening fills. A dividend on a split date uses the post-split share count.
+
+### Profile LEAN foreign exchange quotes
+
+Pass an authorized LEAN hourly OANDA quote ZIP to inspect bid and ask coverage without trading credentials.
+
+```sh
+python3 -m qtrade_research.lean_forex_profile \
+  --instrument EUR/USD --data var/market-data/eurusd.zip
+```
+
+The report checks the original archive and UTC hour order. It retains the feed identity and reports gaps, positive quote sizes and opening spreads. A quote bar has separate bid and ask prices and sizes.
+
+Pass `--calendar PATH` with a local copy of the LEAN market hours database to report gaps during expected sessions separately from scheduled closures. The check uses the instrument's schedule, falling back to the OANDA default when no specific entry exists. An hour is expected if any part of it intersects a regular market session. Calendar timestamps use the exchange's time zone, including daylight saving time. The report records both the calendar digest and entry. A calendar snapshot may differ from actual historical trading hours. [LEAN quote format](https://github.com/QuantConnect/Lean/blob/master/Data/forex/readme.md) · [LEAN market hours database](https://github.com/QuantConnect/Lean/blob/master/Data/market-hours/market-hours-database.json).
+
+### Compare LEAN trade and quote openings
+
+Use the paired trade and quote ZIPs for the same symbol and market date. Supply the verified regular session boundaries with UTC offsets.
+
+```sh
+python3 -m qtrade_research.lean_equity_execution_profile --instrument AAPL \
+  --trades var/market-data/20140605_trade.zip \
+  --quotes var/market-data/20140605_quote.zip \
+  --session-open 2014-06-05T09:30:00-04:00 --session-close 2014-06-05T16:00:00-04:00
+```
+
+The report matches minutes and lists missing, one-sided or crossed opening quotes. It measures full spread and the signed price difference from the trade opening to the ask for a buy and to the bid for a sell. Trade and quote openings within one minute can refer to different instants. Treat the results as descriptive price evidence for cost scenarios. [LEAN equity bar format](https://www.quantconnect.com/docs/v2/lean-engine/data-format/us-equity).
+
+### Import LEAN equity history
+
+Use an authorized raw QuantConnect LEAN US equity minute trade ZIP for one symbol and market date. Supply the verified regular session boundaries with UTC offsets.
+
+```sh
+python3 -m qtrade_research.lean_import \
+  --data var/market-data/20140609_trade.zip --instrument AAPL \
+  --session-open 2014-06-09T09:30:00-04:00 --session-close 2014-06-09T16:00:00-04:00 \
+  --output var/market-data/2014-06-09.zip
+```
+
+The importer checks the member name and minute coverage, converts the scaled prices and records the original ZIP digest with the `quantconnect` provider and `lean-us-equity` feed. Register the result as **US equity session ZIP** or combine it with other LEAN sessions using the series workflow above. Supply split and dividend events from an independent reference when packing a series. [LEAN US equity format](https://www.quantconnect.com/docs/v2/lean-engine/data-format/us-equity).
 
 ## Register data for local research jobs
 
@@ -50,7 +213,7 @@ curl --fail-with-body --silent --show-error \
   'http://127.0.0.1:8000/api/v1/datasets?instrument=BTC%2FEUR&source_format=kraken-ohlcvt'
 ```
 
-The API validates hourly Kraken archive or saved REST input before storing it. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. New uploads store a private Parquet snapshot and gzip source archive beside SQLite. Dataset read responses contain metadata.
+The API validates hourly Kraken archives, saved REST input and US equity session bundles before storing them. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. Kraken uploads store a private Parquet snapshot and gzip source archive beside SQLite. Equity uploads retain the original checked ZIP in that volume. Dataset read responses contain metadata.
 
 ## Run and reopen a backtest
 
@@ -63,6 +226,10 @@ In Compose the worker starts automatically. For a native setup, use the same dat
 ## Walk-forward experiments
 
 Open **Walk-forward experiments** in the research web. Select a registered development dataset and set the thresholds, window sizes, costs, constraints and budget. Follow or cancel the job from its URL. The report compares the selected strategy with buy and hold per window and cost scenario, and shows each training attempt.
+
+Use **Load moving average example** to switch the experiment configuration to a period grid. For the CLI or API, replace `thresholds` with `period_grid` and remove `threshold` from `parameters`. Each grid entry specifies integer `fast_period` and `slow_period`; the fast period must be shorter than the slow period. Set `warmup_bars` to at least the longest slow period minus one. A frozen moving average candidate reserves its first declared warm-up bars inside the operator-provided final sample. The evaluation receipt covers the entire sample and identifies the first scored bar.
+
+For equities, select a registered session or series. Window lengths are counts of regular-session minute bars, including a partial window within a session when the boundary falls there. A position starts flat at each scored window and warm-up updates only strategy state. Splits and dividends in the scored window use the original session opening boundary. The reports show USD. Hourly volatility and Sharpe are left unset because overnight intervals and intraday minutes have different durations. Use the same corporate-action reference for research and final evaluation.
 
 For offline development, run the synthetic fixture from the repository root.
 
@@ -79,16 +246,75 @@ To use the durable worker from an agent, run `python3 -m qtrade_research.experim
 
 For an experiment requested from an agent, write down the hypothesis and allowed development dataset before choosing the grid, objective, costs and replay budget. Keep the report ID, failed trials, benchmark, fold results and stress comparisons in the proposal. Report **no candidate** when the gates fail. The synthetic fixture is for checking behavior. It is not market evidence.
 
+For a low-frequency study, declare aggregate acceptance rules in `rules` before running the experiment. Add `validation_minimum_folds`, `validation_minimum_fills`, `validation_minimum_excess_folds`, `final_minimum_bars` and `final_minimum_fills` as integers. In this protocol, `minimum_fills` applies to training and the validation minimum applies across folds. Successful comparisons are required in every fold. Each fold must respect the drawdown cap and have zero rejected strategy orders. Under each cost scenario, the compounded strategy return must be positive and exceed the benchmark. The minimum excess-fold count measures how often strategy return exceeds the benchmark. The frozen candidate carries separate final requirements for scored bars and fills, and the final run must beat the benchmark at every declared cost level. Use a fresh, reserved final interval for each selection process.
+
+To make paired return uncertainty part of aggregate acceptance, set `validation_minimum_excess_lower_95` to a non-negative decimal ratio and require at least 12 validation folds. With `"0"`, both bootstrap lower endpoints must exceed zero under each cost scenario. Decide the threshold before running the experiment. The optional gate uses the existing paired moving-block diagnostic for two- and three-fold blocks. It does not account for searching many strategies or repeated use of the same market period. Reserve the independent final sample as usual.
+
+Run `python3 -m qtrade_research.experiments sensitivity` with the original `--data`, `--config`, `--instrument`, `--source-format` and completed `--report` to replay every fixed grid setting on the same development validation windows. Use `--scenario NAME` to select a configured cost stress. The command checks the experiment identity against the inputs, uses the configured replay and bar budgets, and preserves each trial and benchmark. This retrospective comparison helps identify sensitivity to parameter choices. It produces no candidate or final evaluation receipt.
+
+Add `--joint-diagnostic` to test the fixed grid's maximum mean excess return over the matched benchmark. The diagnostic centers each setting's paired excess and resamples the same contiguous blocks for every setting. It reports a separate upper-tail probability for each of the two- and three-fold block lengths, with 4,000 deterministic draws. It requires at least 12 validation folds, two settings and complete comparisons across the entire grid. The operation has an explicit local work limit. The calculation describes the supplied grid and scenario. It does not account for choices of prior experiments, markets, windows or costs, and it does not qualify a candidate. [Reality-check methodology](https://doi.org/10.1111/1468-0262.00152).
+
+Add `--window-notional 500` to size the strategy and benchmark to the same 500 EUR or USD reference amount at each validation window's first opening. The command rounds down to eight decimal places for crypto and whole shares for equities, then holds the resulting order quantity fixed for that window. Later price changes and execution costs can still affect affordability. The report records both the quote amount and each window's quantity. Venue minimums and fee-currency precision remain outside this research sizing rule.
+
+In a completed experiment, open **Return uncertainty**, select a cost scenario and choose **Estimate uncertainty**. The report shows the mean difference between paired strategy and benchmark net returns in percentage points per validation fold. From the CLI, run `python3 -m qtrade_research.experiments diagnose --report var/experiments/report.json`, with `--scenario NAME` for a configured cost stress. The same calculation is available at `GET /api/v1/experiments/{id}/report/uncertainty?scenario=base`. Starting at 12 consecutive equal-size folds with complete comparisons, the diagnostic returns 95% percentile bootstrap intervals for two- and three-fold moving blocks using 4,000 deterministic draws each. It assumes weak dependence and a sufficiently stable distribution across folds. It leaves out uncertainty from searching across experiments and market regimes. Use it as development evidence and keep the independent final sample reserved. [Moving-block bootstrap](https://doi.org/10.1214/aos/1176347265).
+
 ### Operator-only final validation
 
-Freeze a proposal from a trusted completed report. Keep the real final sample and receipt directory under the operator's account outside the research volume, repository and agent sandbox.
+Verify an agent-produced proposal against the original development data and configuration before freezing it. Keep the real final sample and receipt directory under the operator's account outside the research volume, repository and agent sandbox.
 
 ```sh
 python3 -m qtrade_research.experiments freeze \
-  --report var/experiments/report.json > var/experiments/frozen-candidate.json
+  --report var/experiments/report.json --research-data var/experiments/development.csv \
+  --research-config var/experiments/config.json > var/experiments/frozen-candidate.json
+```
+
+Reserve exact bounds before opening or selecting the held-out file. From the operator's environment, use the same receipt ledger the isolated evaluator will mount. The end is the last close, and the bounds include warm-up bars. The reservation command reads the candidate and ledger.
+
+```sh
+python3 -m qtrade_research.experiments reserve-final \
+  --candidate var/experiments/frozen-candidate.json \
+  --ledger /operator/private/receipts/evaluations.sqlite3 \
+  --source-format kraken-ohlcvt \
+  --start 2026-12-01T00:00:00Z --end 2027-01-01T00:00:00Z
+```
+
+The ledger keeps the first reservation, blocks other candidates from consuming the interval for that instrument, and requires the exact candidate, format and bounds when recording the receipt. An identical reservation returns the same ID. Migrate earlier receipt ledgers by continuing to use the same file. Past receipts remain readable.
+
+```sh
 sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
   var/experiments/frozen-candidate.json /operator/private/final.csv \
   kraken-ohlcvt /operator/private/receipts
 ```
 
-Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads only the two explicitly mounted inputs and writes only to the receipt directory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. Keep a new interval for any retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
+Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. The ledger records one final attempt per candidate and source experiment, including rejection. An exact retry returns the existing receipt. Reserve a new interval and run a new development experiment for a retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
+
+For equities, pass the original development ZIP as `--research-data`. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation. For a trusted existing report, `freeze` can still read the report and its required source metadata without repeating the development replay.
+
+### Review a completed paper period
+
+Use the operator's read-only copy of the operations database and the evidence-linked configuration used by the runner. Set hour-aligned bounds with an explicit UTC offset. The end is exclusive.
+
+```sh
+PYTHONPATH=apps/runner:packages/engine:packages/adapters \
+  python3 -m qtrade_runner.paper_review \
+  --ledger /operator/private/operations.sqlite3 --config var/paper-candidate.json \
+  --start 2026-12-01T00:00:00Z --end 2026-12-02T00:00:00Z
+```
+
+The report covers the observed hour count, gaps, skip reasons, feed and decision delays, unmatched signals and recorded friction for automatic orders. It recomputes the target from the prices the strategy saw and checks matched fills against the expected simulated opening price, quantity and fee. Manual commands remain in the operations journal. Set the observation window and acceptance criteria before starting a candidate in paper. The panel highlights held states such as stale data, insufficient warm-up, reconciliation and active risk limits.
+
+For a supervised trial, record the dates and limits before the start. Choose the minimum execution count for the expected strategy frequency. Keep the protocol and evidence with the operator.
+
+```sh
+export PYTHONPATH=apps/runner:packages/engine:packages/adapters
+python3 -m qtrade_runner.paper_protocol --config var/paper-candidate.json \
+  --start 2026-12-03T00:00:00Z --end 2026-12-17T00:00:00Z \
+  --minimum-decision-coverage 0.95 --minimum-matched-executions 3 \
+  --maximum-feed-lag-ms 45000 --maximum-decision-lag-ms 60000 \
+  --output /operator/private/paper-protocol.json
+python3 -m qtrade_runner.paper_review \
+  --ledger /operator/private/operations.sqlite3 --config var/paper-candidate.json \
+  --protocol /operator/private/paper-protocol.json
+```
+
+Protocol review counts running decisions and unchanged positions toward coverage. Paused, missed and held hours reduce decision coverage. The gate checks latency, execution count, unmatched signals and replay discrepancies. It reports `collecting` until the end of the declared interval and then reports `accepted` or `rejected` with the individual checks.

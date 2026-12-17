@@ -52,25 +52,44 @@ def _get(client: httpx.Client, url: str, params: dict[str, str]) -> object:
 
 
 def get_session(client: httpx.Client, day: date) -> Session:
-    value = day.isoformat()
-    rows = _get(client, CALENDAR_URL, {"start": value, "end": value})
-    if rows == []:
-        raise AlpacaError(f"No regular US equity session on {value}")
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+    sessions = get_sessions(client, day, day)
+    if not sessions:
+        raise AlpacaError(f"No regular US equity session on {day.isoformat()}")
+    return sessions[0]
+
+
+def get_sessions(client: httpx.Client, start: date, end: date) -> tuple[Session, ...]:
+    if start > end:
+        raise ValueError("Market calendar start must not follow its end")
+    rows = _get(client, CALENDAR_URL, {"start": start.isoformat(), "end": end.isoformat()})
+    if not isinstance(rows, list) or len(rows) > (end - start).days + 1:
         raise AlpacaError("Invalid Alpaca regular-session calendar")
-    item = rows[0]
-    open_time, close_time = item.get("open"), item.get("close")
-    if (
-        item.get("date") != value
-        or not isinstance(open_time, str)
-        or not isinstance(close_time, str)
-    ):
-        raise AlpacaError("Invalid Alpaca regular-session boundaries")
-    return Session(
-        day,
-        datetime.combine(day, time.fromisoformat(open_time), MARKET_ZONE).astimezone(UTC),
-        datetime.combine(day, time.fromisoformat(close_time), MARKET_ZONE).astimezone(UTC),
-    )
+    sessions: list[Session] = []
+    for item in rows:
+        if not isinstance(item, dict):
+            raise AlpacaError("Invalid Alpaca regular-session calendar")
+        day_text, opens, closes = item.get("date"), item.get("open"), item.get("close")
+        if (
+            not isinstance(day_text, str)
+            or not isinstance(opens, str)
+            or not isinstance(closes, str)
+        ):
+            raise AlpacaError("Invalid Alpaca regular-session boundaries")
+        day = date.fromisoformat(day_text)
+        if (
+            day.isoformat() != day_text
+            or not start <= day <= end
+            or (sessions and day <= sessions[-1].day)
+        ):
+            raise AlpacaError("Alpaca calendar dates are unordered or outside the range")
+        sessions.append(
+            Session(
+                day,
+                datetime.combine(day, time.fromisoformat(opens), MARKET_ZONE).astimezone(UTC),
+                datetime.combine(day, time.fromisoformat(closes), MARKET_ZONE).astimezone(UTC),
+            )
+        )
+    return tuple(sessions)
 
 
 def history(

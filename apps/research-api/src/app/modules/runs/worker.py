@@ -1,4 +1,5 @@
 import csv
+import json
 import logging
 import signal
 from dataclasses import asdict
@@ -8,17 +9,30 @@ from pathlib import Path
 from threading import Event
 
 from duckdb import DuckDBPyConnection
-from qtrade_research.backtest import create_manifest, encode_json, parse_parameters, run_normalized
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    create_manifest,
+    encode_json,
+    load_equity_history,
+    parse_parameters,
+    run_equity_sessions,
+    run_normalized,
+)
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.session import SessionLocal, engine
 from app.modules.datasets.model import DatasetRecord
-from app.modules.datasets.storage import open_market_reader, read_dataset
+from app.modules.datasets.storage import open_market_reader, read_dataset, read_equity_bundle
 from app.modules.experiments.worker import process_experiment, recover_experiments
 from app.modules.runs.model import RunRecord
 
 logger = logging.getLogger(__name__)
+
+
+class InvalidRunManifestError(ValueError):
+    pass
 
 
 def recover_interrupted(sessions: sessionmaker[Session]) -> None:
@@ -52,20 +66,42 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
         with sessions() as database:
             run = database.get_one(RunRecord, run_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
-            candles = read_dataset(database, dataset, market)
+            stored = json.loads(run.manifest)
+            strategy = stored.get("strategy") if isinstance(stored, dict) else None
+            if strategy not in ("close-threshold", "moving-average"):
+                raise InvalidRunManifestError("Unsupported stored strategy")
             manifest = create_manifest(
                 dataset.sha256,
                 dataset.instrument,
                 dataset.source_format,
-                parse_parameters(run.parameters.encode()),
+                parse_parameters(run.parameters.encode(), strategy),
             )
             stored_manifest = run.manifest
+            if (
+                dataset.source_format == EQUITY_FORMAT
+                or dataset.source_format == EQUITY_SERIES_FORMAT
+            ):
+                raw = read_equity_bundle(database, dataset)
+                source_format = dataset.source_format
+                candles = None
+            else:
+                candles = read_dataset(database, dataset, market)
+                raw = None
+                source_format = None
 
-        result = run_normalized(candles, manifest)
+        if raw is not None and source_format is not None:
+            result = run_equity_sessions(
+                load_equity_history(raw, manifest.instrument, source_format), manifest
+            )
+        else:
+            assert candles is not None
+            result = run_normalized(candles, manifest)
         if result.run_id == run_id and encode_json(asdict(result.manifest)) == stored_manifest:
             report = encode_json(asdict(result))
         else:
             error_code = "run_identity_changed"
+    except (InvalidRunManifestError, json.JSONDecodeError):
+        error_code = "run_identity_changed"
     except (ValueError, DecimalException, csv.Error):
         error_code = "invalid_run_data"
     except Exception:

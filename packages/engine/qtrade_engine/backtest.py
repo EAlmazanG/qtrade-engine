@@ -79,8 +79,53 @@ class ExecutionCosts:
         direction = 1 if side == "buy" else -1
         return reference_price * (1 + direction * adjustment)
 
-    def commission(self, notional: Decimal) -> Decimal:
+    def commission(self, notional: Decimal, *, quantity: Decimal | None = None) -> Decimal:
         return max(self.minimum_fee, notional * self.commission_bps / BASIS_POINTS)
+
+
+@dataclass(frozen=True)
+class ShareExecutionCosts(ExecutionCosts):
+    version: ClassVar[int] = 2
+    commission_per_share: Decimal
+    maximum_fee_bps: Decimal
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        fees = (self.commission_per_share, self.maximum_fee_bps)
+        if self.commission_bps or any(not fee.is_finite() or fee < 0 for fee in fees):
+            raise ValueError(
+                "Share commissions require non-negative amounts and zero commission bps"
+            )
+
+    def commission(self, notional: Decimal, *, quantity: Decimal | None = None) -> Decimal:
+        if quantity is None:
+            raise ValueError("A per-share commission requires the executed share quantity")
+        commission = max(self.minimum_fee, quantity * self.commission_per_share)
+        return min(commission, notional * self.maximum_fee_bps / BASIS_POINTS)
+
+
+@dataclass(frozen=True)
+class AssessedShareCosts(ShareExecutionCosts):
+    version: ClassVar[int] = 3
+    sell_assessment_bps: Decimal
+    sell_assessment_per_share: Decimal
+    maximum_sell_share_assessment: Decimal
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        fees = (
+            self.sell_assessment_bps,
+            self.sell_assessment_per_share,
+            self.maximum_sell_share_assessment,
+        )
+        if any(not fee.is_finite() or fee < 0 for fee in fees):
+            raise ValueError("Sell assessment amounts must be finite and non-negative")
+
+    def assess_sale(self, price: Decimal, shares: Decimal) -> Decimal:
+        fee = price * shares * self.sell_assessment_bps / BASIS_POINTS
+        if price >= self.sell_assessment_per_share:
+            fee += min(shares * self.sell_assessment_per_share, self.maximum_sell_share_assessment)
+        return fee
 
 
 @dataclass(frozen=True)

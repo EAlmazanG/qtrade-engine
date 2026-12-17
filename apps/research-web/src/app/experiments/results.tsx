@@ -1,4 +1,5 @@
 import type { ExperimentReport } from './contract';
+import { FoldUncertainty } from './fold-diagnostic';
 
 const percentage = new Intl.NumberFormat('en', {
   style: 'percent',
@@ -10,6 +11,11 @@ function percent(value?: string | null) {
 
 export function ExperimentResults({ report }: { report: ExperimentReport }) {
   const id = report.experiment_id;
+  const label =
+    report.proposed_periods !== undefined ? 'Fast / slow' : 'Threshold';
+  const displayPeriod = (
+    periods?: { fast_period: number; slow_period: number } | null,
+  ) => (periods ? `${periods.fast_period} / ${periods.slow_period}` : null);
   return (
     <article className="report">
       <div className="section-heading">
@@ -34,10 +40,21 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
           <dd>{percent(report.compounded_benchmark_return)}</dd>
         </div>
         <div>
-          <dt>Proposed threshold</dt>
-          <dd>{report.proposed_threshold ?? 'No candidate'}</dd>
+          <dt>
+            {label === 'Threshold' ? 'Proposed threshold' : 'Proposed periods'}
+          </dt>
+          <dd>
+            {displayPeriod(report.proposed_periods) ??
+              report.proposed_threshold ??
+              'No candidate'}
+          </dd>
         </div>
       </dl>
+      <FoldUncertainty
+        key={id}
+        experimentId={id}
+        scenarios={report.scenarios}
+      />
       <h3>Validation by window and cost scenario</h3>
       <div
         className="table-scroll"
@@ -50,7 +67,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
             <tr>
               {[
                 'Window',
-                'Threshold',
+                label,
                 'Costs',
                 'Strategy',
                 'Buy and hold',
@@ -75,7 +92,9 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                       {index + 1} · bars {fold.window.validation.start}–
                       {fold.window.validation.stop - 1}
                     </td>
-                    <td>{fold.selected}</td>
+                    <td>
+                      {displayPeriod(fold.selected_periods) ?? fold.selected}
+                    </td>
                     <td>{scenario}</td>
                     <td>
                       {strategy.metrics
@@ -93,7 +112,8 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                     <td>
                       {strategy.metrics
                         ? Number(strategy.metrics.total_cost).toFixed(2) +
-                          ' EUR'
+                          ' ' +
+                          report.currency
                         : '—'}
                     </td>
                     <td>{strategy.metrics?.fills ?? '—'}</td>
@@ -119,7 +139,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
         <table>
           <thead>
             <tr>
-              {['Window', 'Threshold', 'Status', 'Net return', 'Reason'].map(
+              {['Window', label, 'Status', 'Net return', 'Reason'].map(
                 (label) => (
                   <th key={label} scope="col">
                     {label}
@@ -133,7 +153,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
               fold.trials.map((trial) => (
                 <tr key={`${index}-${trial.id}`}>
                   <td>{index + 1}</td>
-                  <td>{trial.threshold}</td>
+                  <td>{displayPeriod(trial.periods) ?? trial.threshold}</td>
                   <td>{trial.status}</td>
                   <td>{percent(trial.metrics?.net_return)}</td>
                   <td>{trial.reason ?? '—'}</td>

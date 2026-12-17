@@ -1,21 +1,24 @@
 import json
 import logging
 import os
+import re
 import signal
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Context, Decimal, DecimalException, localcontext
 from fcntl import LOCK_EX, LOCK_NB, flock
 from hashlib import sha256
+from itertools import pairwise
 from pathlib import Path
 from sqlite3 import Connection, Row
 from threading import Event
 from typing import Protocol
 
-from qtrade_adapters.kraken import PAIR_KEYS
-from qtrade_engine.backtest import CloseThreshold, ExecutionCosts
+from qtrade_adapters.kraken import PAIR_KEYS, PAPER_MAX_LOOKBACK
+from qtrade_engine.backtest import Candle, CloseThreshold, ExecutionCosts
+from qtrade_engine.moving_average import MovingAverage
 
-from qtrade_runner.feed import Snapshot, latest_hour
+from qtrade_runner.feed import HourlyFeed, Snapshot
 from qtrade_runner.store import audit, connect, migrate
 from qtrade_runner.venue import Order, Outcome, PaperVenue, Side
 
@@ -27,16 +30,31 @@ ORDER_OPEN_WINDOW = timedelta(seconds=90)
 @dataclass(frozen=True)
 class Configuration:
     instrument: str
-    threshold: Decimal
+    threshold: Decimal | None
     order_quantity: Decimal
     initial_cash: Decimal
     max_notional: Decimal
     max_loss: Decimal
     costs: ExecutionCosts
+    moving_average: MovingAverage | None = None
+    research_evidence: dict[str, str] | None = None
+
+    @property
+    def history_length(self) -> int:
+        return self.moving_average.slow_period if self.moving_average else 2
 
     @property
     def id(self) -> str:
-        material = json.dumps(asdict(self), default=str, separators=(",", ":"), sort_keys=True)
+        settings = asdict(self)
+        if self.moving_average is None:
+            del settings["moving_average"]
+        else:
+            settings["strategy_version"] = self.moving_average.version
+        if self.research_evidence is None:
+            del settings["research_evidence"]
+        elif self.moving_average is None:
+            settings["strategy_version"] = CloseThreshold.version
+        material = json.dumps(settings, default=str, separators=(",", ":"), sort_keys=True)
         return sha256(material.encode()).hexdigest()
 
 
@@ -50,17 +68,42 @@ class Venue(Protocol):
 
 def load_config(path: Path) -> Configuration:
     raw = json.loads(path.read_bytes(), parse_float=Decimal)
+    if ("threshold" in raw) == ("moving_average" in raw):
+        raise ValueError("Select exactly one paper strategy")
+    moving = None
+    if "moving_average" in raw:
+        periods = raw["moving_average"]
+        if (
+            not isinstance(periods, dict)
+            or periods.keys() != {"fast_period", "slow_period"}
+            or any(type(period) is not int for period in periods.values())
+        ):
+            raise ValueError("Paper moving averages require integer fast and slow periods")
+        moving = MovingAverage(periods["fast_period"], periods["slow_period"])
+        if moving.slow_period > PAPER_MAX_LOOKBACK:
+            raise ValueError("Paper moving average exceeds the supported feed lookback")
+    evidence = raw.get("research_evidence")
+    if evidence is not None and (
+        not isinstance(evidence, dict)
+        or evidence.keys() != {"candidate_id", "evaluation_id", "source_experiment_id"}
+        or any(
+            not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+            for value in evidence.values()
+        )
+    ):
+        raise ValueError("Invalid paper research evidence identifiers")
     config = Configuration(
         raw["instrument"],
-        Decimal(raw["threshold"]),
+        None if moving else Decimal(raw["threshold"]),
         Decimal(raw["order_quantity"]),
         Decimal(raw["initial_cash"]),
         Decimal(raw["max_notional"]),
         Decimal(raw["max_loss"]),
         ExecutionCosts(**{key: Decimal(value) for key, value in raw["costs"].items()}),
+        moving,
+        evidence,
     )
     values = (
-        config.threshold,
         config.order_quantity,
         config.initial_cash,
         config.max_notional,
@@ -68,6 +111,8 @@ def load_config(path: Path) -> Configuration:
     )
     if config.instrument not in PAIR_KEYS or any(not x.is_finite() or x <= 0 for x in values):
         raise ValueError("Invalid paper instrument or risk limits")
+    if config.threshold is not None:
+        CloseThreshold(config.threshold)
     if config.max_loss >= config.initial_cash or config.max_notional > config.initial_cash:
         raise ValueError("Paper account limits must fit the initial cash")
     return config
@@ -106,6 +151,9 @@ class Runner:
             )
             if fresh and snapshot is not None and reconciled and self._risk_exceeded(db, snapshot):
                 healthy = "risk_limit"
+            elif fresh and snapshot is not None and reconciled and self.config.moving_average:
+                if self._strategy_history(snapshot) is None:
+                    healthy = "warming_up"
             prior_status = self._state(db)["status"]
             with db:
                 db.execute("UPDATE bot SET heartbeat=?,status=? WHERE id=1", (time, healthy))
@@ -164,6 +212,18 @@ class Runner:
             notional > self.config.max_notional
             or self.config.initial_cash - equity >= self.config.max_loss
         )
+
+    def _strategy_history(self, quote: Snapshot) -> tuple[Candle, ...] | None:
+        length = self.config.history_length
+        candles = quote.history[-length:]
+        if (
+            len(candles) != length
+            or candles[-1] != quote.closed
+            or any(candle.closed_at - candle.opened_at != timedelta(hours=1) for candle in candles)
+            or any(left.closed_at != right.opened_at for left, right in pairwise(candles))
+        ):
+            return None
+        return candles
 
     def _commands(
         self,
@@ -259,19 +319,56 @@ class Runner:
         delay_ms = int((now - quote.open_time).total_seconds() * 1000)
         gap = previous is not None and datetime.fromisoformat(previous) < quote.closed.opened_at
         quantity = Decimal(state["quantity"])
-        target = CloseThreshold(self.config.threshold).target_position(quote.closed)
-        if (
-            gap
-            or now - quote.open_time > ORDER_OPEN_WINDOW
-            or state["mode"] != "running"
-            or healthy != "ready"
-            or target == int(quantity > 0)
-        ):
+        moving = self.config.moving_average
+        candles = self._strategy_history(quote) if moving is not None else (quote.closed,)
+        target = None
+        if moving is None:
+            assert self.config.threshold is not None
+            target = CloseThreshold(self.config.threshold).target_position(quote.closed)
+        elif candles:
+            strategy = moving.start()
+            for candle in candles:
+                target = strategy.target_position(candle)
+
+        reason = "signal"
+        if gap:
+            reason = "feed_gap"
+        elif target is None:
+            reason = "insufficient_history"
+        elif now - quote.open_time > ORDER_OPEN_WINDOW:
+            reason = "missed_open"
+        elif state["mode"] != "running":
+            reason = "paused"
+        elif healthy != "ready":
+            reason = str(healthy)
+        elif target == int(quantity > 0):
+            reason = "position_unchanged"
+
+        observation = None
+        if self.config.research_evidence:
+            observation = {
+                "open_at": quote.open_time.isoformat(),
+                "opening": str(quote.opening),
+                "closed_at": closed_at,
+                "observed_at": quote.observed_at.isoformat(),
+                "observed_delay_ms": int(
+                    (quote.observed_at - quote.open_time).total_seconds() * 1000
+                ),
+                "decision_delay_ms": delay_ms,
+                "closing_prices": [str(candle.closing) for candle in candles or ()],
+                "position": str(quantity),
+                "target": target,
+                "decision": reason,
+            }
+
+        if reason != "signal":
             with db:
                 db.execute(
                     "UPDATE bot SET last_close=?,next_open_delay_ms=? WHERE id=1",
                     (closed_at, delay_ms),
                 )
+                if observation is not None:
+                    audit(db, time, "paper_observation", self.config.id, **observation)
                 if gap:
                     audit(
                         db, time, "feed_gap", "bot", previous_close=previous, next_close=closed_at
@@ -294,6 +391,7 @@ class Runner:
             "signal",
             close_at=closed_at,
             delay_ms=delay_ms,
+            observation=observation,
         )
 
     def _place(
@@ -310,12 +408,18 @@ class Runner:
         close_at: str | None = None,
         delay_ms: int | None = None,
         command_id: str | None = None,
+        observation: dict[str, object] | None = None,
     ) -> str:
         price = self.config.costs.execution_price(quote, side)
         amount = quantity * price
         fee = self.config.costs.commission(amount)
         with db:
+            if observation is not None:
+                audit(
+                    db, time, "paper_observation", self.config.id, **observation, order_id=order_id
+                )
             if close_at is not None:
+                strategy = self.config.moving_average or CloseThreshold
                 db.execute(
                     "UPDATE bot SET last_close=?,next_open_delay_ms=? WHERE id=1",
                     (close_at, delay_ms),
@@ -328,9 +432,14 @@ class Runner:
                     side=side,
                     close_at=close_at,
                     config_id=self.config.id,
-                    strategy=CloseThreshold.identifier,
-                    strategy_version=CloseThreshold.version,
+                    strategy=strategy.identifier,
+                    strategy_version=strategy.version,
                     cost_model_version=ExecutionCosts.version,
+                    **(
+                        {"research_evidence": self.config.research_evidence}
+                        if self.config.research_evidence
+                        else {}
+                    ),
                 )
             if side == "buy" and amount > self.config.max_notional:
                 audit(db, time, "order_blocked", order_id, reason="notional_limit")
@@ -414,9 +523,10 @@ def main() -> int:
         runner = Runner(
             path, config, PaperVenue(Path(os.environ["QTRADE_PAPER_DB"]), config.initial_cash)
         )
+        feed = HourlyFeed(config.instrument, config.history_length)
         while not shutdown.is_set():
             try:
-                snapshot = latest_hour(config.instrument)
+                snapshot = feed.sample(datetime.now(UTC))
             except (OSError, ValueError, DecimalException, KeyError, StopIteration):
                 snapshot = None
             runner.cycle(datetime.now(UTC), snapshot)

@@ -34,6 +34,20 @@ class HistoricalAdapterTest(TestCase):
         self.assertEqual(archive.skipped_open_candles, 0)
         self.assertEqual(rest.skipped_open_candles, 1)
 
+    def test_open_no_trade_hour_is_excluded_but_closed_empty_hour_is_refused(self) -> None:
+        payload = json.loads(snapshot())
+        rows = payload["result"]["XXBTZEUR"]
+        rows[-1][-2:] = ["0", 0]
+        self.assertEqual(
+            len(load_hourly(json.dumps(payload).encode(), "BTC/EUR", "kraken-ohlc-rest").candles), 3
+        )
+        rows[-2][-2:] = ["0", 0]
+        with self.assertRaisesRegex(ValueError, "No observed trades"):
+            load_hourly(json.dumps(payload).encode(), "BTC/EUR", "kraken-ohlc-rest")
+        first = ARCHIVE.read_bytes().splitlines()[0]
+        with self.assertRaisesRegex(ValueError, "No observed trades"):
+            load_hourly(first.rsplit(b",", 2)[0] + b",0,0", "BTC/EUR", "kraken-ohlcvt")
+
     def test_wrong_pair_or_failed_response_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "does not match"):
             load_hourly(snapshot("XETHZEUR"), "BTC/EUR", "kraken-ohlc-rest")

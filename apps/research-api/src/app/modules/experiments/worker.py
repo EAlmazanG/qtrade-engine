@@ -5,14 +5,24 @@ from dataclasses import asdict
 from decimal import DecimalException
 
 from duckdb import DuckDBPyConnection
-from qtrade_research.backtest import encode_json
-from qtrade_research.experiment import ExperimentCancelledError, identify, run_normalized_experiment
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    encode_json,
+    load_equity_history,
+)
+from qtrade_research.experiment import (
+    ExperimentCancelledError,
+    identify,
+    run_equity_experiment,
+    run_normalized_experiment,
+)
 from qtrade_research.experiment_spec import parse_experiment
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.modules.datasets.model import DatasetRecord
-from app.modules.datasets.storage import read_dataset
+from app.modules.datasets.storage import read_dataset, read_equity_bundle
 from app.modules.experiments.model import ExperimentRecord
 
 logger = logging.getLogger(__name__)
@@ -68,14 +78,27 @@ def process_experiment(
         with sessions() as database:
             run = database.get_one(ExperimentRecord, experiment_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
-            candles = read_dataset(database, dataset, market)
+            source_format = dataset.source_format
+            if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+                raw = read_equity_bundle(database, dataset)
+                candles = None
+            else:
+                candles = read_dataset(database, dataset, market)
+                raw = None
             identity = identify(
                 dataset.sha256,
                 dataset.instrument,
                 dataset.source_format,
                 parse_experiment(json.loads(run.configuration)),
             )
-        result = run_normalized_experiment(candles, identity, checkpoint=checkpoint)
+        if raw is not None and (
+            source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT
+        ):
+            equity = load_equity_history(raw, identity.instrument, source_format)
+            result = run_equity_experiment(equity, identity, checkpoint=checkpoint)
+        else:
+            assert candles is not None
+            result = run_normalized_experiment(candles, identity, checkpoint=checkpoint)
         if result.experiment_id == experiment_id:
             report = encode_json(asdict(result))
         else:

@@ -15,6 +15,7 @@ beforeEach(() => {
           {
             id,
             instrument: 'BTC/EUR',
+            source_format: 'kraken-ohlcvt',
             candle_count: 3,
             first_opened_at: '2026-01-01T09:00:00Z',
             last_closed_at: '2026-01-01T12:00:00Z',
@@ -28,12 +29,58 @@ beforeEach(() => {
             id: 'close-threshold',
             name: 'Close threshold',
             version: 1,
+            share_cost_fields: [
+              {
+                path: 'costs.commission_per_share',
+                label: 'Commission per share',
+                unit: 'USD',
+                default: '0',
+              },
+              {
+                path: 'costs.maximum_fee_bps',
+                label: 'Maximum commission',
+                unit: 'bps',
+                default: '100',
+              },
+            ],
+            assessment_cost_fields: [
+              {
+                path: 'costs.sell_assessment_bps',
+                label: 'Sell assessment on notional',
+                unit: 'bps',
+                default: '0',
+              },
+              {
+                path: 'costs.sell_assessment_per_share',
+                label: 'Sell assessment per share',
+                unit: 'USD',
+                default: '0',
+              },
+              {
+                path: 'costs.maximum_sell_share_assessment',
+                label: 'Per-share assessment cap',
+                unit: 'USD',
+                default: '0',
+              },
+            ],
             fields: [
               {
                 path: 'threshold',
                 label: 'Close threshold',
                 unit: 'EUR',
                 default: '100',
+              },
+              {
+                path: 'costs.commission_bps',
+                label: 'Commission',
+                unit: 'bps',
+                default: '50',
+              },
+              {
+                path: 'costs.spread_bps',
+                label: 'Spread',
+                unit: 'bps',
+                default: '10',
               },
             ],
           },
@@ -73,6 +120,18 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
   });
   expect(threshold).toHaveValue('100');
   fireEvent.change(threshold, { target: { value: '101' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /spread/i }), {
+    target: { value: '7' },
+  });
+  expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
+    '50',
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Apply 80 bps taker commission' }),
+  );
+  expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
+    '80',
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
 
   expect(
@@ -87,7 +146,10 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
       body: JSON.stringify({
         dataset_id: id,
         strategy: 'close-threshold',
-        parameters: { threshold: '101', costs: {} },
+        parameters: {
+          threshold: '101',
+          costs: { commission_bps: '80', spread_bps: '7' },
+        },
       }),
     }),
   );
@@ -153,4 +215,161 @@ test('associates a server validation error with its parameter field', async () =
     'alert',
   );
   expect(threshold).toHaveAccessibleDescription('Enter a positive decimal');
+});
+
+test('registers a ZIP equity session and displays its report in USD', async () => {
+  const equity = {
+    id: 'b'.repeat(64),
+    instrument: 'AAPL',
+    source_format: 'us-equity-session',
+    candle_count: 210,
+    first_opened_at: '2026-11-27T14:30:00Z',
+    last_closed_at: '2026-11-27T18:00:00Z',
+  };
+  const existing = mockFetch.getMockImplementation();
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (
+      init?.method === 'POST' &&
+      url.includes('source_format=us-equity-session')
+    ) {
+      return { ok: true, json: async () => equity };
+    }
+    const original = await existing?.(url, init);
+    if (url.endsWith('/report')) {
+      const result = await original.json();
+      return {
+        ok: true,
+        json: async () => ({
+          ...result,
+          manifest: { instrument: 'AAPL', currency: 'USD' },
+          result: {
+            ...result.result,
+            fills: [
+              {
+                filled_at: '2026-11-27T14:32:00Z',
+                signal: { side: 'sell', available_at: '2026-11-27T14:32:00Z' },
+                price: '100',
+                reference_price: '100',
+                quantity: '2',
+                commission: '0.35',
+                sell_assessments: '0.00451',
+                cash_after: '1000',
+              },
+            ],
+          },
+        }),
+      };
+    }
+    return original;
+  });
+
+  render(<ResearchWorkbench />);
+  await screen.findByRole('textbox', { name: /close threshold/i });
+  fireEvent.change(screen.getByLabelText('File format'), {
+    target: { value: 'us-equity-session' },
+  });
+  fireEvent.change(screen.getByLabelText('Symbol'), {
+    target: { value: 'aapl' },
+  });
+  const upload = screen.getByLabelText('Historical file');
+  fireEvent.change(upload, {
+    target: { files: [new File(['fixture'], 'session.zip')] },
+  });
+  const form = upload.closest('form');
+  if (!form) throw new Error('Missing dataset form');
+  fireEvent.submit(form);
+  expect(
+    await screen.findByRole('textbox', { name: 'Close threshold USD' }),
+  ).toBeVisible();
+  expect(mockFetch).toHaveBeenCalledWith(
+    '/api/research/datasets?instrument=AAPL&source_format=us-equity-session',
+    expect.objectContaining({ method: 'POST' }),
+  );
+  fireEvent.change(screen.getByLabelText('Commission model'), {
+    target: { value: 'assessed' },
+  });
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Commission per share USD' }),
+    {
+      target: { value: '0.0035' },
+    },
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
+  expect(await screen.findByText('-16.0603 USD')).toBeVisible();
+  expect(
+    screen.getByRole('columnheader', { name: 'Sell assessments (USD)' }),
+  ).toBeVisible();
+  expect(screen.getByRole('cell', { name: '0.00451' })).toBeVisible();
+  const submitted = mockFetch.mock.calls.find(
+    ([path, options]) =>
+      path === '/api/research/runs' && options?.method === 'POST',
+  );
+  expect(JSON.parse(submitted?.[1].body).parameters.costs).toMatchObject({
+    commission_bps: '0',
+    commission_per_share: '0.0035',
+    maximum_fee_bps: '100',
+    sell_assessment_bps: '0',
+    sell_assessment_per_share: '0',
+    maximum_sell_share_assessment: '0',
+  });
+});
+
+test('switches strategy fields and submits the selected strategy', async () => {
+  const initial = mockFetch.getMockImplementation();
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    const response = await initial?.(url, init);
+    if (!url.endsWith('/strategies')) return response;
+    const catalog = await response.json();
+    return {
+      ok: true,
+      json: async () => ({
+        items: [
+          ...catalog.items,
+          {
+            id: 'moving-average',
+            name: 'Moving average crossover',
+            version: 1,
+            fields: [
+              {
+                path: 'fast_period',
+                label: 'Fast period',
+                unit: 'bars',
+                default: '10',
+              },
+              {
+                path: 'slow_period',
+                label: 'Slow period',
+                unit: 'bars',
+                default: '30',
+              },
+            ],
+          },
+        ],
+      }),
+    };
+  });
+
+  render(<ResearchWorkbench />);
+  const strategy = await screen.findByRole('combobox', { name: 'Strategy' });
+  fireEvent.change(strategy, { target: { value: 'moving-average' } });
+  const fast = screen.getByRole('textbox', { name: 'Fast period bars' });
+  expect(fast).toHaveValue('10');
+  expect(
+    screen.queryByRole('textbox', { name: /close threshold/i }),
+  ).toBeNull();
+  fireEvent.change(fast, { target: { value: '6' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
+  expect(
+    await screen.findByRole('heading', { name: 'Run report' }),
+  ).toBeVisible();
+  expect(mockFetch).toHaveBeenCalledWith(
+    '/api/research/runs',
+    expect.objectContaining({
+      body: JSON.stringify({
+        dataset_id: id,
+        strategy: 'moving-average',
+        parameters: { fast_period: '6', slow_period: '30', costs: {} },
+      }),
+    }),
+  );
 });

@@ -28,7 +28,9 @@ class Metrics:
     rejected_orders: int
 
 
-def summarize(result: BacktestResult, candles: Sequence[Candle], cash: Decimal) -> Metrics:
+def summarize(
+    result: BacktestResult, candles: Sequence[Candle], cash: Decimal, *, hourly: bool = True
+) -> Metrics:
     previous = peak = cash
     duration = max_duration = exposed = 0
     position = Decimal(0)
@@ -41,7 +43,7 @@ def summarize(result: BacktestResult, candles: Sequence[Candle], cash: Decimal) 
             position = fill.quantity_after
         exposed += int(position > 0)
         equity = point.net_equity
-        if previous > 0:
+        if hourly and previous > 0:
             returns.append(equity / previous - 1)
         previous = equity
         peak = max(peak, equity)

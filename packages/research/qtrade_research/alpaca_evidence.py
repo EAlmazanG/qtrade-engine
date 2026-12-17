@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -7,7 +8,7 @@ from decimal import Decimal
 from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, TypedDict
 
 import duckdb
 from qtrade_adapters.equities import (
@@ -22,6 +23,8 @@ from qtrade_engine.backtest import Candle, CloseThreshold
 
 Origin = Literal["history", "stream"]
 Provider = Literal["alpaca", "massive"]
+SnapshotProvider = Literal[Provider, "quantconnect"]
+SnapshotFeed = Literal[Feed, "lean-us-equity"]
 COLUMNS = {
     "sequence": "INTEGER",
     "symbol": "VARCHAR",
@@ -38,7 +41,7 @@ COLUMNS = {
 @dataclass(frozen=True)
 class Snapshot:
     session: Session
-    feed: Feed
+    feed: SnapshotFeed
     origin: Origin
     symbols: tuple[str, ...]
     observations: tuple[Observation, ...]
@@ -46,7 +49,8 @@ class Snapshot:
     ended_at: datetime
     reconnects: int = 0
     interrupted: bool = False
-    provider: Provider = "alpaca"
+    provider: SnapshotProvider = "alpaca"
+    source_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -54,12 +58,21 @@ class Snapshot:
             or self.ended_at.utcoffset() != timedelta(0)
             or self.started_at > self.ended_at
             or self.reconnects < 0
-            or self.provider not in ("alpaca", "massive")
-            or self.feed not in ("iex", "sip")
+            or self.provider not in ("alpaca", "massive", "quantconnect")
+            or self.feed not in ("iex", "sip", "lean-us-equity")
             or self.origin not in ("history", "stream")
             or tuple(self.symbols) != validate_symbols(list(self.symbols))
         ):
-            raise ValueError("Invalid Alpaca snapshot metadata")
+            raise ValueError("Invalid equity snapshot metadata")
+        if self.provider == "quantconnect":
+            if (
+                (self.feed, self.origin) != ("lean-us-equity", "history")
+                or not self.source_sha256
+                or not re.fullmatch(r"[a-f0-9]{64}", self.source_sha256)
+            ):
+                raise ValueError("LEAN history requires its original archive digest")
+        elif self.feed == "lean-us-equity" or self.source_sha256 is not None:
+            raise ValueError("LEAN provenance requires a QuantConnect historical snapshot")
         if self.provider == "massive" and (self.feed, self.origin) != ("sip", "history"):
             raise ValueError("Massive is supported only as a historical SIP reference")
         if self.origin == "stream" and self.feed != "iex":
@@ -149,6 +162,8 @@ def write_snapshot(output: Path, snapshot: Snapshot) -> str:
             "observation_count": len(snapshot.observations),
             "parquet_sha256": digest(parquet),
         }
+        if snapshot.source_sha256 is not None:
+            metadata["source_sha256"] = snapshot.source_sha256
         manifest = stage / "manifest.json"
         manifest.write_text(json.dumps(metadata, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         identifier = digest(manifest)
@@ -156,13 +171,13 @@ def write_snapshot(output: Path, snapshot: Snapshot) -> str:
         return identifier
 
 
-def read_snapshot(folder: Path) -> Snapshot:
+def read_snapshot(folder: Path, *, max_observations: int | None = None) -> Snapshot:
     metadata = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     parquet = folder / "bars.parquet"
     if (
         not isinstance(metadata, dict)
         or metadata.get("schema_version") != 1
-        or metadata.get("provider") not in ("alpaca", "massive")
+        or metadata.get("provider") not in ("alpaca", "massive", "quantconnect")
         or metadata.get("interval_minutes") != 1
         or metadata.get("currency") != "USD"
         or metadata.get("adjustment") != "raw"
@@ -170,17 +185,37 @@ def read_snapshot(folder: Path) -> Snapshot:
         or any(not isinstance(symbol, str) for symbol in metadata["symbols"])
         or type(metadata.get("reconnects")) is not int
         or type(metadata.get("interrupted")) is not bool
+        or type(metadata.get("observation_count")) is not int
+        or (
+            metadata.get("source_sha256") is not None
+            and not isinstance(metadata["source_sha256"], str)
+        )
+        or (
+            max_observations is not None
+            and not 0 <= metadata["observation_count"] <= max_observations
+        )
         or digest(parquet) != metadata.get("parquet_sha256")
     ):
-        raise ValueError("Invalid Alpaca snapshot manifest or checksum")
+        raise ValueError("Invalid equity snapshot manifest or checksum")
     with duckdb.connect(config={"threads": "1"}) as database:
-        rows = database.read_parquet(str(parquet)).order("sequence").fetchall()
+        observations = (
+            database.read_parquet(str(parquet))
+            .project(", ".join(f'"{name}"' for name in COLUMNS))
+            .order("sequence")
+        )
+        if max_observations is not None:
+            observations = observations.limit(max_observations + 1)
+        rows = observations.fetchall()
     if len(rows) != metadata.get("observation_count"):
-        raise ValueError("Alpaca snapshot row count differs from its manifest")
-    observations = []
+        raise ValueError("Equity snapshot row count differs from its manifest")
+    decoded = []
     for _, symbol, timestamp, opening, high, low, closing, volume, receipt in rows:
+        if not isinstance(timestamp, datetime) or (
+            receipt is not None and not isinstance(receipt, datetime)
+        ):
+            raise ValueError("Invalid snapshot timestamp columns")
         opened = timestamp.replace(tzinfo=UTC)
-        observations.append(
+        decoded.append(
             Observation(
                 symbol,
                 Candle(
@@ -198,12 +233,13 @@ def read_snapshot(folder: Path) -> Snapshot:
         metadata["feed"],
         metadata["origin"],
         tuple(metadata["symbols"]),
-        tuple(observations),
+        tuple(decoded),
         parse_timestamp(metadata["started_at"]),
         parse_timestamp(metadata["ended_at"]),
         metadata["reconnects"],
         metadata["interrupted"],
         metadata["provider"],
+        metadata.get("source_sha256"),
     )
 
 
@@ -233,13 +269,25 @@ def _window(
     return count, last if last is not None and last.opened_at == minutes[-1] else None
 
 
+class SymbolComparison(TypedDict):
+    symbol: str
+    threshold_usd: Decimal
+    expected_minutes: int
+    iex_missing_minutes: list[datetime]
+    sip_missing_minutes: list[datetime]
+    iex_revisions: int
+    comparable_windows: int
+    signal_disagreements: int
+    windows: list[dict[str, object]]
+
+
 def compare(
     candidate: Snapshot,
     reference: Snapshot,
     interval: Literal[15, 60, "day"],
     thresholds: Mapping[str, Decimal],
     decision_delay_seconds: int,
-) -> list[dict[str, object]]:
+) -> list[SymbolComparison]:
     if (
         candidate.feed != "iex"
         or reference.feed != "sip"
@@ -256,7 +304,7 @@ def compare(
     session_bars = (session.closes_at - session.opens_at) // MINUTE
     minutes = [session.opens_at + index * MINUTE for index in range(session_bars)]
     size = session_bars if interval == "day" else interval
-    report = []
+    report: list[SymbolComparison] = []
     for symbol in candidate.symbols:
         strategy = CloseThreshold(thresholds[symbol])
         iex = _group(candidate, symbol)

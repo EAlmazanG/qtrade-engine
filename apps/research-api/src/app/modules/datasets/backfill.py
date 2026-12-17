@@ -1,6 +1,7 @@
 from hashlib import sha256
 
 from qtrade_adapters.kraken import load_hourly
+from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -24,6 +25,11 @@ def backfill(sessions: sessionmaker[Session]) -> int:
                 continue
             if sha256(raw).hexdigest() != record.sha256:
                 raise ValueError(f"Source checksum mismatch for dataset {dataset_id}")
+            if (
+                record.source_format == EQUITY_FORMAT
+                or record.source_format == EQUITY_SERIES_FORMAT
+            ):
+                raise ValueError(f"Unexpected legacy equity payload for dataset {dataset_id}")
             dataset = load_hourly(raw, record.instrument, record.source_format)
             if (
                 len(dataset.candles) != record.candle_count

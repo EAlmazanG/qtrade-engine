@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import Link from 'next/link';
 import type { Equity, Report } from './research-contract';
 
 function EquityChart({ points }: { points: Equity[] }) {
@@ -56,7 +57,7 @@ function EquityChart({ points }: { points: Equity[] }) {
   }, [points]);
 
   return (
-    <canvas ref={canvas} aria-label="Net equity at hourly closes" role="img" />
+    <canvas ref={canvas} aria-label="Net equity at candle closes" role="img" />
   );
 }
 
@@ -73,16 +74,23 @@ function display(value: string, formatter = decimal): string {
 
 export function ResearchReport({ report }: { report: Report }) {
   const { result } = report;
+  const { currency } = report.manifest;
+  const assessed = result.fills.some(
+    (fill) => fill.sell_assessments !== undefined,
+  );
   return (
     <article className="report">
       <div className="section-heading">
         <h2>Run report</h2>
-        <a
-          href={`/api/research/runs/${report.run_id}/report`}
-          download={`${report.run_id}.json`}
-        >
-          Download JSON
-        </a>
+        <div className="report-actions">
+          <Link href={`/compare?left=${report.run_id}`}>Compare run</Link>
+          <a
+            href={`/api/research/runs/${report.run_id}/report`}
+            download={`${report.run_id}.json`}
+          >
+            Download JSON
+          </a>
+        </div>
       </div>
       <p className="run-id">
         <strong>{report.manifest.instrument}</strong>{' '}
@@ -99,15 +107,21 @@ export function ResearchReport({ report }: { report: Report }) {
         </div>
         <div>
           <dt>Gross P&amp;L</dt>
-          <dd>{display(result.gross_pnl)} EUR</dd>
+          <dd>
+            {display(result.gross_pnl)} {currency}
+          </dd>
         </div>
         <div>
           <dt>Net P&amp;L</dt>
-          <dd>{display(result.net_pnl)} EUR</dd>
+          <dd>
+            {display(result.net_pnl)} {currency}
+          </dd>
         </div>
         <div>
           <dt>Total costs</dt>
-          <dd>{display(result.total_cost)} EUR</dd>
+          <dd>
+            {display(result.total_cost)} {currency}
+          </dd>
         </div>
       </dl>
       <h3>Net equity</h3>
@@ -134,10 +148,11 @@ export function ResearchReport({ report }: { report: Report }) {
                   'Signal at (UTC)',
                   'Side',
                   'Quantity',
-                  'Reference (EUR)',
-                  'Fill (EUR)',
-                  'Commission (EUR)',
-                  'Cash after (EUR)',
+                  `Reference (${currency})`,
+                  `Fill (${currency})`,
+                  `Commission (${currency})`,
+                  ...(assessed ? [`Sell assessments (${currency})`] : []),
+                  `Cash after (${currency})`,
                 ].map((label) => (
                   <th key={label} scope="col">
                     {label}
@@ -155,6 +170,7 @@ export function ResearchReport({ report }: { report: Report }) {
                   <td>{fill.reference_price}</td>
                   <td>{fill.price}</td>
                   <td>{fill.commission}</td>
+                  {assessed && <td>{fill.sell_assessments ?? '—'}</td>}
                   <td>{fill.cash_after}</td>
                 </tr>
               ))}

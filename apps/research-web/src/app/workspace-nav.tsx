@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 
 const sections = [
   ['/', 'Backtesting'],
+  ['/compare', 'Compare'],
   ['/experiments', 'Experiments'],
   ['/bots', 'Bots'],
   ['/connections', 'Connections'],

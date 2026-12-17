@@ -1,20 +1,22 @@
+import json
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import DecimalException
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from qtrade_research.backtest import (
     ParameterValidationError,
+    StrategyId,
     create_manifest,
     encode_json,
     identify_run,
     validate_parameters,
 )
-from qtrade_research.strategy_schema import STRATEGY_ID, STRATEGY_VERSION, parameter_fields
+from qtrade_research.strategy_schema import strategy_catalog
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -32,7 +34,7 @@ class RunSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dataset_id: Identifier
-    strategy: Literal["close-threshold"]
+    strategy: StrategyId
     parameters: dict[str, object]
 
 
@@ -66,16 +68,7 @@ def _get_run(run_id: str, database: Session) -> RunRecord:
 
 @router.get("/strategies")
 def list_strategies() -> dict[str, object]:
-    return {
-        "items": [
-            {
-                "id": STRATEGY_ID,
-                "version": STRATEGY_VERSION,
-                "name": "Close threshold",
-                "fields": parameter_fields(),
-            }
-        ]
-    }
+    return {"items": strategy_catalog()}
 
 
 @router.post("/runs", status_code=202, responses={200: {"model": RunView}})
@@ -86,15 +79,15 @@ def submit_run(
     if dataset is None:
         raise _error(404, "dataset_not_found", "Dataset not found")
     try:
-        parameters = validate_parameters(submission.parameters)
+        parameters = validate_parameters(submission.parameters, submission.strategy)
+        manifest = create_manifest(
+            dataset.sha256, dataset.instrument, dataset.source_format, parameters
+        )
     except ParameterValidationError as error:
         raise _error(422, "invalid_parameters", str(error), field=error.field) from error
     except (ValueError, DecimalException) as error:
         raise _error(422, "invalid_parameters", str(error)) from error
 
-    manifest = create_manifest(
-        dataset.sha256, dataset.instrument, dataset.source_format, parameters
-    )
     run_id = identify_run(manifest)
     database.execute(
         insert(RunRecord)
@@ -142,3 +135,24 @@ def get_report(run_id: str, database: Database) -> Response:
     if record.report is None:
         raise _error(409, "report_unavailable", "This run has no completed report")
     return Response(content=record.report, media_type="application/json")
+
+
+@router.get("/runs/{run_id}/summary")
+def get_summary(run_id: str, database: Database) -> dict[str, object]:
+    record = _get_run(run_id, database)
+    if record.report is None:
+        raise _error(409, "report_unavailable", "This run has no completed report")
+    report = json.loads(record.report)
+    result = report["result"]
+    return {
+        "run_id": run_id,
+        "manifest": report["manifest"],
+        "first_opened_at": report["first_opened_at"],
+        "last_closed_at": report["last_closed_at"],
+        "candle_count": report["candle_count"],
+        "net_return": result["net_return"],
+        "max_drawdown": result["max_drawdown"],
+        "net_pnl": result["net_pnl"],
+        "total_cost": result["total_cost"],
+        "fill_count": len(result["fills"]),
+    }

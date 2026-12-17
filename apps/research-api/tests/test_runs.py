@@ -3,11 +3,18 @@ import json
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from qtrade_adapters.equities import Feed, Observation, parse_minute_bar
+from qtrade_adapters.equities import Session as EquityCalendarSession
+from qtrade_research.alpaca_evidence import Provider, Snapshot, write_snapshot
+from qtrade_research.equity_series import pack_equity_series
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -69,6 +76,7 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     run_id = ids.pop()
     location = responses[0].headers["Location"]
     assert (await api.get(location + "/report")).status_code == 409
+    assert (await api.get(location + "/summary")).status_code == 409
     assert (await api.get(RUNS)).json()["items"][0]["status"] == "queued"
     assert process_next(sessions)
     assert not process_next(sessions)
@@ -93,6 +101,21 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     )
     assert completed.content == cli.stdout.rstrip(b"\n")
     assert completed.json()["run_id"] == run_id
+    summary = await api.get(location + "/summary")
+    assert summary.status_code == 200
+    full_report = completed.json()
+    assert summary.json() == {
+        "run_id": run_id,
+        "manifest": full_report["manifest"],
+        "first_opened_at": full_report["first_opened_at"],
+        "last_closed_at": full_report["last_closed_at"],
+        "candle_count": full_report["candle_count"],
+        "net_return": full_report["result"]["net_return"],
+        "max_drawdown": full_report["result"]["max_drawdown"],
+        "net_pnl": full_report["result"]["net_pnl"],
+        "total_cost": full_report["result"]["total_cost"],
+        "fill_count": len(full_report["result"]["fills"]),
+    }
     again = await api.post(RUNS, json=payload)
     assert (again.status_code, again.json()["status"], again.json()["id"]) == (
         200,
@@ -137,6 +160,12 @@ async def test_catalog_and_parameter_validation_use_shared_contract(
     rejected_field = await api.post(RUNS, json={**payload, "parameters": invalid})
     assert rejected_field.status_code == 422
     assert rejected_field.json()["detail"]["field"] == "costs.spread_bps"
+    invalid["costs"].update(
+        commission_bps="0", spread_bps="0", commission_per_share="0.0035", maximum_fee_bps="100"
+    )
+    wrong_market = await api.post(RUNS, json={**payload, "parameters": invalid})
+    assert wrong_market.status_code == 422
+    assert wrong_market.json()["detail"]["field"] == "costs"
     assert (await api.get(RUNS)).json()["items"] == []
 
 
@@ -155,12 +184,24 @@ async def experiment_submission(api: AsyncClient) -> dict[str, object]:
 
 
 @pytest.mark.asyncio
-async def test_persisted_experiment_matches_offline_cli(environment: Environment) -> None:
+@pytest.mark.parametrize("moving", [False, True])
+async def test_persisted_experiment_matches_offline_cli(
+    environment: Environment, tmp_path: Path, moving: bool
+) -> None:
     from app.modules.experiments.model import ExperimentRecord
     from app.modules.experiments.worker import process_experiment, recover_experiments
 
     api, sessions = environment
     submission = await experiment_submission(api)
+    configuration = submission["configuration"]
+    assert isinstance(configuration, dict)
+    if moving:
+        del configuration["thresholds"]
+        del configuration["parameters"]["threshold"]
+        configuration["period_grid"] = [{"fast_period": 1, "slow_period": 2}]
+        configuration["windows"]["warmup_bars"] = 1
+    config_path = tmp_path / "experiment.json"
+    config_path.write_text(json.dumps(configuration))
     path = "/api/v1/experiments"
     first, duplicate = await asyncio.gather(
         api.post(path, json=submission), api.post(path, json=submission)
@@ -169,6 +210,8 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
     assert first.json()["id"] == duplicate.json()["id"]
     location = first.headers["Location"]
     experiment_id = first.json()["id"]
+    uncertainty = location + "/report/uncertainty"
+    assert (await api.get(uncertainty)).status_code == 409
     with sessions.begin() as database:
         database.execute(
             update(ExperimentRecord)
@@ -181,11 +224,10 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
     assert process_experiment(sessions)
     assert not process_experiment(sessions)
     result = (await api.get(location)).json()
-    assert (result["status"], result["completed_replays"], result["planned_replays"]) == (
-        "completed",
-        28,
-        28,
-    )
+    assert result["status"] == "completed"
+    assert 0 < result["completed_replays"] <= result["planned_replays"]
+    if not moving:
+        assert (result["completed_replays"], result["planned_replays"]) == (28, 28)
     report = await api.get(location + "/report")
     cli = subprocess.check_output(
         [
@@ -196,7 +238,7 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
             "--data",
             str(FIXTURES / "walk-forward-hourly.csv"),
             "--config",
-            str(FIXTURES / "walk-forward.json"),
+            str(config_path),
             "--instrument",
             "BTC/EUR",
             "--source-format",
@@ -204,6 +246,18 @@ async def test_persisted_experiment_matches_offline_cli(environment: Environment
         ]
     )
     assert report.content == cli.rstrip(b"\n")
+    assert ("proposed_periods" in report.json()) == moving
+    report_path = tmp_path / "report.json"
+    report_path.write_bytes(report.content)
+    diagnostic = await api.get(uncertainty)
+    assert diagnostic.status_code == 200
+    assert diagnostic.json()["interval_unavailable_reason"] == "insufficient_folds"
+    assert diagnostic.content == subprocess.check_output(
+        [sys.executable, "-m", "qtrade_research.experiments", "diagnose", "--report", report_path],
+    ).rstrip(b"\n")
+    invalid = await api.get(uncertainty, params={"scenario": "unknown"})
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["code"] == "invalid_experiment_diagnostic"
 
 
 @pytest.mark.asyncio
@@ -245,3 +299,405 @@ async def test_cancelling_queued_and_active_experiments_is_terminal(
     assert process_experiment(sessions)
     assert (await api.get(second)).json()["status"] == "cancelled"
     assert (await api.get(second + "/report")).status_code == 409
+
+
+def _session_zip(
+    tmp_path: Path,
+    day: date,
+    minutes: int,
+    price: int,
+    final: int,
+    *,
+    pattern: tuple[int, ...] = (),
+    provider: Provider = "alpaca",
+    feed: Feed = "sip",
+) -> tuple[Path, Path]:
+    opening = datetime(day.year, day.month, day.day, 14, 30, tzinfo=UTC)
+    close = opening + timedelta(minutes=minutes)
+    observations = []
+    for index in range(minutes):
+        stamp = opening + timedelta(minutes=index)
+        value = (
+            pattern[index % len(pattern)] if pattern else (final if index == minutes - 1 else price)
+        )
+        row = dict(t=stamp.isoformat(), o=value, h=value, l=value, c=value, v=20)
+        observations.append(Observation("AAPL", parse_minute_bar(row), None))
+    folder = tmp_path / day.isoformat()
+    write_snapshot(
+        folder,
+        Snapshot(
+            EquityCalendarSession(day, opening, close),
+            feed,
+            "history",
+            ("AAPL",),
+            tuple(observations),
+            close,
+            close,
+            provider=provider,
+        ),
+    )
+    bundle = tmp_path / f"{day.isoformat()}.zip"
+    with ZipFile(bundle, "w") as archive:
+        for name in ("manifest.json", "bars.parquet"):
+            archive.write(folder / name, name)
+    return bundle, folder
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("series", [False, True])
+async def test_equity_report_matches_cli(
+    environment: Environment, tmp_path: Path, series: bool
+) -> None:
+    api, sessions = environment
+    bundle, folder = _session_zip(tmp_path, date(2026, 11, 27), 210, 100, 90)
+    source_format = "us-equity-series" if series else "us-equity-session"
+    headers = {"Content-Type": "application/octet-stream"}
+    params = {"instrument": "AAPL", "source_format": source_format}
+    configuration = json.loads(CONFIG.read_bytes())
+    if series:
+        _session_zip(tmp_path, date(2026, 11, 30), 390, 50, 50)
+        metadata = {
+            "schema_version": 1,
+            "symbol": "AAPL",
+            "calendar_source": "Synthetic US regular sessions",
+            "sessions": ["2026-11-27", "2026-11-30"],
+            "corporate_actions": {
+                "source": "Synthetic regression fixture",
+                "splits": [{"effective_date": "2026-11-30", "new_shares": 2, "old_shares": 1}],
+                "dividends": [
+                    {
+                        "event_id": "fixture",
+                        "ex_date": "2026-11-30",
+                        "pay_date": "2026-12-01",
+                        "amount_per_share": "1",
+                    }
+                ],
+            },
+        }
+        definition = json.dumps(metadata).encode()
+        raw = pack_equity_series(definition, tmp_path, "AAPL")
+        assert pack_equity_series(definition, tmp_path, "AAPL") == raw
+        bundle = tmp_path / "series.zip"
+        bundle.write_bytes(raw)
+
+        missing = BytesIO()
+        with ZipFile(missing, "w") as archive:
+            archive.writestr("series.json", definition)
+            archive.write(tmp_path / "2026-11-27.zip", "sessions/2026-11-27.zip")
+        rejected = await api.post(
+            "/api/v1/datasets", params=params, headers=headers, content=missing.getvalue()
+        )
+        assert rejected.status_code == 422
+        assert "declared market calendar" in rejected.json()["detail"]["message"]
+
+        configuration["costs"] = {
+            "commission_bps": "0",
+            "minimum_fee": "1",
+            "spread_bps": "0",
+            "slippage_bps": "0",
+        }
+    else:
+        configuration["costs"].update(
+            commission_bps="0", commission_per_share="0.0035", maximum_fee_bps="100"
+        )
+        invalid = BytesIO()
+        with ZipFile(invalid, "w") as archive:
+            archive.writestr("../manifest.json", "{}")
+            archive.write(folder / "bars.parquet", "bars.parquet")
+        assert (
+            await api.post(
+                "/api/v1/datasets", params=params, headers=headers, content=invalid.getvalue()
+            )
+        ).status_code == 422
+
+    for status in (201, 200):
+        stored = await api.post(
+            "/api/v1/datasets", params=params, headers=headers, content=bundle.read_bytes()
+        )
+        assert stored.status_code == status
+    dataset = stored.json()
+    assert dataset["candle_count"] == (600 if series else 210)
+    assert (await api.get("/api/v1/datasets?market=crypto")).json()["items"] == []
+
+    payload = {
+        "dataset_id": dataset["id"],
+        "strategy": "close-threshold",
+        "parameters": configuration,
+    }
+    invalid_run = await api.post(
+        RUNS,
+        json={
+            **payload,
+            "parameters": {**configuration, "order_quantity": "1.5"},
+        },
+    )
+    assert invalid_run.status_code == 422
+    assert invalid_run.json()["detail"]["field"] == "order_quantity"
+    queued = await api.post(RUNS, json=payload)
+    assert queued.status_code == 202
+    assert process_next(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    config = tmp_path / "run.json"
+    config.write_text(json.dumps(configuration))
+    cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research",
+            "--instrument",
+            "AAPL",
+            "--source-format",
+            source_format,
+            "--data",
+            str(bundle),
+            "--config",
+            str(config),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    assert report.content == cli.stdout.rstrip(b"\n")
+    output = report.json()
+    assert output["manifest"]["currency"] == "USD"
+    assert output["manifest"]["cost_model_version"] == (1 if series else 2)
+    assert output["result"]["fills"][0]["filled_at"] == "2026-11-27T14:31:00+00:00"
+    if series:
+        sale = output["result"]["fills"][1]
+        assert sale["filled_at"] == "2026-11-30T14:30:00+00:00"
+        assert sale["quantity"] == "4"
+        assert output["result"]["cash"] == "998"
+        assert output["result"]["net_pnl"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_moving_average_catalog_and_cli_match(
+    environment: Environment, tmp_path: Path
+) -> None:
+    api, sessions = environment
+    payload = await submission(api)
+    catalog = (await api.get("/api/v1/strategies")).json()["items"]
+    strategy = next(entry for entry in catalog if entry["id"] == "moving-average")
+    fields = {field["path"]: field["default"] for field in strategy["fields"]}
+    assert (fields["fast_period"], fields["slow_period"]) == ("10", "30")
+
+    parameters = json.loads(CONFIG.read_bytes())
+    del parameters["threshold"]
+    parameters.update(fast_period="1", slow_period="2")
+    payload.update(strategy="moving-average", parameters=parameters)
+    invalid = await api.post(
+        RUNS,
+        json={
+            **payload,
+            "parameters": {**parameters, "fast_period": "2"},
+        },
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["field"] == "slow_period"
+
+    queued = await api.post(RUNS, json=payload)
+    assert queued.status_code == 202
+    assert process_next(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    config = tmp_path / "moving-average.json"
+    config.write_text(json.dumps(parameters))
+    cli = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research",
+            "--instrument",
+            "BTC/EUR",
+            "--source-format",
+            "kraken-ohlcvt",
+            "--strategy",
+            "moving-average",
+            "--data",
+            str(DATA),
+            "--config",
+            str(config),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    assert report.content == cli.stdout.rstrip(b"\n")
+    output = report.json()
+    assert output["manifest"]["strategy"] == "moving-average"
+    assert output["manifest"]["parameters"]["strategy"] == {"fast_period": 1, "slow_period": 2}
+    assert output["result"]["pending_signal"]["side"] == "buy"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("series", [False, True])
+async def test_equity_experiment_and_frozen_sample(
+    environment: Environment, tmp_path: Path, series: bool
+) -> None:
+    from qtrade_research.holdout import evaluate_final, freeze_candidate
+
+    from app.modules.experiments.worker import process_experiment
+
+    api, sessions = environment
+    pattern = (108, 106, 91, 99, 121, 116, 84, 124, 93, 119)
+    source_format = "us-equity-series" if series else "us-equity-session"
+
+    def evidence(
+        day: date, minutes: int, provider: Provider = "alpaca", feed: Feed = "sip"
+    ) -> bytes:
+        folder = tmp_path / f"{day}-{provider}-{feed}"
+        folder.mkdir()
+        bundle, _ = _session_zip(
+            folder, day, minutes, 0, 0, pattern=pattern, provider=provider, feed=feed
+        )
+        if not series:
+            return bundle.read_bytes()
+        return pack_equity_series(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "symbol": "AAPL",
+                    "calendar_source": "Synthetic US regular sessions",
+                    "sessions": [day.isoformat()],
+                    "corporate_actions": {"source": "Fixture", "splits": [], "dividends": []},
+                }
+            ).encode(),
+            folder,
+            "AAPL",
+        )
+
+    development = evidence(date(2026, 11, 27), 210)
+    final = evidence(date(2026, 11, 30), 390)
+    stored = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "AAPL", "source_format": source_format},
+        headers={"Content-Type": "application/octet-stream"},
+        content=development,
+    )
+    assert stored.status_code == 201
+    configuration = json.loads((FIXTURES / "walk-forward.json").read_bytes())
+    del configuration["parameters"]["threshold"]
+    del configuration["thresholds"]
+    configuration["period_grid"] = [
+        {"fast_period": 1, "slow_period": 2},
+        {"fast_period": 1, "slow_period": 3},
+    ]
+    configuration["windows"] = {
+        "training_bars": 20,
+        "test_bars": 10,
+        "gap_bars": 1,
+        "warmup_bars": 2,
+    }
+    configuration["budget"]["max_replays"] = 200
+    if series:
+        configuration["parameters"]["costs"].update(
+            commission_bps="0",
+            commission_per_share="0.0035",
+            maximum_fee_bps="100",
+            sell_assessment_bps="0.206",
+            sell_assessment_per_share="0.000195",
+            maximum_sell_share_assessment="9.79",
+        )
+    invalid_params = {**configuration["parameters"], "order_quantity": "1.5"}
+    invalid = await api.post(
+        "/api/v1/experiments",
+        json={
+            "dataset_id": stored.json()["id"],
+            "configuration": {**configuration, "parameters": invalid_params},
+        },
+    )
+    assert invalid.status_code == 422
+    queued = await api.post(
+        "/api/v1/experiments",
+        json={
+            "dataset_id": stored.json()["id"],
+            "configuration": configuration,
+        },
+    )
+    assert queued.status_code == 202
+    assert process_experiment(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    assert report.status_code == 200
+    config_path = tmp_path / "equity-experiment.json"
+    config_path.write_text(json.dumps(configuration))
+    data_path = tmp_path / "development.zip"
+    data_path.write_bytes(development)
+    cli = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research.experiments",
+            "run",
+            "--data",
+            str(data_path),
+            "--config",
+            str(config_path),
+            "--instrument",
+            "AAPL",
+            "--source-format",
+            source_format,
+        ]
+    )
+    assert report.content == cli.rstrip(b"\n")
+    output = report.json()
+    assert output["identity"]["protocol"] == "equity-minute-moving-average-walk-forward-v1"
+    assert output["identity"]["cost_model_version"] == (3 if series else 1)
+    assert output["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
+    report_path = tmp_path / "report.json"
+    report_path.write_bytes(report.content)
+    fixed = json.loads(
+        subprocess.check_output(
+            [
+                sys.executable,
+                "-m",
+                "qtrade_research.experiments",
+                "sensitivity",
+                "--report",
+                str(report_path),
+                "--data",
+                str(data_path),
+                "--config",
+                str(config_path),
+                "--instrument",
+                "AAPL",
+                "--source-format",
+                source_format,
+                "--window-notional",
+                "500",
+            ]
+        )
+    )
+    assert fixed["experiment_id"] == output["experiment_id"]
+    assert len(fixed["parameters"]) == 2
+    assert fixed["quote_currency"] == "USD"
+    assert fixed["quantity_increment"] == "1"
+    assert all(fold["order_quantity"].isdigit() for fold in fixed["folds"])
+    assert fixed["folds"][0]["opened_at"] == output["folds"][0]["validation_opened_at"]
+    assert fixed["folds"][0]["trials"][0]["metrics"]["sharpe_hourly"] is None
+    with pytest.raises(ValueError, match="original equity research archive"):
+        freeze_candidate(output)
+    with pytest.raises(ValueError, match="original equity research archive"):
+        freeze_candidate(output, research_data=final)
+    frozen = freeze_candidate(output, research_data=development)
+    frozen_cli = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research.experiments",
+            "freeze",
+            "--report",
+            str(report_path),
+            "--research-data",
+            str(data_path),
+        ]
+    )
+    assert json.loads(frozen_cli) == frozen
+    with pytest.raises(ValueError, match="after the research cutoff"):
+        evaluate_final(development, source_format, frozen)
+    for different in (
+        evidence(date(2026, 11, 30), 390, provider="massive"),
+        evidence(date(2026, 11, 30), 390, feed="iex"),
+    ):
+        with pytest.raises(ValueError, match="frozen provider and feed"):
+            evaluate_final(different, source_format, frozen)
+    evaluated = evaluate_final(final, source_format, frozen)
+    assert evaluated["first_opened_at"].isoformat() == "2026-11-30T14:30:00+00:00"
+    assert evaluated["scored_first_opened_at"].isoformat() == "2026-11-30T14:32:00+00:00"
+    assert evaluated["scored_candle_count"] == 388

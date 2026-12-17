@@ -1,25 +1,37 @@
 import argparse
+import json
 import sys
 from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from pathlib import Path
-from typing import Literal
+from tempfile import TemporaryDirectory
+from typing import Literal, TypedDict
+from zipfile import ZipFile
 
 import duckdb
 import httpx
-from qtrade_adapters.alpaca import AlpacaError, capture_iex, get_session, history
-from qtrade_adapters.equities import MARKET_ZONE, Feed, validate_symbols
+from qtrade_adapters.alpaca import AlpacaError, capture_iex, get_session, get_sessions, history
+from qtrade_adapters.equities import MARKET_ZONE, Feed, Session, validate_symbols
 from qtrade_adapters.massive import historical_sip
 
 from qtrade_research.alpaca_evidence import (
+    Origin,
     Provider,
     Snapshot,
+    SnapshotProvider,
+    SymbolComparison,
     compare,
     digest,
     read_snapshot,
     write_snapshot,
 )
 from qtrade_research.backtest import encode_json
+from qtrade_research.equity_series import (
+    MAX_MANIFEST_BYTES,
+    pack_equity_series,
+    parse_series_metadata,
+    write_series,
+)
 from qtrade_research.market_credentials import (
     MarketCredentials,
     environment_credentials,
@@ -41,8 +53,7 @@ def collect_history(
     started = datetime.now(UTC)
     with httpx.Client(headers=credentials.alpaca_headers(), timeout=15, trust_env=False) as client:
         session = get_session(client, day)
-        if started < session.closes_at:
-            raise AlpacaError("Download historical evidence after the regular session closes")
+        _require_completed(session, started)
         if provider == "massive":
             if started.astimezone(MARKET_ZONE).date() <= session.day:
                 raise ValueError("Massive Basic history is available after midnight New York time")
@@ -55,6 +66,70 @@ def collect_history(
     return Snapshot(
         session, feed, "history", symbols, bars, started, datetime.now(UTC), provider=provider
     )
+
+
+def _require_completed(session: Session, started: datetime) -> None:
+    if started < session.closes_at:
+        raise AlpacaError("Download historical evidence after the regular session closes")
+
+
+def collect_series(
+    client: httpx.Client, start: date, end: date, symbol: str, feed: Feed, actions: object
+) -> tuple[bytes, int]:
+    symbols = validate_symbols([symbol])
+    if not 0 <= (end - start).days < 31:
+        raise ValueError("An equity series download requires a date range of at most 31 days")
+    sessions = get_sessions(client, start, end)
+    if not sessions:
+        raise ValueError("No regular US equity sessions in the requested range")
+    _require_completed(sessions[-1], datetime.now(UTC))
+    metadata = encode_json(
+        {
+            "schema_version": 1,
+            "symbol": symbol,
+            "calendar_source": "Alpaca Paper regular market calendar",
+            "sessions": [session.day.isoformat() for session in sessions],
+            "corporate_actions": actions,
+        }
+    ).encode()
+    parse_series_metadata(metadata, symbol)
+    with TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        for session in sessions:
+            started = datetime.now(UTC)
+            bars = history(client, session, symbols, feed)
+            snapshot = Snapshot(session, feed, "history", symbols, bars, started, datetime.now(UTC))
+            folder = root / session.day.isoformat()
+            write_snapshot(folder, snapshot)
+            with ZipFile(folder.with_suffix(".zip"), "w") as archive:
+                for name in ("manifest.json", "bars.parquet"):
+                    archive.write(folder / name, name)
+        return pack_equity_series(metadata, root, symbol), len(sessions)
+
+
+def _series(arguments: argparse.Namespace) -> dict[str, object]:
+    credentials = (
+        read_credentials(sys.stdin.buffer, massive=False)
+        if arguments.credentials_stdin
+        else environment_credentials(massive=False)
+    )
+    with arguments.actions.open("rb") as source:
+        payload = source.read(MAX_MANIFEST_BYTES + 1)
+    if len(payload) > MAX_MANIFEST_BYTES:
+        raise ValueError("Corporate action metadata exceeds 64 KiB")
+    actions = json.loads(payload)
+    with httpx.Client(headers=credentials.alpaca_headers(), timeout=15, trust_env=False) as client:
+        raw, sessions = collect_series(
+            client, arguments.start, arguments.end, arguments.symbol, arguments.feed, actions
+        )
+    write_series(arguments.output, raw)
+    return {
+        "output": str(arguments.output),
+        "sessions": sessions,
+        "symbol": arguments.symbol,
+        "feed": arguments.feed,
+        "sha256": digest(arguments.output),
+    }
 
 
 def _snapshot(arguments: argparse.Namespace) -> dict[str, object]:
@@ -98,35 +173,95 @@ def _snapshot(arguments: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _compare(arguments: argparse.Namespace) -> dict[str, object]:
-    candidate = read_snapshot(arguments.iex)
-    reference = read_snapshot(arguments.sip)
+class SessionComparison(TypedDict):
+    schema_version: int
+    session: str
+    iex_snapshot_id: str
+    sip_snapshot_id: str
+    iex_origin: Origin
+    sip_provider: SnapshotProvider
+    iex_reconnects: int
+    iex_started_at: datetime
+    iex_ended_at: datetime
+    iex_interrupted: bool
+    interval: str
+    decision_delay_seconds: int
+    results: list[SymbolComparison]
+
+
+def _thresholds(values: list[str]) -> dict[str, Decimal]:
     thresholds: dict[str, Decimal] = {}
-    for value in arguments.threshold:
+    for value in values:
         symbol, separator, amount = value.partition("=")
         if not separator or symbol in thresholds:
             raise ValueError("Use one --threshold SYMBOL=PRICE per instrument")
         thresholds[symbol] = Decimal(amount)
+    return thresholds
+
+
+def _compare_pair(
+    iex: Path, sip: Path, interval: str, thresholds: dict[str, Decimal], delay: int
+) -> SessionComparison:
+    candidate = read_snapshot(iex)
+    reference = read_snapshot(sip)
     return {
         "schema_version": 1,
         "session": candidate.session.day.isoformat(),
-        "iex_snapshot_id": digest(arguments.iex / "manifest.json"),
-        "sip_snapshot_id": digest(arguments.sip / "manifest.json"),
+        "iex_snapshot_id": digest(iex / "manifest.json"),
+        "sip_snapshot_id": digest(sip / "manifest.json"),
         "iex_origin": candidate.origin,
         "sip_provider": reference.provider,
         "iex_reconnects": candidate.reconnects,
         "iex_started_at": candidate.started_at,
         "iex_ended_at": candidate.ended_at,
         "iex_interrupted": candidate.interrupted,
-        "interval": arguments.interval,
-        "decision_delay_seconds": arguments.decision_delay,
-        "results": compare(
-            candidate,
-            reference,
-            INTERVALS[arguments.interval],
-            thresholds,
-            arguments.decision_delay,
-        ),
+        "interval": interval,
+        "decision_delay_seconds": delay,
+        "results": compare(candidate, reference, INTERVALS[interval], thresholds, delay),
+    }
+
+
+def _compare_series(
+    pairs: list[tuple[Path, Path]], interval: str, thresholds: dict[str, Decimal], delay: int
+) -> dict[str, object]:
+    if not 2 <= len(pairs) <= 31:
+        raise ValueError("Provide between two and 31 distinct session pairs")
+    sessions = sorted(
+        (_compare_pair(iex, sip, interval, thresholds, delay) for iex, sip in pairs),
+        key=lambda session: session["session"],
+    )
+    if len({session["session"] for session in sessions}) != len(sessions):
+        raise ValueError("Provide each market date once")
+    if len({(session["iex_origin"], session["sip_provider"]) for session in sessions}) != 1:
+        raise ValueError("Use the same IEX origin and SIP provider in all sessions")
+    by_symbol: dict[str, list[SymbolComparison]] = {symbol: [] for symbol in sorted(thresholds)}
+    for session in sessions:
+        for comparison in session["results"]:
+            by_symbol[comparison["symbol"]].append(comparison)
+    return {
+        "schema_version": 1,
+        "interval": interval,
+        "decision_delay_seconds": delay,
+        "iex_origin": sessions[0]["iex_origin"],
+        "sip_provider": sessions[0]["sip_provider"],
+        "interrupted_sessions": [
+            session["session"] for session in sessions if session["iex_interrupted"]
+        ],
+        "results": [
+            {
+                "symbol": symbol,
+                "threshold_usd": thresholds[symbol],
+                "expected_minutes": sum(row["expected_minutes"] for row in rows),
+                "iex_missing_minutes": sum(len(row["iex_missing_minutes"]) for row in rows),
+                "sip_missing_minutes": sum(len(row["sip_missing_minutes"]) for row in rows),
+                "iex_revisions": sum(row["iex_revisions"] for row in rows),
+                "total_windows": sum(len(row["windows"]) for row in rows),
+                "comparable_windows": sum(row["comparable_windows"] for row in rows),
+                "signal_disagreements": sum(row["signal_disagreements"] for row in rows),
+            }
+            for symbol, rows in by_symbol.items()
+        ],
+        "sessions": sessions,
     }
 
 
@@ -142,16 +277,51 @@ def main() -> int:
         command.add_argument("--symbols", nargs="+", required=True)
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--credentials-stdin", action="store_true", help=argparse.SUPPRESS)
+    series = commands.add_parser("history-series", help="Download a closed market date range")
+    series.add_argument("--start", type=date.fromisoformat, required=True)
+    series.add_argument("--end", type=date.fromisoformat, required=True)
+    series.add_argument("--symbol", required=True)
+    series.add_argument("--feed", choices=("iex", "sip"), required=True)
+    series.add_argument("--actions", type=Path, required=True)
+    series.add_argument("--output", type=Path, required=True)
+    series.add_argument("--credentials-stdin", action="store_true", help=argparse.SUPPRESS)
     comparison = commands.add_parser("compare", help="Compare IEX with a historical SIP snapshot")
     comparison.add_argument("--iex", type=Path, required=True)
     comparison.add_argument("--sip", type=Path, required=True)
-    comparison.add_argument("--interval", choices=INTERVALS, required=True)
-    comparison.add_argument("--threshold", action="append", required=True)
-    comparison.add_argument("--decision-delay", type=int, default=5)
+    comparison_series = commands.add_parser(
+        "compare-series", help="Compare multiple matched regular sessions"
+    )
+    comparison_series.add_argument(
+        "--pair", type=Path, action="append", nargs=2, metavar=("IEX", "SIP"), required=True
+    )
+    for command in (comparison, comparison_series):
+        command.add_argument("--interval", choices=INTERVALS, required=True)
+        command.add_argument("--threshold", action="append", required=True)
+        command.add_argument("--decision-delay", type=int, default=5)
 
     arguments = parser.parse_args()
     try:
-        report = _compare(arguments) if arguments.command == "compare" else _snapshot(arguments)
+        if arguments.command == "compare":
+            report = dict(
+                _compare_pair(
+                    arguments.iex,
+                    arguments.sip,
+                    arguments.interval,
+                    _thresholds(arguments.threshold),
+                    arguments.decision_delay,
+                )
+            )
+        elif arguments.command == "compare-series":
+            report = _compare_series(
+                arguments.pair,
+                arguments.interval,
+                _thresholds(arguments.threshold),
+                arguments.decision_delay,
+            )
+        elif arguments.command == "history-series":
+            report = _series(arguments)
+        else:
+            report = _snapshot(arguments)
     except httpx.RequestError:
         print(
             encode_json({"error": "Market-data request failed without a response"}), file=sys.stderr

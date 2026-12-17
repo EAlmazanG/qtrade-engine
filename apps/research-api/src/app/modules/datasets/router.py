@@ -7,7 +7,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
-from qtrade_adapters.kraken import SourceFormat, load_hourly
+from qtrade_adapters.kraken import load_hourly
+from qtrade_research.backtest import (
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    ResearchSourceFormat,
+    load_equity_history,
+)
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -15,11 +21,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.db.session import get_session
 from app.modules.datasets.model import DatasetRecord
-from app.modules.datasets.storage import publish_snapshot, register_instrument
+from app.modules.datasets.storage import (
+    publish_equity_bundle,
+    publish_snapshot,
+    register_instrument,
+)
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 MAX_DATASET_BYTES = 16 * 1024 * 1024
-Instrument = Literal["BTC/EUR", "ETH/EUR", "SOL/EUR"]
+Instrument = Annotated[str, Query(max_length=16)]
 DatasetId = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
 Database = Annotated[Session, Depends(get_session)]
 
@@ -29,8 +39,8 @@ class DatasetView(BaseModel):
 
     id: str
     sha256: str
-    instrument: Instrument
-    source_format: SourceFormat
+    instrument: str
+    source_format: ResearchSourceFormat
     candle_count: int
     first_opened_at: datetime
     last_closed_at: datetime
@@ -62,7 +72,7 @@ async def _read_upload(request: Request) -> bytes:
 
 
 def _register(
-    payload: bytes, instrument: Instrument, source_format: SourceFormat, database: Session
+    payload: bytes, instrument: str, source_format: ResearchSourceFormat, database: Session
 ) -> tuple[DatasetView, bool]:
     digest = sha256(payload).hexdigest()
     dataset_id = sha256(f"{instrument}\n{source_format}\n{digest}".encode()).hexdigest()
@@ -72,11 +82,27 @@ def _register(
     database.rollback()
 
     try:
-        dataset = load_hourly(payload, instrument, source_format)
+        if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+            history = load_equity_history(payload, instrument, source_format)
+            count = sum(len(session.candles) for session in history)
+            first, last = history[0].candles[0], history[-1].candles[-1]
+        else:
+            dataset = load_hourly(payload, instrument, source_format)
+            count = len(dataset.candles)
+            first, last = dataset.candles[0], dataset.candles[-1]
     except (ValueError, OSError, csv.Error) as error:
-        raise _error(422, "invalid_dataset", "The file is not valid hourly market data") from error
+        message = (
+            str(error)
+            if source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
+            else "The file is not valid hourly market data"
+        )
+        raise _error(422, "invalid_dataset", message) from error
 
-    snapshot = publish_snapshot(database, dataset_id, instrument, payload, dataset)
+    snapshot = None
+    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+        publish_equity_bundle(database, dataset_id, payload)
+    else:
+        snapshot = publish_snapshot(database, dataset_id, instrument, payload, dataset)
     statement = (
         insert(DatasetRecord)
         .values(
@@ -84,15 +110,15 @@ def _register(
             sha256=digest,
             instrument=instrument,
             source_format=source_format,
-            candle_count=len(dataset.candles),
-            first_opened_at=dataset.candles[0].opened_at.isoformat(),
-            last_closed_at=dataset.candles[-1].closed_at.isoformat(),
+            candle_count=count,
+            first_opened_at=first.opened_at.isoformat(),
+            last_closed_at=last.closed_at.isoformat(),
         )
         .on_conflict_do_nothing(index_elements=[DatasetRecord.id])
         .returning(DatasetRecord.id)
     )
     created = database.scalar(statement) is not None
-    if created:
+    if created and snapshot is not None:
         register_instrument(database, instrument)
         database.add(snapshot)
     database.commit()
@@ -105,7 +131,7 @@ async def register_dataset(
     request: Request,
     response: Response,
     instrument: Instrument,
-    source_format: SourceFormat,
+    source_format: ResearchSourceFormat,
     database: Database,
 ) -> DatasetView:
     payload = await _read_upload(request)
@@ -122,8 +148,13 @@ def list_datasets(
     database: Database,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     after: DatasetId | None = None,
+    market: Literal["crypto"] | None = None,
 ) -> DatasetPage:
     statement = select(DatasetRecord).order_by(DatasetRecord.id).limit(limit + 1)
+    if market == "crypto":
+        statement = statement.where(
+            DatasetRecord.source_format.not_in((EQUITY_FORMAT, EQUITY_SERIES_FORMAT))
+        )
     if after is not None:
         statement = statement.where(DatasetRecord.id > after)
     records = database.scalars(statement).all()
