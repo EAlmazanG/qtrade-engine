@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from hashlib import sha256
@@ -299,11 +299,13 @@ def encode_json(value: object) -> str:
     return json.dumps(value, default=_encode_value, sort_keys=True, separators=(",", ":"))
 
 
-def _encode_value(value: object) -> str:
+def _encode_value(value: object) -> object:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Decimal):
         return str(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return {field.name: getattr(value, field.name) for field in fields(value)}
     raise TypeError(f"Unsupported report value: {type(value).__name__}")
 
 

@@ -364,3 +364,9 @@ python3 -m qtrade_runner.paper_review \
 ```
 
 Protocol review counts running decisions and unchanged positions toward coverage. Paused, missed and held hours reduce decision coverage. The gate checks latency, execution count, unmatched signals and replay discrepancies. It reports `collecting` until the end of the declared interval and then reports `accepted` or `rejected` with the individual checks.
+
+## Long history benchmark
+
+Run `make benchmark` for three repetitions on 100,000 deterministic hourly candles. Use `make benchmark BENCH_ARGS="--bars 250000 --repeats 5"` for a larger sample. Compare runs with the same interpreter, machine and workload. Check both SHA-256 values before comparing timings.
+
+The output separates replay, JSON encoding and the fingerprint of a single training window. The combined median covers replay and encoding only. Input creation, storage, network and browser time are outside the measurement. Each replay uses the same fixed threshold and execution costs.

@@ -20,3 +20,10 @@ class RunRecord(Base):
     manifest: Mapped[str] = mapped_column(Text, deferred=True)
     report: Mapped[str | None] = mapped_column(Text, deferred=True)
     error_code: Mapped[str | None] = mapped_column(String(32))
+
+
+class RunSummaryRecord(Base):
+    __tablename__ = "research_run_summaries"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey(RunRecord.id), primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)

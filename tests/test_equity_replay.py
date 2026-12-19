@@ -140,6 +140,21 @@ class EquityExperimentWindowTest(TestCase):
         self.assertNotEqual(trial(True), trial(False))
         self.assertEqual(trial(True), trial(True))
 
+    def test_daily_window_keeps_exact_bounds_and_actions(self) -> None:
+        from qtrade_research.experiment import Window, equity_window
+
+        days = [date(2026, 1, i) for i in range(5, 10)]
+        sessions = tuple(
+            EquitySession(day, (bar(day, 30, 101, 105),), split=Split(2, 1) if i == 3 else None)
+            for i, day in enumerate(days)
+        )
+        interval = Window(3, 5, 2)
+        daily = equity_window(sessions, interval, daily=True)
+        reference = equity_window(sessions, interval)
+        self.assertEqual(daily.fingerprint, reference.fingerprint)
+        self.assertEqual(daily.warmup_sessions, sessions[2:3])
+        self.assertEqual(daily.scored_sessions, sessions[3:])
+
     def test_sliced_windows_apply_actions_once_and_ignore_future_actions(self) -> None:
         from qtrade_research.experiment import Window, equity_window
 

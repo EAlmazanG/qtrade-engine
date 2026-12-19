@@ -81,6 +81,7 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     assert (await api.get(location + "/summary")).status_code == 409
     assert (await api.get(location + "/candles?start=0&stop=1")).status_code == 409
     assert (await api.get(RUNS)).json()["items"][0]["status"] == "queued"
+    assert (await api.get(RUNS + "/summaries")).json()["items"] == []
     assert process_next(sessions)
     assert not process_next(sessions)
 
@@ -115,6 +116,11 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     assert (await api.get(location + "/candles?start=1&stop=4")).status_code == 422
     summary = await api.get(location + "/summary")
     assert summary.status_code == 200
+    assert (await api.get(RUNS + "/summaries?limit=1")).json() == {
+        "items": [summary.json()],
+        "next_cursor": None,
+    }
+    assert (await api.get(RUNS + "/summaries?after=" + run_id)).json()["items"] == []
     full_report = completed.json()
     assert summary.json() == {
         "run_id": run_id,

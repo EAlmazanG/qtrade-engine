@@ -50,7 +50,7 @@ afterEach(() => {
 
 test('compares saved runs with their own currency and historical context', async () => {
   const request = jest.fn().mockImplementation(async (url: string) => {
-    if (url.includes('runs?'))
+    if (url.includes('runs/summaries?'))
       return { ok: true, json: async () => ({ items: [], next_cursor: null }) };
     const id = url.split('/').at(-2) ?? '';
     return { ok: true, json: async () => summary(id, id === right) };

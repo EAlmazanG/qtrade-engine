@@ -4,6 +4,8 @@
 
 Use `make migrate` from the repository root to upgrade the local SQLite database. Set `DATABASE_URL` to select the target file. Back up the database before applying a migration, and stop the local API and worker before copying or restoring the database and its sibling `*.market` directory. Both belong to the same backup.
 
+Revision `20261219_06` creates `research_run_summaries` and reads each completed report once to populate it. Allow time for this step on large libraries. It preserves the original reports. Downgrading this revision drops only the derived table. Upgrade the worker and API together.
+
 The snapshot migration preserves established dataset IDs, reports and queued jobs. Existing payloads remain readable through the legacy adapter until they are backfilled. After migrating the schema, convert the old payloads with both services stopped:
 
 ```sh

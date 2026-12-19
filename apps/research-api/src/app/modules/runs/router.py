@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_session
 from app.modules.datasets.model import DatasetRecord
 from app.modules.datasets.storage import read_dataset, read_equity_bundle
-from app.modules.runs.model import RunRecord, RunStatus
+from app.modules.runs.model import RunRecord, RunStatus, RunSummaryRecord
 
 router = APIRouter(tags=["research runs"])
 Database = Annotated[Session, Depends(get_session)]
@@ -129,6 +129,22 @@ def list_runs(
     )
 
 
+@router.get("/runs/summaries")
+def list_summaries(
+    database: Database,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    after: Identifier | None = None,
+) -> dict[str, object]:
+    statement = select(RunSummaryRecord).order_by(RunSummaryRecord.run_id).limit(limit + 1)
+    if after is not None:
+        statement = statement.where(RunSummaryRecord.run_id > after)
+    records = database.scalars(statement).all()
+    return {
+        "items": [json.loads(record.payload) for record in records[:limit]],
+        "next_cursor": records[limit - 1].run_id if len(records) > limit else None,
+    }
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: str, database: Database) -> RunView:
     return RunView.model_validate(_get_run(run_id, database))
@@ -143,24 +159,12 @@ def get_report(run_id: str, database: Database) -> Response:
 
 
 @router.get("/runs/{run_id}/summary")
-def get_summary(run_id: str, database: Database) -> dict[str, object]:
-    record = _get_run(run_id, database)
-    if record.report is None:
+def get_summary(run_id: str, database: Database) -> Response:
+    summary = database.get(RunSummaryRecord, run_id)
+    if summary is None:
+        _get_run(run_id, database)
         raise _error(409, "report_unavailable", "This run has no completed report")
-    report = json.loads(record.report)
-    result = report["result"]
-    return {
-        "run_id": run_id,
-        "manifest": report["manifest"],
-        "first_opened_at": report["first_opened_at"],
-        "last_closed_at": report["last_closed_at"],
-        "candle_count": report["candle_count"],
-        "net_return": result["net_return"],
-        "max_drawdown": result["max_drawdown"],
-        "net_pnl": result["net_pnl"],
-        "total_cost": result["total_cost"],
-        "fill_count": len(result["fills"]),
-    }
+    return Response(content=summary.payload, media_type="application/json")
 
 
 @router.get("/runs/{run_id}/candles")

@@ -5,7 +5,7 @@ import { useLocale } from './locale';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { SavedRuns } from './saved-runs';
-import { Guide } from './visual';
+import { HistoryTable, formatLabels } from './history-table';
 import { Parameter } from './parameter';
 import { HistoryEditor, resizeHistory } from './history-editor';
 import { HistoryDownload } from './history-download';
@@ -28,15 +28,6 @@ const equityFormats = [
   'us-equity-series',
   'us-equity-daily',
 ];
-const formatLabels: Record<string, string> = {
-  'kraken-ohlcvt': 'Kraken hourly',
-  'kraken-ohlc-rest': 'Kraken hourly REST',
-  'us-equity-session': 'US equity minute',
-  'us-equity-series': 'US equity minute',
-  'us-equity-daily': 'US equity daily',
-  'lean-daily': 'LEAN daily ZIP + calendar',
-};
-
 function readFile(file: File, mode: 'base64' | 'text'): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -101,7 +92,9 @@ export function ResearchWorkbench({
   const [result, setResult] = useState<Report>();
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [commissionModel, setCommissionModel] = useState('notional');
-  const [message, setMessage] = useState('Loading research catalog…');
+  const [message, setMessage] = useState(
+    assetsOnly || editing ? 'Loading research catalog…' : '',
+  );
   const [error, setError] = useState('');
   const [fieldError, setFieldError] = useState<{
     field: string;
@@ -110,14 +103,6 @@ export function ResearchWorkbench({
   const [busy, setBusy] = useState(false);
   const sizing = ['initial_cash', 'order_quantity'];
   const friction = ['costs.spread_bps', 'costs.slippage_bps'];
-  const start = Math.min(
-    ...catalog.map((item) => Date.parse(item.first_opened_at)),
-  );
-  const end = Math.max(
-    ...catalog.map((item) => Date.parse(item.last_closed_at)),
-  );
-  const span = end - start;
-  const mostBars = Math.max(1, ...catalog.map((item) => item.candle_count));
   const selected = catalog.find((item) => item.id === datasetId);
   const equity = equityFormats.includes(selected?.source_format ?? '');
   const rawDaily = format === 'lean-daily';
@@ -140,7 +125,10 @@ export function ResearchWorkbench({
       ]
     : (strategy?.fields ?? []);
 
+  const needsCatalog = assetsOnly || editing;
+  const loaded = useRef(false);
   useEffect(() => {
+    if (!needsCatalog || loaded.current) return;
     const controller = new AbortController();
     void Promise.all([
       request('datasets', { signal: controller.signal }),
@@ -150,6 +138,7 @@ export function ResearchWorkbench({
         : null,
     ])
       .then(([saved, schema, pinned]) => {
+        if (controller.signal.aborted) return;
         const page = datasets(saved);
         if (pinned && !page.items.some((item) => item.id === initialDataset)) {
           page.items.unshift(
@@ -158,6 +147,7 @@ export function ResearchWorkbench({
         }
         const available = assetsOnly ? [] : strategies(schema);
         const first = available[0];
+        loaded.current = true;
         setCatalog(page.items);
         setNextCursor(page.next_cursor);
         setDatasetId(
@@ -179,7 +169,7 @@ export function ResearchWorkbench({
         }
       });
     return () => controller.abort();
-  }, [assetsOnly, initialDataset]);
+  }, [assetsOnly, initialDataset, needsCatalog]);
 
   useEffect(() => {
     if (!runId) return;
@@ -190,14 +180,13 @@ export function ResearchWorkbench({
         const current = run(
           await request('runs/' + runId, { signal: controller.signal }),
         );
+        if (controller.signal.aborted) return;
         if (current.status === 'completed') {
-          setResult(
-            report(
-              await request('runs/' + runId + '/report', {
-                signal: controller.signal,
-              }),
-            ),
-          );
+          const payload = await request('runs/' + runId + '/report', {
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) return;
+          setResult(report(payload));
           setMessage('');
         } else if (current.status === 'failed') {
           setError(
@@ -979,128 +968,14 @@ export function ResearchWorkbench({
                 }}
               />
             )}
-            {span > 0 && (
-              <>
-                <Guide
-                  title="History coverage"
-                  text="First open to last close. Gaps may exist."
-                />
-                <div className="series-limits">
-                  <span>{new Date(start).toISOString().slice(0, 10)}</span>
-                  <span>
-                    {catalog.length} {t('versions')}
-                  </span>
-                  <span>{new Date(end).toISOString().slice(0, 10)}</span>
-                </div>
-              </>
-            )}
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t('Asset')}</th>
-                    <th>{t('Frequency')}</th>
-                    <th>{t('Coverage')}</th>
-                    <th>{t('Bars')}</th>
-                    <th>{t('Version')}</th>
-                    <th>{t('Use in')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {catalog.map((item) => (
-                    <tr
-                      key={item.id}
-                      className={item.id === datasetId ? 'selected-row' : ''}
-                    >
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => setDatasetId(item.id)}
-                        >
-                          {item.instrument}
-                        </button>
-                        <button
-                          className="edit-history"
-                          disabled={busy}
-                          aria-haspopup="dialog"
-                          aria-label={
-                            t('Edit history') +
-                            ' ' +
-                            item.instrument +
-                            ' ' +
-                            item.id.slice(0, 8)
-                          }
-                          onClick={() => {
-                            setDatasetId(item.id);
-                            setManage(item);
-                          }}
-                        >
-                          {t('Edit')}
-                        </button>
-                      </td>
-                      <td>
-                        {t(
-                          formatLabels[item.source_format ?? ''] ??
-                            item.source_format ??
-                            '',
-                        )}
-                      </td>
-                      <td>
-                        {item.first_opened_at.slice(0, 10)} –{' '}
-                        {item.last_closed_at.slice(0, 10)}
-                        {span > 0 && (
-                          <span
-                            className="track"
-                            title={
-                              item.first_opened_at + ' – ' + item.last_closed_at
-                            }
-                          >
-                            <i
-                              style={{
-                                left:
-                                  ((Date.parse(item.first_opened_at) - start) /
-                                    span) *
-                                    100 +
-                                  '%',
-                                width:
-                                  ((Date.parse(item.last_closed_at) -
-                                    Date.parse(item.first_opened_at)) /
-                                    span) *
-                                    100 +
-                                  '%',
-                              }}
-                            />
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        {item.candle_count.toLocaleString()}
-                        <span className="track count">
-                          <i
-                            style={{
-                              width: (item.candle_count / mostBars) * 100 + '%',
-                            }}
-                          />
-                        </span>
-                      </td>
-                      <td>{item.id.slice(0, 8)}</td>
-                      <td>
-                        <Link href={'/?dataset=' + item.id}>
-                          {t('Backtest →')}
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!catalog.length && !message && (
-              <p className="empty">
-                {t(
-                  'No matching histories. Download a market or import a file.',
-                )}{' '}
-              </p>
-            )}
+            <HistoryTable
+              catalog={catalog}
+              datasetId={datasetId}
+              busy={busy}
+              message={message}
+              select={setDatasetId}
+              edit={setManage}
+            />
           </section>
         ) : editing ? null : result ? (
           <ResearchReport key={result.run_id} report={result} />

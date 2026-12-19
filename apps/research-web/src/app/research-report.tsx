@@ -3,131 +3,11 @@
 import { TradeChart, tradeFor, barAt } from './trade-chart';
 import { useLocale } from './locale';
 import { Metric } from './metric';
-import { useEffect, useRef, useState, useMemo } from 'react';
+import { EquityChart } from './equity-chart';
+import { useRef, useState, useMemo } from 'react';
 import { Guide, Pager } from './visual';
 import Link from 'next/link';
-import type { Equity, Report } from './research-contract';
-
-function EquityChart({
-  points,
-  currency,
-  initial,
-}: {
-  points: Equity[];
-  currency: string;
-  initial: number;
-}) {
-  const { t } = useLocale();
-  const [cursor, setCursor] = useState({ initial, index: initial });
-  if (cursor.initial !== initial) setCursor({ initial, index: initial });
-  const index = cursor.index;
-  function setIndex(next: number) {
-    if (next !== index) setCursor({ initial, index: next });
-  }
-  const point = points[index];
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const area = canvas.current;
-    const context = area?.getContext('2d');
-    if (!area || !context || points.length === 0) return;
-    const values = points.map((point) => Number(point.net_equity));
-    if (values.some((value) => !Number.isFinite(value))) return;
-    let min = values[0];
-    let max = min;
-    for (const value of values) {
-      min = Math.min(min, value);
-      max = Math.max(max, value);
-    }
-    const draw = () => {
-      const width = area.clientWidth;
-      const height = area.clientHeight;
-      const scale = window.devicePixelRatio || 1;
-      area.width = width * scale;
-      area.height = height * scale;
-      context.scale(scale, scale);
-      const pad = 16;
-      context.strokeStyle = '#d9e3df';
-      for (let i = 0; i < 5; i += 1) {
-        const y = pad + (i * (height - 2 * pad)) / 4;
-        context.beginPath();
-        context.moveTo(pad, y);
-        context.lineTo(width - pad, y);
-        context.stroke();
-      }
-      context.beginPath();
-      context.strokeStyle = '#007652';
-      context.lineWidth = 2;
-      values.forEach((value, index) => {
-        const x =
-          pad + (index * (width - 2 * pad)) / Math.max(1, values.length - 1);
-        const y =
-          height -
-          pad -
-          (max === min ? 0.5 : (value - min) / (max - min)) *
-            (height - 2 * pad);
-        if (index === 0) context.moveTo(x, y);
-        else context.lineTo(x, y);
-      });
-      context.stroke();
-    };
-    draw();
-    const observer = new ResizeObserver(draw);
-    observer.observe(area);
-    return () => observer.disconnect();
-  }, [points]);
-
-  return (
-    point && (
-      <>
-        <output className="readout">
-          {point.closed_at} ·{' '}
-          <strong>
-            {point.net_equity} {currency}
-          </strong>{' '}
-          {t('· Bar')} {index + 1}
-        </output>
-        <div className="curve">
-          <canvas
-            ref={canvas}
-            aria-label={t('Net equity at candle closes')}
-            role="img"
-          />
-          <div className="probe">
-            <i
-              style={{
-                left: (index / Math.max(1, points.length - 1)) * 100 + '%',
-              }}
-            />
-            <input
-              type="range"
-              min={0}
-              max={points.length - 1}
-              aria-label={t('Inspect equity by bar')}
-              aria-valuetext={
-                point.closed_at + ' · ' + point.net_equity + ' ' + currency
-              }
-              value={index}
-              onChange={(event) => setIndex(Number(event.target.value))}
-              onPointerMove={(event) => {
-                if (event.pointerType !== 'mouse') return;
-                const rect = event.currentTarget.getBoundingClientRect();
-                setIndex(
-                  Math.round(
-                    Math.min(
-                      1,
-                      Math.max(0, (event.clientX - rect.left) / rect.width),
-                    ) *
-                      (points.length - 1),
-                  ),
-                );
-              }}
-            />
-          </div>
-        </div>
-      </>
-    )
-  );
-}
+import type { Report } from './research-contract';
 
 const decimal = new Intl.NumberFormat('en', { maximumFractionDigits: 8 });
 const percentage = new Intl.NumberFormat('en', {
@@ -159,8 +39,9 @@ export function ResearchReport({ report }: { report: Report }) {
     [result.fills, side, date],
   );
   const fill = fills[selected];
-  const assessed = result.fills.some(
-    (fill) => fill.sell_assessments !== undefined,
+  const assessed = useMemo(
+    () => result.fills.some((fill) => fill.sell_assessments !== undefined),
+    [result.fills],
   );
   const rejected = result.rejections ?? [];
   const pending = result.pending_signal;

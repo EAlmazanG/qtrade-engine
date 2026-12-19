@@ -1,15 +1,16 @@
 import json
 import subprocess
 import sys
+from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from qtrade_adapters.kraken import load_hourly
-from qtrade_engine.backtest import CloseThreshold, ExecutionCosts, run_backtest
+from qtrade_engine.backtest import CloseThreshold, DrawdownTracker, ExecutionCosts, run_backtest
 from qtrade_engine.reference import Bar, replay
-from qtrade_research.backtest import parse_parameters, run_historical
+from qtrade_research.backtest import encode_json, parse_parameters, run_historical
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CONFIG = FIXTURES / "hourly-backtest-config.json"
@@ -76,6 +77,30 @@ class HistoricalAdapterTest(TestCase):
 
 
 class BacktestTest(TestCase):
+    def test_drawdown_matches_full_scan_through_recoveries_and_new_peaks(self) -> None:
+        peak = Decimal(100)
+        worst = Decimal(0)
+        tracker = DrawdownTracker(peak)
+        for equity in map(Decimal, (100, 91, 94, 91, 100, 97, 105, 104, 89, 107, 101, 80)):
+            peak = max(peak, equity)
+            worst = max(worst, (peak - equity) / peak)
+            tracker.observe(equity)
+            self.assertEqual(tracker.maximum, worst)
+
+    def test_direct_encoding_preserves_report_and_window_bytes(self) -> None:
+        from qtrade_research.experiment import Window, candle_window, digest
+
+        archive = ARCHIVE.read_bytes()
+        report = run_historical(
+            archive, "BTC/EUR", "kraken-ohlcvt", parse_parameters(CONFIG.read_bytes())
+        )
+        self.assertEqual(encode_json(report), encode_json(asdict(report)))
+        bars = load_hourly(archive, "BTC/EUR", "kraken-ohlcvt").candles
+        reference = digest(
+            {"warmup": [asdict(bars[0])], "scored": [asdict(bar) for bar in bars[1:]]}
+        )
+        self.assertEqual(candle_window(bars, Window(1, len(bars), 0)).fingerprint, reference)
+
     def test_ledger_costs_and_drawdown_match_manual_calculation(self) -> None:
         result = run_historical(
             ARCHIVE.read_bytes(),

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { visibleIndices } from './equity-chart';
 import { report } from './research-contract';
 import { ResearchReport } from './research-report';
 
@@ -70,4 +71,19 @@ test('inspects paged fills without hiding rejected or pending signals', () => {
   });
   fireEvent.click(screen.getByRole('button', { name: 'Fill 1' }));
   expect(screen.getByText('1 of 1 · buy 1 TEST')).toBeVisible();
+});
+
+test('bounds dense curve drawing while retaining spikes, troughs and endpoints in order', () => {
+  const data = new Float64Array(100000).fill(100);
+  data[100] = 150;
+  data[101] = 20;
+  data[52000] = 5;
+  data[52001] = 205;
+  const indices = Array.from(visibleIndices(data, 320));
+  expect(indices.length).toBeLessThanOrEqual(642);
+  expect(indices).toEqual([...new Set(indices)].sort((a, b) => a - b));
+  expect(indices).toEqual(
+    expect.arrayContaining([0, 100, 101, 52000, 52001, 99999]),
+  );
+  expect([...visibleIndices(data.slice(0, 3), 320)]).toEqual([0, 1, 2]);
 });
