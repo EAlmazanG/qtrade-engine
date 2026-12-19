@@ -175,6 +175,19 @@ class BacktestResult:
     max_drawdown: Decimal
 
 
+class DrawdownTracker:
+    def __init__(self, initial: Decimal) -> None:
+        self.peak = self.trough = initial
+        self.maximum = Decimal(0)
+
+    def observe(self, equity: Decimal) -> None:
+        if equity > self.peak:
+            self.peak = self.trough = equity
+        elif equity < self.trough:
+            self.trough = equity
+            self.maximum = max(self.maximum, (self.peak - equity) / self.peak)
+
+
 def run_backtest(
     candles: Sequence[Candle],
     strategy: Strategy,
@@ -212,8 +225,7 @@ def _replay(
     cash = initial_cash
     gross_cash = initial_cash
     quantity = Decimal(0)
-    peak = initial_cash
-    drawdown = Decimal(0)
+    drawdown = DrawdownTracker(initial_cash)
     pending = None
     previous_close = None
     signals: list[Signal] = []
@@ -260,8 +272,7 @@ def _replay(
 
         equity = cash + quantity * candle.closing
         equity_curve.append(EquityPoint(candle.closed_at, equity))
-        peak = max(peak, equity)
-        drawdown = max(drawdown, (peak - equity) / peak)
+        drawdown.observe(equity)
 
     net_pnl = equity_curve[-1].net_equity - initial_cash
     gross_pnl = gross_cash + quantity * candles[-1].closing - initial_cash
@@ -277,5 +288,5 @@ def _replay(
         net_pnl,
         gross_pnl - net_pnl,
         net_pnl / initial_cash,
-        drawdown,
+        drawdown.maximum,
     )

@@ -1,7 +1,6 @@
 import argparse
 import csv
 import sys
-from dataclasses import asdict
 from decimal import DecimalException
 from pathlib import Path
 from typing import NoReturn
@@ -53,7 +52,7 @@ def main() -> int:
         print(encode_json({"code": "invalid_backtest_input", "error": str(error)}), file=sys.stderr)
         return 2
 
-    print(encode_json(asdict(report)))
+    print(encode_json(report))
     return 0
 
 

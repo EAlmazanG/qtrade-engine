@@ -170,23 +170,14 @@ test('recovers a report by run ID and exposes its original JSON', async () => {
 });
 
 test('shows the worker error for a failed run', async () => {
-  mockFetch
-    .mockImplementationOnce(async () => ({
-      ok: true,
-      json: async () => ({ items: [], next_cursor: null }),
-    }))
-    .mockImplementationOnce(async () => ({
-      ok: true,
-      json: async () => ({ items: [] }),
-    }))
-    .mockImplementationOnce(async () => ({
-      ok: true,
-      json: async () => ({
-        id,
-        status: 'failed',
-        error_code: 'invalid_run_data',
-      }),
-    }));
+  mockFetch.mockImplementationOnce(async () => ({
+    ok: true,
+    json: async () => ({
+      id,
+      status: 'failed',
+      error_code: 'invalid_run_data',
+    }),
+  }));
   render(<ResearchWorkbench initialRunId={id} />);
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'invalid_run_data',
@@ -477,6 +468,9 @@ test('downloads and selects provider history without a manual upload', async () 
 test('keeps the fixed backtest form separate from completed reports', async () => {
   render(<ResearchWorkbench />);
   expect(screen.getByText('Saved backtests')).toBeVisible();
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/research/runs/summaries?limit=8',
+  ]);
   expect(screen.queryByText('Run backtest')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /New backtest/ }));
   expect(await screen.findByText('Run backtest')).toBeVisible();

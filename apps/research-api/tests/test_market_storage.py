@@ -176,3 +176,47 @@ def test_snapshot_reads_across_parquet_row_groups(
             "SELECT count(*) FROM read_parquet(?) WHERE available_at <> closed_at", [str(path)]
         ).fetchone() == (0,)
     engine.dispose()
+
+
+def test_upgrade_indexes_existing_reports_without_rewriting_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, url = migrate(tmp_path, monkeypatch)
+    command.upgrade(config, "20261218_05")
+    engine = create_engine(url)
+    manifest = {"instrument": INSTRUMENT}
+    result = {
+        "net_return": "0.0200",
+        "net_pnl": "2",
+        "max_drawdown": "0",
+        "total_cost": "1",
+        "fills": [{}, {}],
+    }
+    raw = json.dumps(
+        {
+            "manifest": manifest,
+            "result": result,
+            "first_opened_at": "first",
+            "last_closed_at": "last",
+            "candle_count": 3,
+        }
+    )
+    with Session(engine) as db:
+        data, _ = _register(DATA, INSTRUMENT, SOURCE, db)
+        db.execute(
+            text("""INSERT INTO research_runs
+            (id,dataset_id,status,created_at,parameters,manifest,report)
+            VALUES ('old',:id,'completed','2026-01-01','{}',:manifest,:raw)"""),
+            {"id": data.id, "manifest": json.dumps(manifest), "raw": raw},
+        )
+        db.commit()
+    command.upgrade(config, "head")
+    with engine.connect() as conn:
+        payload = json.loads(
+            conn.scalar(text("SELECT payload FROM research_run_summaries WHERE run_id='old'"))
+        )
+        assert payload["manifest"] == manifest
+        assert payload["net_return"] == "0.0200"
+        assert payload["fill_count"] == 2
+        assert conn.scalar(text("SELECT report FROM research_runs WHERE id='old'")) == raw
+    engine.dispose()

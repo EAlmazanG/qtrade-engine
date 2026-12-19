@@ -1,7 +1,6 @@
 import csv
 import json
 import logging
-from dataclasses import asdict
 from decimal import DecimalException
 
 from duckdb import DuckDBPyConnection
@@ -107,7 +106,7 @@ def process_experiment(
             assert candles is not None
             result = run_normalized_experiment(candles, identity, checkpoint=checkpoint)
         if result.experiment_id == experiment_id:
-            report = encode_json(asdict(result))
+            report = encode_json(result)
         else:
             error_code = "experiment_identity_changed"
     except ExperimentCancelledError:

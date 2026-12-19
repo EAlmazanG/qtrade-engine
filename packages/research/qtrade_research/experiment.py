@@ -369,8 +369,8 @@ def candle_window(candles: Sequence[Candle], window: Window) -> CandleWindow:
     scored = candles[window.start : window.stop]
     fingerprint = digest(
         {
-            "warmup": [asdict(candle) for candle in warmup],
-            "scored": [asdict(candle) for candle in scored],
+            "warmup": warmup,
+            "scored": scored,
         }
     )
     return CandleWindow(warmup, scored, fingerprint)
@@ -388,15 +388,18 @@ def equity_window(
 ) -> EquityWindow:
     warmup: list[EquitySession] = []
     scored: list[EquitySession] = []
-    start = 0
-    for session in sessions:
+    start = window.warmup_start if daily else 0
+    relevant = sessions[start : window.stop] if daily else sessions
+    for session in relevant:
         end = start + len(session.candles)
         for collections, first, last in (
             (warmup, window.warmup_start, window.start),
             (scored, window.start, window.stop),
         ):
             left, right = max(first, start), min(last, end)
-            if left < right:
+            if left == start and right == end:
+                collections.append(session)
+            elif left < right:
                 collections.append(
                     replace(
                         session,
@@ -413,8 +416,8 @@ def equity_window(
         tuple(candle for session in scored for candle in session.candles),
         digest(
             {
-                "warmup_sessions": [asdict(session) for session in warmup],
-                "scored_sessions": [asdict(session) for session in scored],
+                "warmup_sessions": warmup,
+                "scored_sessions": scored,
             }
         ),
         tuple(warmup),

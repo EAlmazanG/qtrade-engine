@@ -5,8 +5,8 @@ import { Bar } from './visual';
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { request, run } from './research-contract';
-import { readSummary, type RunSummary } from './compare/run-summary';
+import { request } from './research-contract';
+import { readSummary, runId, type RunSummary } from './compare/run-summary';
 
 export function SavedRuns({
   choose,
@@ -23,7 +23,7 @@ export function SavedRuns({
     const options = { signal: controller.signal };
     async function load() {
       const page = await request(
-        'runs?limit=8' + (cursor ? '&after=' + cursor : ''),
+        'runs/summaries?limit=8' + (cursor ? '&after=' + cursor : ''),
         options,
       );
       if (
@@ -33,26 +33,33 @@ export function SavedRuns({
         !Array.isArray(page.items)
       )
         throw new Error();
-      const completed = page.items
-        .map(run)
-        .filter((item) => item.status === 'completed');
-      const results = await Promise.allSettled(
-        completed.map(async ({ id }) =>
-          readSummary(await request('runs/' + id + '/summary', options), id),
-        ),
-      );
       if (controller.signal.aborted) return;
-      const loaded = results.flatMap((result) =>
-        result.status === 'fulfilled' ? [result.value] : [],
-      );
+      const loaded: RunSummary[] = [];
+      for (const row of page.items as unknown[]) {
+        if (
+          !row ||
+          typeof row !== 'object' ||
+          !('run_id' in row) ||
+          typeof row.run_id !== 'string' ||
+          !runId.test(row.run_id)
+        )
+          continue;
+        try {
+          loaded.push(readSummary(row, row.run_id));
+        } catch {
+          continue;
+        }
+      }
       setRows((previous) => (cursor ? [...previous, ...loaded] : loaded));
       setNext(
-        'next_cursor' in page && typeof page.next_cursor === 'string'
+        'next_cursor' in page &&
+          typeof page.next_cursor === 'string' &&
+          runId.test(page.next_cursor)
           ? page.next_cursor
           : '',
       );
       setMessage(
-        loaded.length < completed.length
+        loaded.length < page.items.length
           ? 'Some reports could not be loaded.'
           : '',
       );

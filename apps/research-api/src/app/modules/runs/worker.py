@@ -2,7 +2,6 @@ import csv
 import json
 import logging
 import signal
-from dataclasses import asdict
 from decimal import DecimalException
 from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
@@ -27,7 +26,7 @@ from app.db.session import SessionLocal, engine
 from app.modules.datasets.model import DatasetRecord
 from app.modules.datasets.storage import open_market_reader, read_dataset, read_equity_bundle
 from app.modules.experiments.worker import process_experiment, recover_experiments
-from app.modules.runs.model import RunRecord
+from app.modules.runs.model import RunRecord, RunSummaryRecord
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +60,7 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
     if run_id is None:
         return False
 
+    summary = None
     report = None
     error_code = None
     try:
@@ -98,8 +98,22 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
         else:
             assert candles is not None
             result = run_normalized(candles, manifest)
-        if result.run_id == run_id and encode_json(asdict(result.manifest)) == stored_manifest:
-            report = encode_json(asdict(result))
+        if result.run_id == run_id and encode_json(result.manifest) == stored_manifest:
+            summary = encode_json(
+                {
+                    "run_id": run_id,
+                    "manifest": result.manifest,
+                    "first_opened_at": result.first_opened_at,
+                    "last_closed_at": result.last_closed_at,
+                    "candle_count": result.candle_count,
+                    "net_return": result.result.net_return,
+                    "max_drawdown": result.result.max_drawdown,
+                    "net_pnl": result.result.net_pnl,
+                    "total_cost": result.result.total_cost,
+                    "fill_count": len(result.result.fills),
+                }
+            )
+            report = encode_json(result)
         else:
             error_code = "run_identity_changed"
     except (InvalidRunManifestError, json.JSONDecodeError):
@@ -120,6 +134,8 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
                 error_code=error_code,
             )
         )
+        if report is not None and summary is not None:
+            database.add(RunSummaryRecord(run_id=run_id, payload=summary))
     return True
 
 

@@ -8,6 +8,7 @@ from qtrade_engine.backtest import (
     AssessedShareCosts,
     BacktestResult,
     Candle,
+    DrawdownTracker,
     EquityPoint,
     ExecutionCosts,
     Fill,
@@ -93,8 +94,7 @@ def _replay(
     order_quantity: Decimal,
 ) -> BacktestResult:
     net = gross = EquityLedger(initial_cash)
-    peak = initial_cash
-    drawdown = Decimal(0)
+    drawdown = DrawdownTracker(initial_cash)
     pending = None
     previous_close = None
     signals: list[Signal] = []
@@ -160,8 +160,7 @@ def _replay(
 
             equity = net.market_value(candle.closing)
             curve.append(EquityPoint(candle.closed_at, equity))
-            peak = max(peak, equity)
-            drawdown = max(drawdown, (peak - equity) / peak)
+            drawdown.observe(equity)
 
     final_price = sessions[-1].candles[-1].closing
     net_pnl = curve[-1].net_equity - initial_cash
@@ -178,5 +177,5 @@ def _replay(
         net_pnl,
         gross_pnl - net_pnl,
         net_pnl / initial_cash,
-        drawdown,
+        drawdown.maximum,
     )
