@@ -9,6 +9,7 @@ from math import prod
 from qtrade_adapters.kraken import load_hourly
 
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
     EQUITY_FORMAT,
     EQUITY_SERIES_FORMAT,
     ResearchSourceFormat,
@@ -74,12 +75,16 @@ def compare_fixed_grid(
     ):
         raise ValueError("Window notional must be positive and fit the starting cash")
     read_window: Callable[[Window], CandleWindow]
-    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
-    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT)
+    if (
+        source_format == EQUITY_FORMAT
+        or source_format == EQUITY_SERIES_FORMAT
+        or source_format == EQUITY_DAILY_FORMAT
+    ):
         if spec.parameters.order_quantity != spec.parameters.order_quantity.to_integral_value():
             raise ValueError("Equity experiments require a whole-share order quantity")
         sessions = load_equity_history(raw, instrument, source_format)
-        read_window = partial(equity_window, sessions)
+        read_window = partial(equity_window, sessions, daily=source_format == EQUITY_DAILY_FORMAT)
         count = sum(len(session.candles) for session in sessions)
     else:
         candles = load_hourly(raw, instrument, source_format).candles

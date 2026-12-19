@@ -1,3 +1,4 @@
+import { LocaleProvider } from './locale';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
@@ -14,8 +15,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <WorkspaceNav />
-        {children}
+        <LocaleProvider>
+          <WorkspaceNav />
+          {children}
+        </LocaleProvider>
       </body>
     </html>
   );

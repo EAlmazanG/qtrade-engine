@@ -23,19 +23,30 @@ export type Trial = {
     turnover: string;
     total_cost: string;
     fills: number;
+    rejected_orders?: number;
   } | null;
 };
 
-type Fold = {
+type Range = { start: number; stop: number };
+export type Fold = {
+  training_opened_at?: string;
+  training_closed_at?: string;
   validation_opened_at: string;
   validation_closed_at: string;
   selected: string | null;
   selected_periods?: Periods | null;
-  window: { validation: { start: number; stop: number } };
+  window: { training?: Range; validation: Range };
   trials: Trial[];
   validation: { scenario: string; strategy: Trial; benchmark: Trial }[];
 };
+export type Rules = {
+  minimum_fills: number;
+  maximum_drawdown: string;
+  aggregate?: { folds: number; fills: number; wins: number; lower?: string };
+};
 export type ExperimentReport = {
+  instrument?: string;
+  rules?: Rules;
   currency: 'EUR' | 'USD';
   experiment_id: string;
   compounded_net_return: string | null;
@@ -44,6 +55,7 @@ export type ExperimentReport = {
   proposed_periods?: Periods | null;
   folds: Fold[];
   scenarios: string[];
+  multipliers?: Record<string, string>;
 };
 
 export type FoldDiagnostic = {
@@ -103,6 +115,8 @@ function trial(value: unknown): value is Trial {
     metrics === null ||
     (record(metrics) &&
       typeof metrics.fills === 'number' &&
+      (metrics.rejected_orders === undefined ||
+        typeof metrics.rejected_orders === 'number') &&
       [
         'net_return',
         'max_drawdown',
@@ -112,17 +126,27 @@ function trial(value: unknown): value is Trial {
       ].every((key) => typeof metrics[key] === 'string'))
   );
 }
+function range(value: unknown): value is Range {
+  return (
+    record(value) &&
+    typeof value.start === 'number' &&
+    typeof value.stop === 'number'
+  );
+}
 function fold(value: unknown): value is Fold {
   return (
     record(value) &&
     optionalText(value.selected) &&
     (value.selected_periods == null || periods(value.selected_periods)) &&
+    (value.training_opened_at === undefined ||
+      typeof value.training_opened_at === 'string') &&
+    (value.training_closed_at === undefined ||
+      typeof value.training_closed_at === 'string') &&
     typeof value.validation_opened_at === 'string' &&
     typeof value.validation_closed_at === 'string' &&
     record(value.window) &&
-    record(value.window.validation) &&
-    typeof value.window.validation.start === 'number' &&
-    typeof value.window.validation.stop === 'number' &&
+    (value.window.training === undefined || range(value.window.training)) &&
+    range(value.window.validation) &&
     Array.isArray(value.trials) &&
     value.trials.every(trial) &&
     Array.isArray(value.validation) &&
@@ -159,17 +183,50 @@ export function readReport(value: unknown): ExperimentReport {
     const identity = record(value.identity) ? value.identity : {};
     const source = identity.source_format;
     const specification = identity.specification;
+    const limits = record(specification) ? specification.rules : undefined;
+    const rules =
+      record(limits) &&
+      typeof limits.minimum_fills === 'number' &&
+      decimal(limits.maximum_drawdown)
+        ? {
+            minimum_fills: limits.minimum_fills,
+            maximum_drawdown: limits.maximum_drawdown,
+            aggregate:
+              typeof limits.validation_minimum_folds === 'number' &&
+              typeof limits.validation_minimum_fills === 'number' &&
+              typeof limits.validation_minimum_excess_folds === 'number'
+                ? {
+                    folds: limits.validation_minimum_folds,
+                    fills: limits.validation_minimum_fills,
+                    wins: limits.validation_minimum_excess_folds,
+                    lower: decimal(limits.validation_minimum_excess_lower_95)
+                      ? limits.validation_minimum_excess_lower_95
+                      : undefined,
+                  }
+                : undefined,
+          }
+        : undefined;
     const stress = record(specification) ? specification.stress : undefined;
     const scenarios = ['base'];
+    const multipliers: Record<string, string> = {};
     if (Array.isArray(stress)) {
       for (const row of stress) {
-        if (record(row) && typeof row.name === 'string')
+        if (record(row) && typeof row.name === 'string') {
           scenarios.push(row.name);
+          if (decimal(row.multiplier)) multipliers[row.name] = row.multiplier;
+        }
       }
     }
     return {
+      instrument:
+        typeof identity.instrument === 'string'
+          ? identity.instrument
+          : undefined,
+      rules,
       currency:
-        source === 'us-equity-session' || source === 'us-equity-series'
+        source === 'us-equity-session' ||
+        source === 'us-equity-series' ||
+        source === 'us-equity-daily'
           ? 'USD'
           : 'EUR',
       experiment_id: value.experiment_id,
@@ -179,6 +236,7 @@ export function readReport(value: unknown): ExperimentReport {
       proposed_periods: value.proposed_periods,
       folds: value.folds,
       scenarios,
+      multipliers,
     };
   }
   throw new Error('The API returned an invalid experiment report');

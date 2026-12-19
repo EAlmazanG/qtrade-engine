@@ -1,8 +1,9 @@
 'use client';
 
+import { useLocale } from '../locale';
 import { type FormEvent, useEffect, useState } from 'react';
 
-import { KrakenFeeReference } from '../kraken-fee-reference';
+import { FeeReference } from '../fee-reference';
 import { type Dataset, datasets, request } from '../research-contract';
 import {
   type ExperimentReport,
@@ -11,6 +12,10 @@ import {
   readJob,
   readReport,
 } from './contract';
+import { Candidates } from './candidates';
+import { ExecutionSummary } from './execution-summary';
+import { estimate } from './estimate';
+import { WindowPlan } from './window-plan';
 import { ExperimentResults } from './results';
 
 const parameters = {
@@ -45,18 +50,24 @@ const movingTemplate = {
 };
 const template = JSON.stringify(thresholdTemplate, null, 2);
 const explain = (cause: unknown) =>
-  cause instanceof Error ? cause.message : 'Experiment request failed';
+  cause instanceof SyntaxError
+    ? 'Invalid configuration'
+    : cause instanceof Error
+      ? cause.message
+      : 'Experiment request failed';
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function ExperimentWorkbench({ initialId }: { initialId: string }) {
+  const { t } = useLocale();
   const [catalog, setCatalog] = useState<Dataset[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [history, setHistory] = useState<Job[]>([]);
   const [dataset, setDataset] = useState('');
   const [configuration, setConfiguration] = useState(template);
+  const [browsing, setBrowsing] = useState(false);
   const [id, setId] = useState(initialId);
   const [generation, setGeneration] = useState(0);
   const [job, setJob] = useState<Job>();
@@ -76,7 +87,31 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
         const catalogPage = datasets(saved);
         setCatalog(catalogPage.items);
         setCursor(catalogPage.next_cursor);
-        setDataset(catalogPage.items[0]?.id ?? '');
+        const first =
+          catalogPage.items.find((item) => item.candle_count >= 24) ??
+          catalogPage.items[0];
+        setDataset(first?.id ?? '');
+        if (first && first.candle_count > 100) {
+          const test = Math.floor(first.candle_count / 6);
+          setConfiguration(
+            JSON.stringify(
+              {
+                ...thresholdTemplate,
+                windows: {
+                  ...thresholdTemplate.windows,
+                  training_bars: test * 2,
+                  test_bars: test,
+                },
+                budget: {
+                  ...common.budget,
+                  max_bar_work: Math.min(1000000, first.candle_count * 10),
+                },
+              },
+              null,
+              2,
+            ),
+          );
+        }
         setHistory(readHistory(previous));
         setLoading(false);
       })
@@ -98,6 +133,9 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
       try {
         const next = readJob(await request('experiments/' + id, options));
         setJob(next);
+        setHistory((items) =>
+          items.map((item) => (item.id === next.id ? next : item)),
+        );
         if (next.status === 'completed') {
           setReport(
             readReport(await request('experiments/' + id + '/report', options)),
@@ -124,11 +162,13 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     setReport(undefined);
     setJob(undefined);
     setId(next);
+    setBrowsing(false);
     setGeneration((value) => value + 1);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (blocked || busy || !dataset) return;
     setError('');
     setBusy(true);
     try {
@@ -149,6 +189,39 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
       setError(explain(cause));
     } finally {
       setBusy(false);
+    }
+  }
+
+  function selectStrategy(moving: boolean) {
+    try {
+      const current: unknown = JSON.parse(configuration);
+      if (
+        !isObject(current) ||
+        !isObject(current.parameters) ||
+        !isObject(current.windows)
+      )
+        throw new Error();
+      const next = { ...current };
+      const parameters = { ...current.parameters };
+      if (moving) {
+        if ('period_grid' in current) return;
+        delete next.thresholds;
+        delete parameters.threshold;
+        next.period_grid = movingTemplate.period_grid;
+        next.windows = {
+          ...current.windows,
+          warmup_bars: Math.max(Number(current.windows.warmup_bars) || 0, 5),
+        };
+      } else {
+        if ('thresholds' in current) return;
+        delete next.period_grid;
+        next.thresholds = thresholdTemplate.thresholds;
+        parameters.threshold = thresholdTemplate.parameters.threshold;
+      }
+      setConfiguration(JSON.stringify({ ...next, parameters }, null, 2));
+      setError('');
+    } catch {
+      setError('Correct the advanced JSON before switching strategies.');
     }
   }
 
@@ -200,110 +273,217 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     }
   }
 
+  const selectedMarket = catalog.find((item) => item.id === dataset);
+  const bars = selectedMarket?.candle_count ?? 0;
+  const preview = estimate(configuration, bars);
+  const blocked =
+    !preview?.limits ||
+    preview.exceeded ||
+    preview.count < 2 ||
+    preview.requiredWarmup > preview.plan.warmup_bars;
   const active = job?.status === 'queued' || job?.status === 'running';
   return (
-    <div className="workbench">
-      <aside className="controls" aria-label="Experiment configuration">
-        <form className="panel" onSubmit={(event) => void submit(event)}>
-          <h2>New experiment</h2>
-          <label>
-            Development dataset
-            <select
-              required
-              value={dataset}
-              onChange={(event) => setDataset(event.target.value)}
-            >
-              <option value="">Select a dataset</option>
-              {catalog.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.instrument} · {item.candle_count} bars ·{' '}
-                  {item.id.slice(0, 8)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {cursor && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void moreDatasets()}
-            >
-              Load more datasets
-            </button>
-          )}
+    <div className="study">
+      <div className="run-views">
+        <nav aria-label={t('Experiment views')}>
           <button
             type="button"
-            onClick={() =>
-              setConfiguration(JSON.stringify(movingTemplate, null, 2))
-            }
+            aria-current={!id && !browsing ? 'page' : undefined}
+            disabled={busy || active}
+            onClick={() => {
+              setId('');
+              setReport(undefined);
+              setJob(undefined);
+              setError('');
+              setBrowsing(false);
+              window.history.replaceState(null, '', '/experiments');
+            }}
           >
-            Load moving average example
+            {t('+ New experiment')}{' '}
           </button>
-          <KrakenFeeReference
-            dataset={catalog.find((item) => item.id === dataset)}
-            apply={applyCommission}
-          />
-          <label>
-            Experiment configuration (JSON)
-            <textarea
-              className="experiment-config"
-              required
-              rows={20}
-              value={configuration}
-              onChange={(event) => setConfiguration(event.target.value)}
-              spellCheck={false}
-            />
-          </label>
-          <button className="primary" disabled={busy || !dataset}>
-            Run experiment
+          <button
+            type="button"
+            disabled={busy || active}
+            aria-current={browsing ? 'page' : undefined}
+            onClick={() => setBrowsing(true)}
+          >
+            {t('Experiment history')}{' '}
           </button>
-        </form>
-        {!!history.length && (
-          <div className="panel">
+          {id && !browsing && <span aria-current="page">{t('Report')}</span>}
+        </nav>
+      </div>
+      {browsing && (
+        <div className="study-history">
+          {history.length
+            ? history.map((item) => (
+                <button
+                  type="button"
+                  disabled={active}
+                  aria-pressed={id === item.id}
+                  key={item.id}
+                  onClick={() => open(item.id)}
+                >
+                  <code>{item.id.slice(0, 12)}</code>
+                  <span>
+                    {t(item.id === id && job ? job.status : item.status)}
+                  </span>
+                </button>
+              ))
+            : !loading && <p>{t('No saved experiments.')}</p>}
+        </div>
+      )}
+      <div className="study-setup">
+        {!id && !browsing && (
+          <form className="study-form" onSubmit={(event) => void submit(event)}>
+            <h2>{t('1 · Market and strategy')}</h2>
             <label>
-              Open previous experiment
+              {t('Development dataset')}{' '}
               <select
-                value={id}
-                onChange={(event) => {
-                  if (event.target.value) open(event.target.value);
-                }}
+                aria-label={t('Development dataset')}
+                required
+                value={dataset}
+                onChange={(event) => setDataset(event.target.value)}
               >
-                <option value="">Select an experiment</option>
-                {history.map((item) => (
+                <option value="">{t('Select a dataset')}</option>
+                {catalog.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.id.slice(0, 12)}
+                    {item.instrument} · {item.candle_count} {t('bars ·')}{' '}
+                    {item.id.slice(0, 8)}
                   </option>
                 ))}
               </select>
             </label>
+            {cursor && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void moreDatasets()}
+              >
+                {t('Load more datasets')}{' '}
+              </button>
+            )}
+            <div className="preset-row switcher">
+              <button
+                aria-pressed={configuration.includes('"period_grid"')}
+                aria-label={t('Load moving average example')}
+                type="button"
+                onClick={() => selectStrategy(true)}
+              >
+                {t('Moving average')}{' '}
+              </button>
+              <button
+                aria-pressed={configuration.includes('"thresholds"')}
+                aria-label={t('Load threshold example')}
+                type="button"
+                onClick={() => selectStrategy(false)}
+              >
+                {t('Threshold')}{' '}
+              </button>
+            </div>
+            <h2>{t('2 · Settings to test')}</h2>
+            <Candidates text={configuration} update={setConfiguration} />
+            {!loading && !id && dataset && preview && (
+              <WindowPlan
+                currency={
+                  selectedMarket?.source_format?.startsWith('us-equity')
+                    ? 'USD'
+                    : 'EUR'
+                }
+                preview={preview}
+                bars={bars}
+                update={setConfiguration}
+              >
+                {' '}
+                <FeeReference
+                  dataset={selectedMarket}
+                  apply={applyCommission}
+                />
+              </WindowPlan>
+            )}
+            {dataset && (
+              <ExecutionSummary
+                preview={preview}
+                text={configuration}
+                bars={bars}
+                update={setConfiguration}
+              />
+            )}
+            <div className="launch-run">
+              {selectedMarket && (
+                <div>
+                  <strong>
+                    {selectedMarket.instrument} ·{' '}
+                    {configuration.includes('"period_grid"')
+                      ? t('Moving average')
+                      : t('Threshold')}
+                  </strong>
+                  <small>
+                    {selectedMarket.first_opened_at.slice(0, 10)} –{' '}
+                    {selectedMarket.last_closed_at.slice(0, 10)} ·{' '}
+                    {selectedMarket.candle_count} {t('bars')}
+                  </small>
+                </div>
+              )}
+              <button
+                className="primary"
+                disabled={busy || !dataset || blocked}
+              >
+                {t('Run experiment')}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+      <section className="result-area" aria-label={t('Experiment results')}>
+        {!browsing && (
+          <div role="status" aria-live="polite">
+            {loading
+              ? t('Loading experiments…')
+              : job?.status === 'completed'
+                ? [
+                    t('Completed'),
+                    job.completed_replays + ' ' + t('replays run'),
+                    job.planned_replays > job.completed_replays
+                      ? job.planned_replays -
+                        job.completed_replays +
+                        ' ' +
+                        t('skipped')
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : job
+                  ? `${t(job.status)} · ${job.completed_replays} ${t('of')} ${job.planned_replays} ${t('planned replays')}`
+                  : id
+                    ? t('Loading experiment…')
+                    : ''}
           </div>
         )}
-      </aside>
-      <section className="result-area" aria-label="Experiment results">
-        <div role="status" aria-live="polite">
-          {loading
-            ? 'Loading experiments…'
-            : job
-              ? `${job.status} · ${job.completed_replays} of ${job.planned_replays} planned replays`
-              : id
-                ? 'Loading experiment…'
-                : ''}
-        </div>
+        {active && job && (
+          <progress
+            aria-label={t('Replay progress')}
+            max={job.planned_replays || 1}
+            value={job.completed_replays}
+          />
+        )}
         {active && (
           <button type="button" disabled={busy} onClick={() => void cancel()}>
-            Cancel experiment
+            {t('Cancel experiment')}{' '}
           </button>
         )}
         {(error || job?.error_code) && (
           <p className="error" role="alert">
-            {error || job?.error_code}
+            {t(error || job?.error_code || '')}
           </p>
         )}
-        {report && <ExperimentResults report={report} />}
-        {!loading && !id && !error && (
+        {!loading && !dataset && (
           <p className="empty">
-            Select a development dataset to compare walk-forward results.
+            {t('Choose a dataset or')} <a href="/assets">{t('add an asset')}</a>
+            .
           </p>
+        )}
+        {!browsing && report && (
+          <ExperimentResults key={report.experiment_id} report={report} />
         )}
       </section>
     </div>

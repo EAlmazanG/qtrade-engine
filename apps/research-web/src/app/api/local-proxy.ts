@@ -36,7 +36,7 @@ export async function forwardLocal(
           /^(connections|history\/[a-f0-9]{32})$/.test(resource)) ||
         (['PUT', 'DELETE'].includes(method) &&
           /^connections\/(alpaca|massive)$/.test(resource)) ||
-        (method === 'POST' && resource === 'history')
+        (method === 'POST' && /^(history|research-history)$/.test(resource))
       : (method === 'GET' &&
           /^(state|journal|fills\.csv|commands\/[a-f0-9]{64})$/.test(
             resource,
@@ -56,7 +56,9 @@ export async function forwardLocal(
       return error(415, 'Expected JSON');
     }
     const reader = request.body?.getReader();
-    const buffer = new Uint8Array(4096);
+    const buffer = new Uint8Array(
+      resource === 'research-history' ? 64 * 1024 : 4096,
+    );
     let offset = 0;
     if (reader) {
       for (;;) {
@@ -90,7 +92,13 @@ export async function forwardLocal(
       headers,
       cache: 'no-store',
       redirect: 'error',
-      signal: AbortSignal.timeout(resource === 'history' ? 65_000 : 5000),
+      signal: AbortSignal.timeout(
+        resource === 'research-history'
+          ? 120_000
+          : resource === 'history'
+            ? 65_000
+            : 5000,
+      ),
     });
     const output = new Headers(noStore);
     for (const name of ['content-type', 'content-disposition']) {

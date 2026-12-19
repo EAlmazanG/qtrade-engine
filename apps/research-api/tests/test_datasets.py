@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -87,3 +88,60 @@ async def test_invalid_upload_is_rejected_without_a_record(
     assert (await client.get(COLLECTION)).json()["items"] == []
     missing = await client.get(f"{COLLECTION}/{'a' * 64}")
     assert missing.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_edit_and_restore_hourly_history(client: AsyncClient) -> None:
+    saved = await client.post(COLLECTION, params=PARAMS, content=DATA, headers=OCTET_STREAM)
+    original = saved.json()
+    path = saved.headers["Location"]
+    body = {
+        "source_id": original["id"],
+        "start": original["first_opened_at"],
+        "stop": "2026-01-01T11:00:00Z",
+    }
+    cut = await client.post(path + "/resize", json=body)
+    assert cut.json()["candle_count"] == 2
+    assert (await client.get(path)).json() == original
+    body["stop"] = original["last_closed_at"]
+    resized = await client.post(COLLECTION + "/" + cut.json()["id"] + "/resize", json=body)
+    assert resized.json() == original
+    body["stop"] = "2026-01-03T00:00:00Z"
+    assert (await client.post(path + "/resize", json=body)).status_code == 422
+    for _ in range(2):
+        assert (await client.post(path + "/visibility", json={"archived": True})).is_success
+    assert (await client.get(COLLECTION)).json()["items"] == [cut.json()]
+    assert (await client.get(COLLECTION + "?archived=true")).json()["items"] == [original]
+    assert (await client.post(path + "/visibility", json={"archived": False})).is_success
+    assert (await client.get(COLLECTION + "?archived=true")).json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_extend_from_rest_only_uses_closed_consistent_hours(client: AsyncClient) -> None:
+    base = await client.post(COLLECTION, params=PARAMS, content=DATA, headers=OCTET_STREAM)
+    path = base.headers["Location"] + "/resize"
+    for close, count, status in (("105", 3, 200), ("101", 3, 422), ("105", 4, 422)):
+        bars = [
+            [1767265200, "98", "106", "97", close, "100", "30", count],
+            [1767268800, "105", "106", "97", "99", "100", "20", 4],
+            [1767272400, "99", "101", "90", "97", "100", "15", 2],
+        ]
+        rest = await client.post(
+            COLLECTION,
+            params={**PARAMS, "source_format": "kraken-ohlc-rest"},
+            headers=OCTET_STREAM,
+            content=json.dumps(
+                {"error": [], "result": {"last": 1767268800, "XBTEUR": bars}}
+            ).encode(),
+        )
+        body = {
+            "source_id": rest.json()["id"],
+            "start": base.json()["first_opened_at"],
+            "stop": "2026-01-01T13:00:00Z",
+        }
+        response = await client.post(path, json=body)
+        assert response.status_code == status
+        if status == 200:
+            assert response.json()["candle_count"] == 4
+            body["stop"] = "2026-01-01T14:00:00Z"
+            assert (await client.post(path, json=body)).status_code == 422

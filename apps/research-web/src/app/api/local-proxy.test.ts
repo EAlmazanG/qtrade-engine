@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import type { NextRequest } from 'next/server';
+import { POST, GET } from './research/[...path]/route';
 import { forwardLocal } from './local-proxy';
 
 function request(
@@ -94,6 +95,43 @@ test('accepts only bounded JSON and never forwards browser cookies or capture au
     const forwarded = new Headers(fetch.mock.calls[0][1]?.headers);
     expect(forwarded.has('cookie')).toBe(false);
     expect(forwarded.has('authorization')).toBe(false);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('applies the local origin guard to the entire research proxy', async () => {
+  const fetch = jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValue(new Response('{}'));
+  try {
+    for (const resource of [
+      'datasets',
+      'runs',
+      'experiments',
+      'experiments/' + 'a'.repeat(64) + '/cancel',
+    ]) {
+      const response = await POST(
+        request(
+          '/api/research/' + resource,
+          'POST',
+          { ...local, origin: 'https://example.test' },
+          '{}',
+        ),
+      );
+      expect(response.status).toBe(403);
+    }
+    expect(
+      (
+        await GET(
+          request('/api/research/datasets', 'GET', { host: 'example.test' }),
+        )
+      ).status,
+    ).toBe(403);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(
+      (await POST(request('/api/research/runs', 'POST', local, '{}'))).status,
+    ).toBe(200);
   } finally {
     fetch.mockRestore();
   }

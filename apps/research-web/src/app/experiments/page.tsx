@@ -1,3 +1,4 @@
+import { PageTitle } from '../locale';
 import { ExperimentWorkbench } from './workbench';
 
 export default async function ExperimentsPage({
@@ -13,10 +14,7 @@ export default async function ExperimentsPage({
   return (
     <main className="research">
       <header className="research-header">
-        <h1>Walk-forward experiments</h1>
-        <p className="workspace-description">
-          Compare candidates across successive training and validation windows.
-        </p>
+        <PageTitle name="Experiments" />
       </header>
       <ExperimentWorkbench initialId={initialId} />
     </main>

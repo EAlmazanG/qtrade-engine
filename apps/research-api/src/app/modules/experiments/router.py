@@ -7,7 +7,12 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
+from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    encode_json,
+)
 from qtrade_research.experiment import check_budget, digest, identify
 from qtrade_research.experiment_spec import parse_experiment
 from qtrade_research.fold_uncertainty import diagnose_folds
@@ -73,7 +78,7 @@ def submit_experiment(
         raise _error(404, "dataset_not_found", "Dataset not found")
     try:
         spec = parse_experiment(submission.configuration)
-        if dataset.source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT):
+        if dataset.source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT):
             quantity = spec.parameters.order_quantity
             if quantity != quantity.to_integral_value():
                 raise ValueError("Equity experiments require a whole-share order quantity")

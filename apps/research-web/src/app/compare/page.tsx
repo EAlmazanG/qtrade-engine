@@ -1,3 +1,4 @@
+import { PageTitle } from '../locale';
 import { RunComparison } from './run-comparison';
 
 export default async function ComparePage({
@@ -12,8 +13,7 @@ export default async function ComparePage({
   return (
     <main className="research">
       <header className="research-header">
-        <h1>Compare backtests</h1>
-        <p>Inspect two saved runs side by side.</p>
+        <PageTitle name="Compare" />
       </header>
       <RunComparison
         initialLeft={typeof left === 'string' ? left : ''}

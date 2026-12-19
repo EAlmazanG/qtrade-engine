@@ -86,6 +86,13 @@ The next delivery focuses on the local research workspace, replay fidelity and s
 
 Use the [local development runbook](../runbooks/local-development.md#research-access-and-local-paper) for access requirements. Provider accounts become relevant when the research needs additional entitled data or fresh feed verification. Resume a supervised paper trial after a suitable candidate qualifies. VPS staging, LifeHub and real-money execution are later milestones.
 
+### Non-crypto research sequence
+
+- **US stocks and ETFs.** Support minute and daily backtesting from local archives. Build out a comparable development universe with independently sourced session calendars, split and dividend events and explicit execution assumptions.
+- **Spot FX.** Start with EUR/USD and NZD/USD quote archives. Add bid/ask execution, a market-hours calendar, account currency, position sizing and an explicit policy for overnight financing before promoting FX results.
+- **Other exposures.** Use compatible ETF histories for index, bond and commodity exposure where appropriate. Native futures require contract-level data, multipliers, tick values, expiry, rolls and margin accounting.
+- **Paper after qualification.** Add a separate equity paper feed and replay-to-paper contract covering sessions, data freshness, opening fills and corporate actions. Add FX paper only after historical quote-side behavior is verified. The current Kraken paper runner covers spot crypto.
+
 ## Orden de entrega
 
 | Fase | Entregable | Criterio de salida |

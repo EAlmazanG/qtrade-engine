@@ -115,6 +115,7 @@ afterEach(() => jest.restoreAllMocks());
 
 test('uses the strategy schema and opens a durable backtest report', async () => {
   render(<ResearchWorkbench />);
+  fireEvent.click(screen.getByRole('button', { name: /New backtest/ }));
   const threshold = await screen.findByRole('textbox', {
     name: /close threshold/i,
   });
@@ -126,8 +127,11 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
   expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
     '50',
   );
+  fireEvent.click(screen.getByText('Fee schedule'));
   fireEvent.click(
-    screen.getByRole('button', { name: 'Apply 80 bps taker commission' }),
+    await screen.findByRole('button', {
+      name: 'Apply 80 bps taker commission',
+    }),
   );
   expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
     '80',
@@ -205,6 +209,7 @@ test('associates a server validation error with its parameter field', async () =
   });
 
   render(<ResearchWorkbench />);
+  fireEvent.click(screen.getByRole('button', { name: /New backtest/ }));
   const threshold = await screen.findByRole('textbox', {
     name: /close threshold/i,
   });
@@ -217,102 +222,110 @@ test('associates a server validation error with its parameter field', async () =
   expect(threshold).toHaveAccessibleDescription('Enter a positive decimal');
 });
 
-test('registers a ZIP equity session and displays its report in USD', async () => {
-  const equity = {
-    id: 'b'.repeat(64),
-    instrument: 'AAPL',
-    source_format: 'us-equity-session',
-    candle_count: 210,
-    first_opened_at: '2026-11-27T14:30:00Z',
-    last_closed_at: '2026-11-27T18:00:00Z',
-  };
-  const existing = mockFetch.getMockImplementation();
-  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (
-      init?.method === 'POST' &&
-      url.includes('source_format=us-equity-session')
-    ) {
-      return { ok: true, json: async () => equity };
-    }
-    const original = await existing?.(url, init);
-    if (url.endsWith('/report')) {
-      const result = await original.json();
-      return {
-        ok: true,
-        json: async () => ({
-          ...result,
-          manifest: { instrument: 'AAPL', currency: 'USD' },
-          result: {
-            ...result.result,
-            fills: [
-              {
-                filled_at: '2026-11-27T14:32:00Z',
-                signal: { side: 'sell', available_at: '2026-11-27T14:32:00Z' },
-                price: '100',
-                reference_price: '100',
-                quantity: '2',
-                commission: '0.35',
-                sell_assessments: '0.00451',
-                cash_after: '1000',
-              },
-            ],
-          },
-        }),
-      };
-    }
-    return original;
-  });
+test.each([
+  ['us-equity-session', 'AAPL'],
+  ['us-equity-daily', 'SPY'],
+])(
+  'registers a %s ZIP and displays its report in USD',
+  async (format, symbol) => {
+    const equity = {
+      id: 'b'.repeat(64),
+      instrument: symbol,
+      source_format: format,
+      candle_count: 210,
+      first_opened_at: '2026-11-27T14:30:00Z',
+      last_closed_at: '2026-11-27T18:00:00Z',
+    };
+    const existing = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes(`source_format=${format}`)) {
+        return { ok: true, json: async () => equity };
+      }
+      const original = await existing?.(url, init);
+      if (url.endsWith('/report')) {
+        const result = await original.json();
+        return {
+          ok: true,
+          json: async () => ({
+            ...result,
+            manifest: { instrument: symbol, currency: 'USD' },
+            result: {
+              ...result.result,
+              fills: [
+                {
+                  filled_at: '2026-11-27T14:32:00Z',
+                  signal: {
+                    side: 'sell',
+                    available_at: '2026-11-27T14:32:00Z',
+                  },
+                  price: '100',
+                  reference_price: '100',
+                  quantity: '2',
+                  commission: '0.35',
+                  sell_assessments: '0.00451',
+                  cash_after: '1000',
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return original;
+    });
 
-  render(<ResearchWorkbench />);
-  await screen.findByRole('textbox', { name: /close threshold/i });
-  fireEvent.change(screen.getByLabelText('File format'), {
-    target: { value: 'us-equity-session' },
-  });
-  fireEvent.change(screen.getByLabelText('Symbol'), {
-    target: { value: 'aapl' },
-  });
-  const upload = screen.getByLabelText('Historical file');
-  fireEvent.change(upload, {
-    target: { files: [new File(['fixture'], 'session.zip')] },
-  });
-  const form = upload.closest('form');
-  if (!form) throw new Error('Missing dataset form');
-  fireEvent.submit(form);
-  expect(
-    await screen.findByRole('textbox', { name: 'Close threshold USD' }),
-  ).toBeVisible();
-  expect(mockFetch).toHaveBeenCalledWith(
-    '/api/research/datasets?instrument=AAPL&source_format=us-equity-session',
-    expect.objectContaining({ method: 'POST' }),
-  );
-  fireEvent.change(screen.getByLabelText('Commission model'), {
-    target: { value: 'assessed' },
-  });
-  fireEvent.change(
-    screen.getByRole('textbox', { name: 'Commission per share USD' }),
-    {
-      target: { value: '0.0035' },
-    },
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
-  expect(await screen.findByText('-16.0603 USD')).toBeVisible();
-  expect(
-    screen.getByRole('columnheader', { name: 'Sell assessments (USD)' }),
-  ).toBeVisible();
-  expect(screen.getByRole('cell', { name: '0.00451' })).toBeVisible();
-  const submitted = mockFetch.mock.calls.find(
-    ([path, options]) =>
-      path === '/api/research/runs' && options?.method === 'POST',
-  );
-  expect(JSON.parse(submitted?.[1].body).parameters.costs).toMatchObject({
-    commission_bps: '0',
-    commission_per_share: '0.0035',
-    maximum_fee_bps: '100',
-    sell_assessment_bps: '0',
-    sell_assessment_per_share: '0',
-    maximum_sell_share_assessment: '0',
-  });
-});
+    render(<ResearchWorkbench />);
+    fireEvent.click(screen.getByRole('button', { name: /New backtest/ }));
+    await screen.findByRole('textbox', { name: /close threshold/i });
+    fireEvent.click(screen.getByRole('button', { name: 'Import file' }));
+    fireEvent.change(screen.getByLabelText('File format'), {
+      target: { value: format },
+    });
+    fireEvent.change(screen.getByLabelText('Symbol'), {
+      target: { value: symbol.toLowerCase() },
+    });
+    const upload = screen.getByLabelText('Historical file');
+    fireEvent.change(upload, {
+      target: { files: [new File(['fixture'], 'session.zip')] },
+    });
+    const form = upload.closest('form');
+    if (!form) throw new Error('Missing dataset form');
+    fireEvent.submit(form);
+    expect(
+      await screen.findByRole('textbox', { name: 'Close threshold USD' }),
+    ).toBeVisible();
+    expect(mockFetch).toHaveBeenCalledWith(
+      `/api/research/datasets?instrument=${symbol}&source_format=${format}`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+    fireEvent.change(screen.getByLabelText('Commission model'), {
+      target: { value: 'assessed' },
+    });
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Commission per share USD' }),
+      {
+        target: { value: '0.0035' },
+      },
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Run backtest' }));
+    expect(await screen.findByText('-16.0603 USD')).toBeVisible();
+    expect(
+      screen.getByRole('columnheader', { name: 'Sell assessments (USD)' }),
+    ).toBeVisible();
+    expect(screen.getByRole('cell', { name: '0.00451' })).toBeVisible();
+    const submitted = mockFetch.mock.calls.find(
+      ([path, options]) =>
+        path === '/api/research/runs' && options?.method === 'POST',
+    );
+    expect(JSON.parse(submitted?.[1].body).parameters.costs).toMatchObject({
+      commission_bps: '0',
+      commission_per_share: '0.0035',
+      maximum_fee_bps: '100',
+      sell_assessment_bps: '0',
+      sell_assessment_per_share: '0',
+      maximum_sell_share_assessment: '0',
+    });
+  },
+);
 
 test('switches strategy fields and submits the selected strategy', async () => {
   const initial = mockFetch.getMockImplementation();
@@ -350,6 +363,7 @@ test('switches strategy fields and submits the selected strategy', async () => {
   });
 
   render(<ResearchWorkbench />);
+  fireEvent.click(screen.getByRole('button', { name: /New backtest/ }));
   const strategy = await screen.findByRole('combobox', { name: 'Strategy' });
   fireEvent.change(strategy, { target: { value: 'moving-average' } });
   const fast = screen.getByRole('textbox', { name: 'Fast period bars' });
@@ -372,4 +386,173 @@ test('switches strategy fields and submits the selected strategy', async () => {
       }),
     }),
   );
+});
+
+test('searches stored history by symbol and prepares a version import', async () => {
+  const existing = mockFetch.getMockImplementation();
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/research/datasets?symbol=QQQ') {
+      return {
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              id: 'b'.repeat(64),
+              instrument: 'QQQ',
+              source_format: 'us-equity-daily',
+              candle_count: 7,
+              first_opened_at: '2021-03-23T13:30:00Z',
+              last_closed_at: '2021-03-31T20:00:00Z',
+            },
+          ],
+          next_cursor: null,
+        }),
+      };
+    }
+    return existing?.(url, init);
+  });
+  render(<ResearchWorkbench assetsOnly />);
+  await screen.findByText(/BTC\/EUR · 2026-01-01/);
+  fireEvent.change(screen.getByLabelText('Find a symbol'), {
+    target: { value: 'qqq' },
+  });
+
+  expect(await screen.findByText(/US equity daily · 7 bars/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Import another version' }),
+  );
+  expect(screen.getByLabelText('Symbol')).toHaveValue('QQQ');
+  expect(screen.queryByText('Market data library')).toBeNull();
+  expect(screen.getByLabelText('File format')).toHaveValue('us-equity-daily');
+  expect(screen.getByLabelText('Historical file')).toBeVisible();
+});
+
+test('downloads and selects provider history without a manual upload', async () => {
+  const existing = mockFetch.getMockImplementation();
+  const bundle = new Blob(['fixture bars']);
+  const downloaded = {
+    id: 'b'.repeat(64),
+    instrument: 'SPY',
+    source_format: 'us-equity-series',
+    candle_count: 390,
+    first_opened_at: '2021-03-31T13:30:00Z',
+    last_closed_at: '2021-03-31T20:00:00Z',
+  };
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/local/research-history') {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        source: 'alpaca-iex',
+        symbol: 'SPY',
+        start: '2021-03-31',
+        end: '2021-03-31',
+        confirmed_no_actions: false,
+      });
+      return { ok: true, blob: async () => bundle };
+    }
+    if (
+      url ===
+      '/api/research/datasets?instrument=SPY&source_format=us-equity-series'
+    ) {
+      expect(init?.body).toBe(bundle);
+      return { ok: true, json: async () => downloaded };
+    }
+    return existing?.(url, init);
+  });
+  render(<ResearchWorkbench assetsOnly />);
+  await screen.findByText(/BTC\/EUR · 2026-01-01/);
+  fireEvent.click(screen.getByRole('button', { name: 'Download or sync' }));
+  fireEvent.change(screen.getByLabelText('Market symbol'), {
+    target: { value: 'spy' },
+  });
+  for (const label of ['Start date', 'End date']) {
+    fireEvent.change(screen.getByLabelText(label), {
+      target: { value: '2021-03-31' },
+    });
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Download and save' }));
+  expect(await screen.findByText(/US equity minute · 390 bars/)).toBeVisible();
+  expect(screen.getByLabelText('Dataset')).toHaveValue(downloaded.id);
+});
+
+test('keeps the fixed backtest form separate from completed reports', async () => {
+  render(<ResearchWorkbench />);
+  expect(screen.getByText('Saved backtests')).toBeVisible();
+  expect(screen.queryByText('Run backtest')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /New backtest/ }));
+  expect(await screen.findByText('Run backtest')).toBeVisible();
+  expect(screen.queryByText('Saved backtests')).toBeNull();
+  expect(window.location.search).toBe('?view=new');
+  fireEvent.click(screen.getByRole('button', { name: 'Run history' }));
+  expect(screen.getByText('Saved backtests')).toBeVisible();
+  expect(window.location.search).toBe('');
+  await screen.findByText('Saved runs unavailable.');
+});
+
+test('opens a saved Kraken pair for manual sync and returns to the library without submitting', async () => {
+  render(<ResearchWorkbench assetsOnly />);
+  fireEvent.click(await screen.findByRole('button', { name: /Sync BTC/ }));
+  expect(screen.getByLabelText('Market source')).toHaveValue('kraken');
+  expect(screen.getByLabelText('Market pair')).toHaveValue('BTC/EUR');
+  expect(screen.queryByLabelText('Find a symbol')).toBeNull();
+  fireEvent.click(screen.getByText('My assets'));
+  expect(screen.getByText('Market data library')).toBeVisible();
+  expect(screen.queryByLabelText('Market source')).toBeNull();
+  expect(
+    mockFetch.mock.calls.some(([url]) => url === '/api/local/research-history'),
+  ).toBe(false);
+});
+
+test('trims a version and requires confirmation before moving it to removed histories', async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const original = mockFetch.getMockImplementation();
+  const row = {
+    id: 'b'.repeat(64),
+    instrument: 'BTC/EUR',
+    source_format: 'kraken-ohlcvt',
+    candle_count: 2,
+    first_opened_at: '2026-01-01T09:00:00Z',
+    last_closed_at: '2026-01-01T11:00:00Z',
+  };
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/resize') || url.endsWith('/visibility'))
+      return { ok: true, json: async () => row };
+    if (url.endsWith('archived=true'))
+      return {
+        ok: true,
+        json: async () => ({ items: [row], next_cursor: null }),
+      };
+    return original?.(url, init);
+  });
+  render(<ResearchWorkbench assetsOnly />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: /Edit history BTC/ }),
+  );
+  fireEvent.change(screen.getByLabelText('End · UTC (exclusive)'), {
+    target: { value: '2026-01-01T11:00' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save version' }));
+  const edit = { name: /Edit history BTC.*bbbbbbbb/ };
+  fireEvent.click(await screen.findByRole('button', edit));
+  expect(mockFetch).toHaveBeenCalledWith(
+    '/api/research/datasets/' + id + '/resize',
+    expect.objectContaining({
+      body: JSON.stringify({
+        source_id: id,
+        start: '2026-01-01T09:00:00Z',
+        stop: '2026-01-01T11:00:00Z',
+      }),
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  expect(
+    mockFetch.mock.calls.some(([url]) => url.endsWith('/visibility')),
+  ).toBe(false);
+  fireEvent.click(screen.getByText('Confirm removal'));
+  await screen.findByText('History removed.');
+  expect(screen.queryByRole('button', edit)).toBeNull();
+  fireEvent.click(screen.getByText('Removed histories'));
+  fireEvent.click(await screen.findByText('Restore'));
+  expect(await screen.findByRole('button', edit)).toBeVisible();
 });

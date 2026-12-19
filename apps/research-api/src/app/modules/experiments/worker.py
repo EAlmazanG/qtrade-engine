@@ -6,6 +6,7 @@ from decimal import DecimalException
 
 from duckdb import DuckDBPyConnection
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
     EQUITY_FORMAT,
     EQUITY_SERIES_FORMAT,
     encode_json,
@@ -79,7 +80,11 @@ def process_experiment(
             run = database.get_one(ExperimentRecord, experiment_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
             source_format = dataset.source_format
-            if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+            if (
+                source_format == EQUITY_FORMAT
+                or source_format == EQUITY_SERIES_FORMAT
+                or source_format == EQUITY_DAILY_FORMAT
+            ):
                 raw = read_equity_bundle(database, dataset)
                 candles = None
             else:
@@ -92,7 +97,9 @@ def process_experiment(
                 parse_experiment(json.loads(run.configuration)),
             )
         if raw is not None and (
-            source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT
+            source_format == EQUITY_FORMAT
+            or source_format == EQUITY_SERIES_FORMAT
+            or source_format == EQUITY_DAILY_FORMAT
         ):
             equity = load_equity_history(raw, identity.instrument, source_format)
             result = run_equity_experiment(equity, identity, checkpoint=checkpoint)

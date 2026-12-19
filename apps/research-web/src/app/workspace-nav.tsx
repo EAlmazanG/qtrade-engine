@@ -1,42 +1,85 @@
 'use client';
-
+import { useLocale } from './locale';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useState } from 'react';
 
-const sections = [
-  ['/', 'Backtesting'],
-  ['/compare', 'Compare'],
-  ['/experiments', 'Experiments'],
-  ['/bots', 'Bots'],
-  ['/connections', 'Connections'],
+const groups = [
+  {
+    name: 'Research',
+    links: [
+      ['/', 'Backtesting', '↗'],
+      ['/experiments', 'Experiments', '≋'],
+      ['/compare', 'Compare', '⇄'],
+    ],
+  },
+  {
+    name: 'Market data',
+    links: [
+      ['/assets', 'Assets', '◫'],
+      ['/connections', 'Connections', '⌁'],
+    ],
+  },
+  { name: 'Operations', links: [['/bots', 'Paper bots', '◎']] },
 ] as const;
 
 export function WorkspaceNav() {
-  const section = usePathname();
+  const { t, language, change } = useLocale();
+  const path = usePathname();
+  const [expanded, setExpanded] = useState(false);
   return (
-    <header className="workspace-header">
-      <div className="workspace-header-inner">
-        <Link
-          href="/"
-          className="workspace-wordmark"
-          aria-label="qtrade-engine home"
-        >
-          qtrade<span> / </span>engine
-        </Link>
-        <nav className="workspace-nav" aria-label="Workspace">
-          {sections.map(([path, label]) => (
-            <Link
-              key={path}
-              href={path}
-              prefetch={path === '/bots' ? false : undefined}
-              aria-current={section === path ? 'page' : undefined}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
-        <span className="workspace-local">Local workspace</span>
-      </div>
+    <header
+      className="rail"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') setExpanded(false);
+      }}
+    >
+      <Link
+        href="/"
+        className="brand"
+        onClick={() => setExpanded(false)}
+        aria-label={t('qtrade-engine home')}
+      >
+        <i aria-hidden="true" />
+        qtrade<span>engine</span>
+      </Link>
+      <select
+        className="language"
+        aria-label={t('Language')}
+        value={language}
+        onChange={(event) => change(event.target.value === 'es' ? 'es' : 'en')}
+      >
+        <option value="en">English</option>
+        <option value="es">Español</option>
+      </select>
+      <button
+        className="menu-toggle"
+        aria-controls="sections"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? t('Close ×') : t('Menu ☰')}
+      </button>
+      <nav id="sections" aria-label={t('Workspace')} data-expanded={expanded}>
+        {groups.map((group) => (
+          <div key={group.name}>
+            <p>{t(group.name)}</p>
+            {group.links.map(([href, label, icon]) => (
+              <Link
+                key={href}
+                href={href}
+                prefetch={href === '/bots' ? false : undefined}
+                aria-current={path === href ? 'page' : undefined}
+                onClick={() => setExpanded(false)}
+              >
+                <span aria-hidden="true">{icon}</span>
+                {t(label)}
+              </Link>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <small>{t('Local workspace')}</small>
     </header>
   );
 }

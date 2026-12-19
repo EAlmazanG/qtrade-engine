@@ -1,5 +1,5 @@
 from qtrade_research.backtest import ResearchSourceFormat
-from sqlalchemy import ForeignKey, LargeBinary, String
+from sqlalchemy import ForeignKey, LargeBinary, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -51,6 +51,7 @@ class DatasetRecord(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     instrument: Mapped[str] = mapped_column(String(16))
     source_format: Mapped[ResearchSourceFormat] = mapped_column(String(24))
+    archived: Mapped[bool] = mapped_column(server_default=false())
     candle_count: Mapped[int]
     first_opened_at: Mapped[str] = mapped_column(String(32))
     last_closed_at: Mapped[str] = mapped_column(String(32))

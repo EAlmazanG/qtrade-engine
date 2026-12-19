@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 import duckdb
 from qtrade_adapters.kraken import INSTRUMENTS, Dataset, load_hourly
 from qtrade_engine.backtest import Candle
-from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT
+from qtrade_research.backtest import EQUITY_DAILY_FORMAT, EQUITY_FORMAT, EQUITY_SERIES_FORMAT
 from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -206,7 +206,11 @@ def read_equity_bundle(database: Session, source: DatasetRecord) -> bytes:
 def read_dataset(
     database: Session, source: DatasetRecord, reader: duckdb.DuckDBPyConnection | None = None
 ) -> Dataset:
-    if source.source_format == EQUITY_FORMAT or source.source_format == EQUITY_SERIES_FORMAT:
+    if (
+        source.source_format == EQUITY_FORMAT
+        or source.source_format == EQUITY_SERIES_FORMAT
+        or source.source_format == EQUITY_DAILY_FORMAT
+    ):
         raise ValueError("Use the equity replay path for this dataset")
     snapshot = database.get(SnapshotRecord, source.id)
     if snapshot is None:
@@ -236,3 +240,13 @@ def read_dataset(
     ):
         raise ValueError("Market snapshot does not match its manifest")
     return Dataset(candles, snapshot.skipped_open_candles)
+
+
+def read_hourly_source(database: Session, source: DatasetRecord) -> bytes:
+    raw = source.payload
+    if raw is None:
+        with gzip.open(_snapshot_folder(database, source.id) / "source.gz", "rb") as stream:
+            raw = stream.read(MAX_BUNDLE_BYTES + 1)
+    if sha256(raw).hexdigest() != source.sha256:
+        raise ValueError("Invalid source checksum")
+    return raw

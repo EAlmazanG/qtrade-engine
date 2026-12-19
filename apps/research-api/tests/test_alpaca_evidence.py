@@ -359,6 +359,36 @@ def test_collect_series_uses_one_calendar_and_preserves_a_shortened_session() ->
             assert params["start"] == "2026-11-27"
             assert params["end"] == "2026-11-30"
             return httpx.Response(200, json=calendar)
+        if request.url.path == "/v1/corporate-actions":
+            assert params["symbols"] == "AAPL"
+            assert params["start"] < "2026-11-27"
+            return httpx.Response(
+                200,
+                json={
+                    "corporate_actions": {
+                        "forward_splits": [
+                            {
+                                "symbol": "AAPL",
+                                "ex_date": "2026-11-30",
+                                "new_rate": 2,
+                                "old_rate": 1,
+                            }
+                        ],
+                        "cash_dividends": [
+                            {
+                                "symbol": "AAPL",
+                                "ex_date": "2026-11-30",
+                                "payable_date": "2026-12-01",
+                                "rate": 0.125,
+                                "id": "dividend-fixture",
+                                "currency": "USD",
+                            }
+                        ],
+                        "stock_mergers": [{"effective_date": "2026-12-01"}],
+                    },
+                    "next_page_token": None,
+                },
+            )
         begin = datetime.fromisoformat(params["start"])
         end = datetime.fromisoformat(params["end"])
         assert params["feed"] == "sip"
@@ -381,13 +411,15 @@ def test_collect_series_uses_one_calendar_and_preserves_a_shortened_session() ->
     }
     start, end = SESSION.day, date(2026, 11, 30)
     with httpx.Client(transport=httpx.MockTransport(reply)) as client:
-        raw, count = collect_series(client, start, end, "AAPL", "sip", actions)
+        raw, count = collect_series(client, start, end, "AAPL", "sip", None)
         assert count == 2
         sessions = load_equity_series(raw, "AAPL")
         assert [len(session.candles) for session in sessions] == [210, 390]
         assert sessions[0].candles[-1].closed_at == CLOSE
         assert sessions[1].split is not None
         assert sessions[1].split.new_shares == 2
+        assert sessions[1].dividends[0].amount_per_share == Decimal("0.125")
+        assert paths.count("/v1/corporate-actions") == 1
         assert paths.count("/v2/calendar") == 1
         assert paths.count("/v2/stocks/bars") == 2
         calendar.reverse()
