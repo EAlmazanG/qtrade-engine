@@ -2,8 +2,10 @@ import asyncio
 import json
 import subprocess
 import sys
+from base64 import b64encode
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
@@ -77,6 +79,7 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     location = responses[0].headers["Location"]
     assert (await api.get(location + "/report")).status_code == 409
     assert (await api.get(location + "/summary")).status_code == 409
+    assert (await api.get(location + "/candles?start=0&stop=1")).status_code == 409
     assert (await api.get(RUNS)).json()["items"][0]["status"] == "queued"
     assert process_next(sessions)
     assert not process_next(sessions)
@@ -101,6 +104,15 @@ async def test_durable_run_matches_cli_and_deduplicates_simultaneous_submission(
     )
     assert completed.content == cli.stdout.rstrip(b"\n")
     assert completed.json()["run_id"] == run_id
+    prices = await api.get(location + "/candles?start=1&stop=3")
+    assert prices.json() == {
+        "start": 1,
+        "stop": 3,
+        "step": 1,
+        "splits": [],
+        "items": [["103", "105", "98", "99"], ["98", "106", "97", "105"]],
+    }
+    assert (await api.get(location + "/candles?start=1&stop=4")).status_code == 422
     summary = await api.get(location + "/summary")
     assert summary.status_code == 200
     full_report = completed.json()
@@ -417,6 +429,24 @@ async def test_equity_report_matches_cli(
         assert stored.status_code == status
     dataset = stored.json()
     assert dataset["candle_count"] == (600 if series else 210)
+    if not series:
+        other_folder = tmp_path / "other-feed"
+        other_folder.mkdir()
+        other, _ = _session_zip(other_folder, date(2026, 11, 27), 210, 100, 90, feed="iex")
+        alternate = await api.post(
+            "/api/v1/datasets", params=params, headers=headers, content=other.read_bytes()
+        )
+        assert alternate.status_code == 201
+        resized = await api.post(
+            stored.headers["Location"] + "/resize",
+            json={
+                "source_id": alternate.json()["id"],
+                "start": "2026-11-27T00:00:00Z",
+                "stop": "2026-11-28T00:00:00Z",
+            },
+        )
+        assert resized.status_code == 422
+        assert resized.json()["detail"]["code"] == "invalid_coverage"
     assert (await api.get("/api/v1/datasets?market=crypto")).json()["items"] == []
 
     payload = {
@@ -462,6 +492,26 @@ async def test_equity_report_matches_cli(
     assert output["manifest"]["cost_model_version"] == (1 if series else 2)
     assert output["result"]["fills"][0]["filled_at"] == "2026-11-27T14:31:00+00:00"
     if series:
+        version = payload["dataset_id"]
+        interval = {
+            "source_id": version,
+            "start": "2026-11-30T00:00:00Z",
+            "stop": "2026-12-01T00:00:00Z",
+        }
+        cut = await api.post(f"/api/v1/datasets/{version}/resize", json=interval)
+        assert cut.json()["candle_count"] == 390
+        assert (
+            await api.post(f"/api/v1/datasets/{version}/visibility", json={"archived": True})
+        ).is_success
+        path = queued.headers["Location"] + "/candles?start=1&stop=600"
+        original = (await api.get(path)).json()
+        adjusted = (await api.get(path + "&adjusted=true")).json()
+        assert original["step"] == 2
+        assert original["splits"] == [210]
+        assert adjusted["adjustments"] == [{"index": 210, "factor": "0.5"}]
+        assert list(map(Decimal, original["items"][104])) == [90, 90, 50, 50]
+        assert list(map(Decimal, adjusted["items"][104])) == [45, 50, 45, 50]
+        assert adjusted["items"][105:] == original["items"][105:]
         sale = output["result"]["fills"][1]
         assert sale["filled_at"] == "2026-11-30T14:30:00+00:00"
         assert sale["quantity"] == "4"
@@ -701,3 +751,131 @@ async def test_equity_experiment_and_frozen_sample(
     assert evaluated["first_opened_at"].isoformat() == "2026-11-30T14:30:00+00:00"
     assert evaluated["scored_first_opened_at"].isoformat() == "2026-11-30T14:32:00+00:00"
     assert evaluated["scored_candle_count"] == 388
+
+
+@pytest.mark.asyncio
+async def test_daily_equity_report_matches_cli(environment: Environment, tmp_path: Path) -> None:
+    from qtrade_research.equity_daily import pack_equity_daily
+
+    api, sessions = environment
+    days = ["2026-11-27", "2026-11-30"]
+    manifest = json.dumps(
+        {
+            "series": {
+                "schema_version": 1,
+                "symbol": "SPY",
+                "calendar_source": "Synthetic test calendar",
+                "sessions": days,
+                "corporate_actions": {"source": "Fixture", "splits": [], "dividends": []},
+            },
+            "market_hours": {
+                days[0]: [f"{days[0]}T09:30:00-05:00", f"{days[0]}T13:00:00-05:00"],
+                days[1]: [f"{days[1]}T09:30:00-05:00", f"{days[1]}T16:00:00-05:00"],
+            },
+        }
+    ).encode()
+    source = BytesIO()
+    with ZipFile(source, "w") as archive:
+        archive.writestr(
+            "spy.csv",
+            "20261127 00:00,950000,1000000,900000,900000,1000\n"
+            "20261130 00:00,960000,990000,940000,980000,1000\n",
+        )
+    bundle = pack_equity_daily(source.getvalue(), manifest, "SPY")
+    assert bundle == pack_equity_daily(source.getvalue(), manifest, "SPY")
+    with pytest.raises(ValueError, match="Unexpected trade date"):
+        pack_equity_daily(source.getvalue(), manifest.replace(b"2026-11-30", b"2026-12-01"), "SPY")
+
+    registered = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "SPY", "source_format": "us-equity-daily"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=bundle,
+    )
+    assert registered.status_code == 201
+    assert registered.json()["candle_count"] == 2
+    version = registered.json()["id"]
+    interval = {
+        "source_id": version,
+        "start": "2026-11-27T00:00:00Z",
+        "stop": "2026-11-28T00:00:00Z",
+    }
+    cut = await api.post(f"/api/v1/datasets/{version}/resize", json=interval)
+    assert cut.json()["candle_count"] == 1
+    interval["stop"] = "2026-12-01T00:00:00Z"
+    expanded = await api.post("/api/v1/datasets/" + cut.json()["id"] + "/resize", json=interval)
+    assert expanded.json() == registered.json()
+    unwrapped = await api.post(
+        "/api/v1/datasets/import-daily?instrument=SPY",
+        json={
+            "archive_base64": b64encode(source.getvalue()).decode(),
+            "manifest": manifest.decode(),
+        },
+    )
+    assert unwrapped.status_code == 200
+    assert unwrapped.json() == registered.json()
+    updated = json.loads(manifest)
+    updated["series"]["sessions"] = [days[1]]
+    updated["market_hours"] = {
+        "2026-11-30": ["2026-11-30T09:30:00-05:00", "2026-11-30T16:00:00-05:00"]
+    }
+    newer = await api.post(
+        "/api/v1/datasets/import-daily?instrument=SPY",
+        json={
+            "archive_base64": b64encode(source.getvalue()).decode(),
+            "manifest": json.dumps(updated),
+        },
+    )
+    assert newer.status_code == 201
+    result = await api.get("/api/v1/datasets", params={"symbol": "sp", "limit": 1})
+    assert result.status_code == 200
+    assert result.json()["items"][0]["instrument"] == "SPY"
+    next_page = await api.get(
+        "/api/v1/datasets",
+        params={"symbol": "sp", "limit": 1, "after": result.json()["next_cursor"]},
+    )
+    assert {result.json()["items"][0]["id"], next_page.json()["items"][0]["id"]} == {
+        registered.json()["id"],
+        newer.json()["id"],
+    }
+    assert (await api.get("/api/v1/datasets?market=crypto")).json()["items"] == []
+    configuration = json.loads(CONFIG.read_bytes())
+    configuration.update(threshold="85", initial_cash="1000", order_quantity="1")
+    queued = await api.post(
+        RUNS,
+        json={
+            "dataset_id": registered.json()["id"],
+            "strategy": "close-threshold",
+            "parameters": configuration,
+        },
+    )
+    assert queued.status_code == 202
+    assert process_next(sessions)
+    report = await api.get(queued.headers["Location"] + "/report")
+    assert report.status_code == 200
+    output = report.json()
+    assert output["manifest"]["model"] == "us-equity-daily-next-open-v1"
+    fill = output["result"]["fills"][0]
+    assert fill["signal"]["available_at"] == "2026-11-27T18:00:00+00:00"
+    assert fill["filled_at"] == "2026-11-30T14:30:00+00:00"
+    assert Decimal(fill["reference_price"]) == Decimal(96)
+    bundle_path = tmp_path / "daily.zip"
+    config_path = tmp_path / "daily-config.json"
+    bundle_path.write_bytes(bundle)
+    config_path.write_text(json.dumps(configuration))
+    cli = subprocess.check_output(
+        [
+            sys.executable,
+            "-m",
+            "qtrade_research",
+            "--instrument",
+            "SPY",
+            "--data",
+            str(bundle_path),
+            "--config",
+            str(config_path),
+            "--source-format",
+            "us-equity-daily",
+        ]
+    )
+    assert report.content == cli.rstrip(b"\n")

@@ -5,23 +5,26 @@ from dataclasses import asdict
 from datetime import datetime
 from decimal import Context, Decimal, localcontext
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
 
 from qtrade_adapters.kraken import PAIR_KEYS, load_hourly
 from qtrade_engine.backtest import CloseThreshold
-from qtrade_engine.equity_replay import EquitySession
 from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
+    EQUITY_DAILY_MODEL,
     EQUITY_FORMAT,
     EQUITY_MODEL_VERSION,
     EQUITY_SERIES_FORMAT,
     MODEL_VERSION,
     ResearchSourceFormat,
+    load_equity_source,
     validate_cost_source,
     validate_parameters,
 )
 from qtrade_research.experiment import (
+    DAILY_MOVING_PROTOCOL,
+    DAILY_PROTOCOL,
     EQUITY_MOVING_PROTOCOL,
     EQUITY_PROTOCOL,
     MOVING_PROTOCOL,
@@ -45,9 +48,6 @@ from qtrade_research.experiment_spec import (
     parse_rules,
 )
 
-if TYPE_CHECKING:
-    from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
-
 
 def freeze_candidate(
     report: object,
@@ -62,9 +62,16 @@ def freeze_candidate(
         raise ValueError("Experiment identity does not match the report")
     spec = identity["specification"]
     protocol = base_protocol(identity["protocol"])
-    moving = protocol in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
-    equity = protocol in (EQUITY_PROTOCOL, EQUITY_MOVING_PROTOCOL)
-    if identity["protocol"] != protocol_version(equity, moving, parse_rules(spec["rules"])):
+    moving = protocol in (
+        MOVING_PROTOCOL,
+        EQUITY_MOVING_PROTOCOL,
+        DAILY_MOVING_PROTOCOL,
+    )
+    daily = protocol in (DAILY_PROTOCOL, DAILY_MOVING_PROTOCOL)
+    equity = daily or protocol in (EQUITY_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    if identity["protocol"] != protocol_version(
+        equity, moving, parse_rules(spec["rules"]), daily=daily
+    ):
         raise ValueError("Experiment protocol does not match the candidate rules")
     warmup = {}
     if moving:
@@ -95,11 +102,17 @@ def freeze_candidate(
 
     equity_source = {}
     if equity:
-        if source_format not in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT):
+        if daily != (source_format == EQUITY_DAILY_FORMAT):
+            raise ValueError("The protocol must match the equity bar cadence")
+        if source_format not in (
+            EQUITY_FORMAT,
+            EQUITY_SERIES_FORMAT,
+            EQUITY_DAILY_FORMAT,
+        ):
             raise ValueError("Expected an equity research source format")
         if research_data is None or sha256(research_data).hexdigest() != identity["data_sha256"]:
             raise ValueError("Provide the original equity research archive matching the report")
-        _, provider, feed = _equity_evidence(research_data, identity["instrument"], source_format)
+        _, provider, feed = load_equity_source(research_data, identity["instrument"], source_format)
         equity_source = {
             "source_format": source_format,
             "provider": provider,
@@ -130,21 +143,6 @@ def freeze_candidate(
     return {"candidate_id": digest(proposal), "candidate": proposal}
 
 
-def _equity_evidence(
-    raw: bytes,
-    instrument: str,
-    source_format: Literal["us-equity-session", "us-equity-series"],
-) -> tuple[tuple[EquitySession, ...], SnapshotProvider, SnapshotFeed]:
-    if source_format == EQUITY_SERIES_FORMAT:
-        from qtrade_research.equity_series import load_equity_series_evidence
-
-        return load_equity_series_evidence(raw, instrument)
-    from qtrade_research.equity_snapshot import load_equity_evidence
-
-    session, provider, feed = load_equity_evidence(raw, instrument)
-    return (session,), provider, feed
-
-
 def evaluate_final(
     raw: bytes, source_format: ResearchSourceFormat, frozen: object
 ) -> dict[str, object]:
@@ -154,9 +152,13 @@ def evaluate_final(
     if frozen.get("candidate_id") != digest(candidate):
         raise ValueError("Frozen candidate identity does not match")
     protocol = candidate.get("protocol")
-    moving = base_protocol(protocol) in (MOVING_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    moving = base_protocol(protocol) in (
+        MOVING_PROTOCOL,
+        EQUITY_MOVING_PROTOCOL,
+        DAILY_MOVING_PROTOCOL,
+    )
     rules = parse_rules(candidate["rules"])
-    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT)
     if equity and candidate.get("source_format") != source_format:
         raise ValueError("Final equity data must use the frozen source format")
     parameters = validate_parameters(
@@ -164,8 +166,12 @@ def evaluate_final(
     )
     validate_cost_source(parameters, source_format)
     expected = (
-        protocol_version(equity, moving, rules),
-        EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
+        protocol_version(equity, moving, rules, daily=source_format == EQUITY_DAILY_FORMAT),
+        EQUITY_DAILY_MODEL
+        if source_format == EQUITY_DAILY_FORMAT
+        else EQUITY_MODEL_VERSION
+        if equity
+        else MODEL_VERSION,
         MovingAverage.version if moving else CloseThreshold.version,
         parameters.costs.version,
         BuyAndHold.version,
@@ -191,10 +197,14 @@ def evaluate_final(
     closed_at = datetime.fromisoformat(candidate["research_closed_at"])
     if closed_at.utcoffset() is None:
         raise ValueError("Research cutoff must include a timezone")
-    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+    if (
+        source_format == EQUITY_FORMAT
+        or source_format == EQUITY_SERIES_FORMAT
+        or source_format == EQUITY_DAILY_FORMAT
+    ):
         if "provider" not in candidate or "feed" not in candidate:
             raise ValueError("Freeze the equity candidate again with its original research archive")
-        sessions, provider, feed = _equity_evidence(raw, instrument, source_format)
+        sessions, provider, feed = load_equity_source(raw, instrument, source_format)
         if (provider, feed) != (candidate["provider"], candidate["feed"]):
             raise ValueError("Final equity data must use the frozen provider and feed")
         candles = tuple(candle for session in sessions for candle in session.candles)
@@ -225,7 +235,11 @@ def evaluate_final(
         "source_format": source_format,
     }
     window = (
-        equity_window(sessions, Window(warmup, len(candles), 0))
+        equity_window(
+            sessions,
+            Window(warmup, len(candles), 0),
+            daily=source_format == EQUITY_DAILY_FORMAT,
+        )
         if sessions
         else CandleWindow(candles[:warmup], candles[warmup:], data_id)
     )

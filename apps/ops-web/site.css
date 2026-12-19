@@ -1,8 +1,8 @@
 .ops-standalone {
-  background: #10191a;
-  color: #eef4ed;
-  color-scheme: dark;
-  font: 15px/1.5 "Avenir Next", "Trebuchet MS", sans-serif;
+  background: #f9faf7;
+  color: #192e2a;
+  color-scheme: light;
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   margin: 0;
 }
 .ops-masthead {
@@ -11,48 +11,47 @@
   align-items: center;
   min-height: 65px;
   padding-inline: max(20px, calc((100% - 1150px) / 2));
-  border-bottom: 1px solid #304248;
-  color: #a6b8b8;
+  border-bottom: 1px solid #d5dfd9;
+  color: #596e68;
   font-size: 13px;
 }
 .ops-wordmark {
-  color: #eef4ed;
+  color: #192e2a;
   font: 600 14px "SFMono-Regular", Consolas, monospace;
   letter-spacing: -.02em;
 }
-.ops-wordmark span { color: #b7ee94; }
+.ops-wordmark span { color: #006649; }
 .ops-shell { max-width: 1150px; margin: auto; padding: 46px 22px 64px; }
 .ops-hero { margin-bottom: 27px; }
 .ops-hero h1 {
-  font: 400 clamp(38px, 6vw, 61px)/1.07 Georgia, serif;
+  font: 650 clamp(27px, 3vw, 38px)/1.15 system-ui, sans-serif;
   letter-spacing: -.045em;
   margin: 0 0 10px;
 }
-.ops-hero p { color: #a6b8b8; margin: 0; }
+.ops-hero p { color: #596e68; margin: 0; }
 qtrade-bot-panel {
   display: block;
-  --ops-card: #162224;
-  --ops-deep: #101a1c;
-  --ops-line: #34494c;
-  --ops-muted: #a8bbbc;
-  --ops-ink: #edf4ef;
-  --ops-accent: #bae998;
+  --ops-card: #f9faf7;
+  --ops-deep: #eaf2ed;
+  --ops-line: #d5dfd9;
+  --ops-muted: #596e68;
+  --ops-ink: #192e2a;
+  --ops-accent: #006649;
   color: var(--ops-ink);
-  font: 15px/1.45 "Avenir Next", "Trebuchet MS", sans-serif;
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 qtrade-bot-panel [hidden] { display: none !important; }
 qtrade-bot-panel :focus-visible { outline: 2px solid var(--ops-accent); outline-offset: 3px; }
-qtrade-bot-panel h2 { font-size: 19px; line-height: 1.25; margin: 0; font-weight: 680; }
+qtrade-bot-panel h2 { font-size: 17px; line-height: 1.25; margin: 0; font-weight: 680; }
 qtrade-bot-panel p { margin: 5px 0 0; color: var(--ops-muted); font-size: 13px; }
 .ops-card {
   background: var(--ops-card);
-  border: 1px solid var(--ops-line);
-  border-radius: 12px;
-  padding: clamp(16px, 3vw, 24px);
+  border-top: 1px solid var(--ops-line);
+  padding: 22px 0;
   margin: 0 0 18px;
 }
 .ops-connect {
-  max-width: 680px;
+  max-width: 820px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
@@ -80,10 +79,10 @@ qtrade-bot-panel label { display: block; font-size: 13px; }
 qtrade-bot-panel button { cursor: pointer; width: auto; font-weight: 650; }
 qtrade-bot-panel button:hover { border-color: var(--ops-accent); }
 qtrade-bot-panel button:disabled { opacity: .6; cursor: wait; }
-qtrade-bot-panel .ops-primary { background: var(--ops-accent); color: #122018; border-color: transparent; }
-qtrade-bot-panel .ops-danger { color: #ffc0af; }
+qtrade-bot-panel .ops-primary { background: var(--ops-accent); color: #ffffff; border-color: transparent; }
+qtrade-bot-panel .ops-danger { color: #a43828; }
 .ops-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.ops-metrics > div { background: var(--ops-deep); border: 1px solid var(--ops-line); padding: 13px; border-radius: 7px; }
+.ops-metrics > div { padding: 12px 0; }
 qtrade-bot-panel dt { font-size: 12px; color: var(--ops-muted); }
 qtrade-bot-panel dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .ops-metrics dd { font: 600 16px/1.4 "SFMono-Regular", Consolas, monospace; }
@@ -97,11 +96,52 @@ qtrade-bot-panel summary { cursor: pointer; }
 .ops-table td { vertical-align: top; white-space: normal; font-family: inherit; }
 .ops-table td:nth-child(3) { max-width: 210px; overflow-wrap: anywhere; }
 .ops-table pre { max-width: 30rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-qtrade-bot-panel .ops-error { margin: 0 0 14px; padding: 10px 12px; border: 1px solid #995a51; border-radius: 7px; color: #ffd2c9; }
-qtrade-bot-panel .ops-warning { margin: 14px 0 0; padding: 10px 12px; border: 1px solid #9a7949; border-radius: 7px; color: #f4d7a4; }
+qtrade-bot-panel .ops-error { margin: 0 0 14px; padding: 10px 12px; border: 1px solid #995a51; border-radius: 7px; color: #a43828; }
+qtrade-bot-panel .ops-warning { margin: 14px 0 0; padding: 10px 12px; border: 1px solid #9a7949; border-radius: 7px; color: #965a14; }
 .ops-feedback:empty { display: none; }
 @media (max-width: 580px) {
   .ops-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ops-connect { grid-template-columns: minmax(0, 1fr); }
   .ops-shell { padding-top: 28px; }
 }
+
+.ops-connect { margin-inline: 0; }
+.ops-actions button:disabled { cursor: not-allowed; }
+.ops-metrics dd { font-variant-numeric: tabular-nums; }
+.ops-table tbody tr:hover { background: var(--ops-deep); }
+qtrade-bot-panel .ops-danger { border-color: #78443f; }
+
+qtrade-bot-panel input { background: transparent; border: 0; border-bottom: 1px solid #9aada5; border-radius: 0; padding-inline: 0; }
+qtrade-bot-panel button { border-radius: 22px; padding-inline: 18px; }
+
+.ops-actions select {
+  display: block;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: none;
+  border-bottom: 1px solid #9aada5;
+  height: 42px;
+  margin-top: 5px;
+  width: 100%;
+}
+.ops-volume {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+  font-size: 13px;
+}
+.ops-volume meter { display: block; width: 100%; }
+.ops-table button[data-reference] {
+  background: transparent;
+  padding: 0;
+  border: none;
+  min-height: 24px;
+  color: var(--ops-accent);
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.ops-table dl { display: grid; gap: 7px; }
+.ops-table summary { min-width: 125px; color: var(--ops-accent); }

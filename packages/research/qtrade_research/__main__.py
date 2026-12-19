@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
     EQUITY_FORMAT,
     EQUITY_SERIES_FORMAT,
     encode_json,
@@ -25,7 +26,13 @@ def main() -> int:
     parser.add_argument("--instrument", required=True)
     parser.add_argument(
         "--source-format",
-        choices=("kraken-ohlcvt", "kraken-ohlc-rest", EQUITY_FORMAT, EQUITY_SERIES_FORMAT),
+        choices=(
+            "kraken-ohlcvt",
+            "kraken-ohlc-rest",
+            EQUITY_FORMAT,
+            EQUITY_SERIES_FORMAT,
+            EQUITY_DAILY_FORMAT,
+        ),
         required=True,
     )
     parser.add_argument(

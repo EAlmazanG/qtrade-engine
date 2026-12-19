@@ -113,3 +113,42 @@ async def test_bad_input_and_untrusted_hosts_never_echo_secrets(client: AsyncCli
         await client.put("/connections/massive", json={"massive_key": "x" * 4100})
     ).status_code == 413
     assert (await client.get("/connections")).json() == {"alpaca": False, "massive": False}
+
+
+@pytest.mark.asyncio
+async def test_download_research_history_uses_connections(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, bool]] = []
+
+    def fixture(
+        data: capture.ResearchHistoryRequest, credentials: MarketCredentials | None, key: str | None
+    ) -> tuple[bytes, str]:
+        seen.append((data.source, credentials is not None))
+        if data.source == "massive-sip":
+            assert credentials is not None
+            assert credentials.alpaca_secret == SECRET
+            assert key == KEY
+            assert (data.start, data.end) == (DAY, DAY)
+            return b"fixture series", "application/zip"
+        assert credentials is None and key is None
+        return b'{"fixture":true}', "application/json"
+
+    monkeypatch.setattr(capture, "research_history", fixture)
+    request = {
+        "source": "massive-sip",
+        "symbol": "SPY",
+        "start": DAY.isoformat(),
+        "end": DAY.isoformat(),
+    }
+    assert (await client.post("/research-history", json=request)).status_code == 409
+    public = await client.post("/research-history", json={"source": "kraken", "symbol": "BTC/EUR"})
+    assert public.status_code == 200 and public.json() == {"fixture": True}
+    await client.put("/connections/alpaca", json={"alpaca_key": KEY, "alpaca_secret": SECRET})
+    assert (await client.post("/research-history", json=request)).status_code == 409
+    await client.put("/connections/massive", json={"massive_key": KEY})
+    received = await client.post("/research-history", json=request)
+    assert received.status_code == 200
+    assert received.headers["content-type"] == "application/zip"
+    assert received.content == b"fixture series"
+    assert seen == [("kraken", False), ("massive-sip", True)]

@@ -1,23 +1,15 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useLocale } from '../locale';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
-type Provider = 'alpaca' | 'massive';
-type Connections = Record<Provider, boolean>;
+import {
+  providers,
+  readStatus,
+  type ConnectionStatus,
+  type Provider,
+} from './providers';
 type Evidence = { bundle: string; snapshot_id: string; observations: number };
-
-const providers = [
-  {
-    id: 'alpaca',
-    name: 'Alpaca Paper',
-    description: 'IEX and historical SIP when permitted',
-  },
-  {
-    id: 'massive',
-    name: 'Massive Basic',
-    description: 'Optional historical SIP reference',
-  },
-] as const;
 
 async function request(
   path: string,
@@ -45,19 +37,6 @@ async function request(
   return result;
 }
 
-function readStatus(value: unknown): Connections {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('alpaca' in value) ||
-    typeof value.alpaca !== 'boolean' ||
-    !('massive' in value) ||
-    typeof value.massive !== 'boolean'
-  )
-    throw new Error('Invalid connection status');
-  return { alpaca: value.alpaca, massive: value.massive };
-}
-
 function readEvidence(value: unknown): Evidence {
   if (
     !value ||
@@ -79,7 +58,7 @@ function readEvidence(value: unknown): Evidence {
   };
 }
 
-function previousWeekdayInNewYork() {
+function todayInNewYork() {
   const fields = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/New_York',
     year: 'numeric',
@@ -89,7 +68,11 @@ function previousWeekdayInNewYork() {
   const date = ['year', 'month', 'day']
     .map((unit) => fields.find(({ type }) => type === unit)?.value)
     .join('-');
-  const previous = new Date(date + 'T00:00:00Z');
+  return date;
+}
+
+function previousWeekdayInNewYork() {
+  const previous = new Date(todayInNewYork() + 'T00:00:00Z');
   previous.setUTCDate(previous.getUTCDate() - 1);
   const weekday = previous.getUTCDay();
   if (weekday === 0 || weekday === 6)
@@ -98,13 +81,38 @@ function previousWeekdayInNewYork() {
 }
 
 export function Connections() {
-  const [connections, setConnections] = useState<Connections>();
+  const { t } = useLocale();
+  const [editing, setEditing] = useState<Provider>();
+  const [connections, setConnections] = useState<ConnectionStatus>();
   const [pending, setPending] = useState<Provider | 'history'>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [evidence, setEvidence] = useState<Evidence>();
   const [day, setDay] = useState('');
   const [feed, setFeed] = useState('iex');
+  const [symbolsText, setSymbolsText] = useState('AAPL, MSFT, VTI');
+  const keyField = useRef<HTMLInputElement>(null);
+  const symbols = Array.from(
+    new Set(
+      symbolsText
+        .toUpperCase()
+        .split(/[\s,]+/)
+        .filter(Boolean),
+    ),
+  );
+  const invalidSymbol = symbols.some(
+    (symbol) => !/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol),
+  );
+  const weekend =
+    day && [0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+  const issue = weekend
+    ? 'Choose a weekday.'
+    : symbols.length > 5
+      ? 'Choose up to five symbols.'
+      : invalidSymbol
+        ? 'Check the symbol format.'
+        : '';
+  const locked = pending !== undefined;
 
   useEffect(() => {
     let current = true;
@@ -130,6 +138,7 @@ export function Connections() {
 
   async function act(action: Provider | 'history', task: () => Promise<void>) {
     setPending(action);
+    setEvidence(undefined);
     setError('');
     setMessage('');
     try {
@@ -153,6 +162,7 @@ export function Connections() {
     void act(provider, async () => {
       await request('connections/' + provider, 'PUT', values);
       setConnections(readStatus(await request('connections')));
+      setEditing(undefined);
       setMessage('Credentials ready for this workspace session.');
     });
   }
@@ -170,34 +180,29 @@ export function Connections() {
 
   function download(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const selection = String(form.get('feed'));
-    const symbols = String(form.get('symbols'))
-      .toUpperCase()
-      .split(/[ ,]+/)
-      .filter(Boolean);
-    setEvidence(undefined);
+    if (!connections?.alpaca || locked || issue || !symbols.length || !day)
+      return;
     void act('history', async () => {
       const result = await request('history', 'POST', {
-        day: form.get('day'),
+        day,
         symbols,
-        provider: selection === 'massive' ? 'massive' : 'alpaca',
-        feed: selection === 'iex' ? 'iex' : 'sip',
+        provider: feed === 'massive' ? 'massive' : 'alpaca',
+        feed: feed === 'iex' ? 'iex' : 'sip',
       });
       setEvidence(readEvidence(result));
-      setMessage('Session evidence is ready to download.');
     });
   }
 
   return (
     <div className="connections-grid">
       <div className="connection-list">
+        <h2>{t('Market data providers')}</h2>
         {providers.map((provider) => (
           <section className="connection-card" key={provider.id}>
             <div className="connection-heading">
               <div>
                 <h2>{provider.name}</h2>
-                <p>{provider.description}</p>
+                <p>{t(provider.description)}</p>
               </div>
               <span
                 className={
@@ -207,149 +212,216 @@ export function Connections() {
                 }
               >
                 {connections?.[provider.id]
-                  ? 'Saved for this session'
+                  ? t('Saved for this session')
                   : connections
-                    ? 'Not connected'
-                    : 'Status unavailable'}
+                    ? t('Not connected')
+                    : t('Status unavailable')}
               </span>
+              <button
+                type="button"
+                aria-expanded={editing === provider.id}
+                onClick={() =>
+                  setEditing(editing === provider.id ? undefined : provider.id)
+                }
+              >
+                {editing === provider.id
+                  ? t('Cancel')
+                  : connections?.[provider.id]
+                    ? t('Manage')
+                    : t('Connect →')}
+              </button>
             </div>
-            <form
-              onSubmit={(event) => save(event, provider.id)}
-              autoComplete="off"
-              method="post"
-            >
-              {provider.id === 'alpaca' ? (
-                <>
+            {editing === provider.id && (
+              <form
+                onSubmit={(event) => save(event, provider.id)}
+                autoComplete="off"
+                method="post"
+              >
+                {provider.id === 'alpaca' ? (
+                  <>
+                    <label>
+                      {t('Paper API key ID')}{' '}
+                      <input
+                        ref={keyField}
+                        name="alpaca_key"
+                        type="password"
+                        autoComplete="new-password"
+                        maxLength={1024}
+                        required
+                      />
+                    </label>
+                    <label>
+                      {t('Paper API secret')}{' '}
+                      <input
+                        name="alpaca_secret"
+                        type="password"
+                        autoComplete="new-password"
+                        maxLength={1024}
+                        required
+                      />
+                    </label>
+                  </>
+                ) : (
                   <label>
-                    Paper API key ID
+                    {t('Massive API key')}{' '}
                     <input
-                      name="alpaca_key"
+                      name="massive_key"
                       type="password"
                       autoComplete="new-password"
                       maxLength={1024}
                       required
                     />
                   </label>
-                  <label>
-                    Paper API secret
-                    <input
-                      name="alpaca_secret"
-                      type="password"
-                      autoComplete="new-password"
-                      maxLength={1024}
-                      required
-                    />
-                  </label>
-                </>
-              ) : (
-                <label>
-                  Massive API key
-                  <input
-                    name="massive_key"
-                    type="password"
-                    autoComplete="new-password"
-                    maxLength={1024}
-                    required
-                  />
-                </label>
-              )}
-              <div className="connection-actions">
-                <button
-                  className="primary"
-                  disabled={!connections || pending !== undefined}
-                  type="submit"
-                >
-                  {pending === provider.id
-                    ? 'Updating…'
-                    : connections?.[provider.id]
-                      ? 'Replace credentials'
-                      : 'Save credentials'}
-                </button>
-                {connections?.[provider.id] && (
-                  <button
-                    disabled={pending !== undefined}
-                    type="button"
-                    onClick={() => remove(provider.id)}
-                  >
-                    Clear
-                  </button>
                 )}
-              </div>
-            </form>
+                <div className="connection-actions">
+                  <button
+                    className="primary"
+                    disabled={!connections || pending !== undefined}
+                    type="submit"
+                  >
+                    {pending === provider.id
+                      ? t('Updating…')
+                      : connections?.[provider.id]
+                        ? t('Replace credentials')
+                        : t('Save credentials')}
+                  </button>
+                  {connections?.[provider.id] && (
+                    <button
+                      disabled={pending !== undefined}
+                      type="button"
+                      onClick={() => remove(provider.id)}
+                    >
+                      {t('Clear')}{' '}
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
           </section>
         ))}
         <p className="connection-note">
-          Credentials stay in the local capture service until cleared or the
-          service restarts.
+          {t(
+            'Credentials stay in the local capture service until cleared or the service restarts.',
+          )}{' '}
         </p>
       </div>
-      <section className="connection-card download-card">
-        <div className="connection-heading">
+      <section
+        className="connection-card session-export"
+        aria-labelledby="export-heading"
+      >
+        <div className="export-heading">
           <div>
-            <h2>Download a session</h2>
-            <p>Regular market hours, one-minute bars.</p>
+            <h2 id="export-heading">{t('Export a trading session')}</h2>
+            <p>
+              {t(
+                'US equities · One-minute bars · ZIP with Parquet and manifest',
+              )}
+            </p>
           </div>
-        </div>
-        <form onSubmit={download}>
-          <label>
-            Exchange date (New York)
-            <input
-              name="day"
-              type="date"
-              value={day}
-              onChange={(event) => setDay(event.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Symbols <span>Up to five, separated by commas.</span>
-            <input
-              name="symbols"
-              defaultValue="AAPL, MSFT, VTI"
-              maxLength={80}
-              required
-            />
-          </label>
-          <label>
-            Feed
-            <select
-              name="feed"
-              value={feed}
-              onChange={(event) => setFeed(event.target.value)}
+          {connections && !connections.alpaca && (
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                setEditing('alpaca');
+                requestAnimationFrame(() => keyField.current?.focus());
+              }}
             >
-              <option value="iex">Alpaca IEX</option>
-              <option value="sip">Alpaca SIP</option>
-              <option disabled={!connections?.massive} value="massive">
-                Massive SIP
-              </option>
-            </select>
-          </label>
-          <button
-            type="submit"
-            className="primary"
-            disabled={!connections?.alpaca || pending !== undefined}
+              {t('Connect Alpaca')} →
+            </button>
+          )}
+        </div>
+        {connections?.alpaca && (
+          <form
+            onSubmit={download}
+            onChange={() => {
+              setEvidence(undefined);
+              setError('');
+            }}
           >
-            {pending === 'history' ? 'Downloading…' : 'Download session'}
-          </button>
-        </form>
-        {evidence && (
-          <div className="evidence-result">
-            <strong>{evidence.observations} minute bars</strong>
-            <a href={`/api/local/history/${evidence.bundle}`}>
-              Download Parquet and manifest
-            </a>
-            <code>{evidence.snapshot_id}</code>
-          </div>
+            <label>
+              {t('Exchange date (New York)')}
+              <input
+                name="day"
+                type="date"
+                value={day}
+                max={todayInNewYork()}
+                disabled={locked}
+                onChange={(event) => setDay(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              {t('Feed')}
+              <select
+                name="feed"
+                disabled={locked}
+                value={feed}
+                onChange={(event) => setFeed(event.target.value)}
+              >
+                <option value="iex">Alpaca IEX</option>
+                <option value="sip">Alpaca SIP</option>
+                <option disabled={!connections.massive} value="massive">
+                  Massive SIP
+                </option>
+              </select>
+            </label>
+            <label className="export-symbols">
+              <span>
+                {t('Symbols')}
+                <small aria-hidden="true">{symbols.length} / 5</small>
+              </span>
+              <input
+                name="symbols"
+                aria-label={t('Symbols')}
+                value={symbolsText}
+                onChange={(event) => setSymbolsText(event.target.value)}
+                maxLength={80}
+                placeholder="AAPL, MSFT, VTI"
+                autoComplete="off"
+                disabled={locked}
+                required
+              />
+            </label>
+            <div className="export-action" aria-live="polite">
+              {evidence ? (
+                <>
+                  <span title={evidence.snapshot_id}>
+                    {evidence.observations.toLocaleString()} {t('minute bars')}{' '}
+                    · {symbols.join(', ')}
+                  </span>
+                  <a download href={'/api/local/history/' + evidence.bundle}>
+                    ↓ {t('Download ZIP')}
+                  </a>
+                </>
+              ) : (
+                <>
+                  <span className={issue ? 'loss' : ''}>
+                    {issue ? t(issue) : t('Regular trading hours')}
+                  </span>
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={locked || !!issue || !symbols.length || !day}
+                  >
+                    {pending === 'history'
+                      ? t('Preparing ZIP…')
+                      : t('Prepare ZIP')}
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
         )}
       </section>
       {message && (
         <p className="connection-feedback" role="status">
-          {message}
+          {t(message)}
         </p>
       )}
       {error && (
         <p className="error connection-feedback" role="alert">
-          {error}
+          {t(error)}
         </p>
       )}
     </div>

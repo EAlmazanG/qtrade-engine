@@ -8,7 +8,12 @@ from decimal import Decimal, DecimalException
 from pathlib import Path
 
 from qtrade_research.__main__ import BacktestArguments
-from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT, encode_json
+from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    encode_json,
+)
 from qtrade_research.evaluation_ledger import record_evaluation, reserve_final
 from qtrade_research.experiment import run_experiment
 from qtrade_research.experiment_batch import run_prepared_batch
@@ -60,7 +65,13 @@ def main() -> int:
     for command in (batch, sensitivity, evaluate, reserve):
         command.add_argument(
             "--source-format",
-            choices=("kraken-ohlcvt", "kraken-ohlc-rest", EQUITY_FORMAT, EQUITY_SERIES_FORMAT),
+            choices=(
+                "kraken-ohlcvt",
+                "kraken-ohlc-rest",
+                EQUITY_FORMAT,
+                EQUITY_SERIES_FORMAT,
+                EQUITY_DAILY_FORMAT,
+            ),
             required=True,
         )
     queue = commands.add_parser("queue", help="Manage jobs on the loopback research API")

@@ -6,6 +6,7 @@ from pathlib import Path
 from qtrade_adapters.kraken import INSTRUMENTS
 
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
     EQUITY_FORMAT,
     EQUITY_SERIES_FORMAT,
     ResearchSourceFormat,
@@ -32,7 +33,7 @@ def reserve_final(
     cutoff = _canonical_time(datetime.fromisoformat(candidate["research_closed_at"]))
     if not cutoff <= start < end:
         raise ValueError("Reserve a positive interval starting after the research cutoff")
-    if source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT):
+    if source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT):
         if candidate.get("source_format") != source_format:
             raise ValueError("Reserve the frozen equity archive format")
     elif instrument not in INSTRUMENTS or candidate.get("source_format") is not None:

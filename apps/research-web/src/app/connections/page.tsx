@@ -1,3 +1,4 @@
+import { PageTitle } from '../locale';
 import type { Metadata } from 'next';
 import { Connections } from './workspace';
 
@@ -7,10 +8,7 @@ export default function ConnectionsPage() {
   return (
     <main className="research">
       <header className="research-header">
-        <h1>Market data connections</h1>
-        <p className="workspace-description">
-          Connect a provider and download a completed US equity session.
-        </p>
+        <PageTitle name="Connections" />
       </header>
       <Connections />
     </main>

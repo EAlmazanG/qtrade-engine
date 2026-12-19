@@ -10,6 +10,7 @@ from threading import Event
 
 from duckdb import DuckDBPyConnection
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
     EQUITY_FORMAT,
     EQUITY_SERIES_FORMAT,
     create_manifest,
@@ -80,6 +81,7 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
             if (
                 dataset.source_format == EQUITY_FORMAT
                 or dataset.source_format == EQUITY_SERIES_FORMAT
+                or dataset.source_format == EQUITY_DAILY_FORMAT
             ):
                 raw = read_equity_bundle(database, dataset)
                 source_format = dataset.source_format

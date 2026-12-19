@@ -46,7 +46,7 @@ def _reference(value: object) -> str:
 
 
 def parse_series_metadata(
-    raw: bytes, symbol: str
+    raw: bytes, symbol: str, *, max_sessions: int = MAX_SESSIONS
 ) -> tuple[tuple[date, ...], dict[date, Split], dict[date, list[Dividend]]]:
     metadata = _object(
         json.loads(raw),
@@ -58,8 +58,8 @@ def parse_series_metadata(
         raise ValueError("The selected symbol must match the equity series")
     _reference(metadata["calendar_source"])
     dates = metadata["sessions"]
-    if not isinstance(dates, list) or not 1 <= len(dates) <= MAX_SESSIONS:
-        raise ValueError(f"Declare one to {MAX_SESSIONS} equity sessions")
+    if not isinstance(dates, list) or not 1 <= len(dates) <= max_sessions:
+        raise ValueError(f"Declare one to {max_sessions} equity sessions")
     days = tuple(_day(value) for value in dates)
     if tuple(sorted(set(days))) != days:
         raise ValueError("Declare equity sessions once each in chronological order")

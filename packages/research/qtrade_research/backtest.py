@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 import json
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from hashlib import sha256
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
 from qtrade_engine.backtest import (
@@ -18,12 +20,18 @@ from qtrade_engine.backtest import (
 from qtrade_engine.equity_replay import EquitySession, replay_equity
 from qtrade_engine.moving_average import MAX_AVERAGE_PERIOD, MovingAverage
 
+if TYPE_CHECKING:
+    from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
+
 SCHEMA_VERSION = 1
 MODEL_VERSION = "hourly-next-open-v1"
 EQUITY_FORMAT: Final = "us-equity-session"
+EQUITY_DAILY_FORMAT: Final = "us-equity-daily"
+EQUITY_DAILY_MODEL = "us-equity-daily-next-open-v1"
 EQUITY_SERIES_FORMAT: Final = "us-equity-series"
 EQUITY_MODEL_VERSION = "us-equity-minute-next-open-v1"
-ResearchSourceFormat = SourceFormat | Literal["us-equity-session", "us-equity-series"]
+EquitySourceFormat = Literal["us-equity-session", "us-equity-series", "us-equity-daily"]
+ResearchSourceFormat = SourceFormat | EquitySourceFormat
 StrategyId = Literal["close-threshold", "moving-average"]
 
 
@@ -46,7 +54,7 @@ class Manifest:
     instrument: str
     dataset_sha256: str
     source_format: ResearchSourceFormat
-    bar_interval_minutes: Literal[1, 60]
+    bar_interval_minutes: Literal[1, 60, 1440]
     strategy: str
     strategy_version: int
     cost_model_version: int
@@ -150,7 +158,11 @@ def run_historical(
     raw: bytes, instrument: str, source_format: ResearchSourceFormat, parameters: Parameters
 ) -> Report:
     manifest = create_manifest(sha256(raw).hexdigest(), instrument, source_format, parameters)
-    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+    if (
+        source_format == EQUITY_FORMAT
+        or source_format == EQUITY_SERIES_FORMAT
+        or source_format == EQUITY_DAILY_FORMAT
+    ):
         return run_equity_sessions(load_equity_history(raw, instrument, source_format), manifest)
     return run_normalized(load_hourly(raw, instrument, source_format), manifest)
 
@@ -177,15 +189,36 @@ def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
 
 
 def load_equity_history(
-    raw: bytes, instrument: str, source_format: Literal["us-equity-session", "us-equity-series"]
+    raw: bytes, instrument: str, source_format: EquitySourceFormat
 ) -> tuple[EquitySession, ...]:
+    return load_equity_source(raw, instrument, source_format)[0]
+
+
+def load_equity_source(
+    raw: bytes,
+    instrument: str,
+    source_format: EquitySourceFormat,
+) -> tuple[
+    tuple[EquitySession, ...],
+    SnapshotProvider,
+    SnapshotFeed | Literal["lean-us-equity-daily"],
+]:
+    if source_format == EQUITY_DAILY_FORMAT:
+        from qtrade_research.equity_daily import load_equity_daily
+
+        return (
+            load_equity_daily(raw, instrument),
+            "quantconnect",
+            "lean-us-equity-daily",
+        )
     if source_format == EQUITY_SERIES_FORMAT:
-        from qtrade_research.equity_series import load_equity_series
+        from qtrade_research.equity_series import load_equity_series_evidence
 
-        return load_equity_series(raw, instrument)
-    from qtrade_research.equity_snapshot import load_equity_session
+        return load_equity_series_evidence(raw, instrument)
+    from qtrade_research.equity_snapshot import load_equity_evidence
 
-    return (load_equity_session(raw, instrument),)
+    session, provider, feed = load_equity_evidence(raw, instrument)
+    return (session,), provider, feed
 
 
 def run_equity_sessions(sessions: tuple[EquitySession, ...], manifest: Manifest) -> Report:
@@ -216,15 +249,19 @@ def create_manifest(
     parameters: Parameters,
 ) -> Manifest:
     validate_cost_source(parameters, source_format)
-    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+    if (
+        source_format == EQUITY_FORMAT
+        or source_format == EQUITY_SERIES_FORMAT
+        or source_format == EQUITY_DAILY_FORMAT
+    ):
         if parameters.order_quantity != parameters.order_quantity.to_integral_value():
             raise ParameterValidationError("order_quantity", "Enter a whole-share quantity")
         return EquityManifest(
-            EQUITY_MODEL_VERSION,
+            EQUITY_DAILY_MODEL if source_format == EQUITY_DAILY_FORMAT else EQUITY_MODEL_VERSION,
             instrument,
             dataset_sha256,
             source_format,
-            1,
+            1440 if source_format == EQUITY_DAILY_FORMAT else 1,
             parameters.strategy.identifier,
             parameters.strategy.version,
             parameters.costs.version,
@@ -247,6 +284,7 @@ def validate_cost_source(parameters: Parameters, source_format: ResearchSourceFo
     if isinstance(parameters.costs, ShareExecutionCosts) and source_format not in (
         EQUITY_FORMAT,
         EQUITY_SERIES_FORMAT,
+        EQUITY_DAILY_FORMAT,
     ):
         raise ParameterValidationError("costs", "Per-share commissions require a US equity archive")
 

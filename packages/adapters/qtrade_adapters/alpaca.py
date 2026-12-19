@@ -1,8 +1,9 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from time import sleep
 
 import httpx
@@ -226,3 +227,95 @@ def capture_iex(
     except KeyboardInterrupt:
         interrupted = True
     return Capture(started, clock(), reconnects, interrupted, tuple(observations))
+
+
+def corporate_actions(
+    client: httpx.Client, start: date, end: date, symbol: str
+) -> dict[str, object]:
+    today = datetime.now(MARKET_ZONE).date()
+    # The API filters by processing date; the replay uses the event's effective date.
+    margin = timedelta(days=90)
+    params = {
+        "symbols": symbol,
+        "start": (start - margin).isoformat(),
+        "end": min(end + margin, today).isoformat(),
+        "limit": "1000",
+    }
+    splits: list[dict[str, object]] = []
+    dividends: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for _ in range(5):
+        page = _get(client, "https://data.alpaca.markets/v1/corporate-actions", params)
+        if not isinstance(page, dict) or "corporate_actions" not in page:
+            raise AlpacaError("Invalid Alpaca corporate actions response")
+        groups = page["corporate_actions"]
+        if groups is not None and not isinstance(groups, dict):
+            raise AlpacaError("Invalid Alpaca corporate action groups")
+        for group, items in (groups or {}).items():
+            if not isinstance(items, list):
+                raise AlpacaError("Invalid Alpaca corporate action list")
+            for item in items:
+                if not isinstance(item, dict):
+                    raise AlpacaError("Invalid Alpaca corporate action")
+                effective = (
+                    item.get("ex_date") or item.get("effective_date") or item.get("process_date")
+                )
+                if not isinstance(effective, str):
+                    raise AlpacaError("A corporate action has no usable date")
+                if not start <= date.fromisoformat(effective) <= end:
+                    continue
+                if group in ("forward_splits", "reverse_splits"):
+                    try:
+                        ratio = Fraction(Decimal(str(item.get("new_rate")))) / Fraction(
+                            Decimal(str(item.get("old_rate")))
+                        )
+                    except (ArithmeticError, ValueError):
+                        raise AlpacaError("Alpaca returned an invalid split ratio") from None
+                    if (
+                        ratio <= 0
+                        or item.get("symbol") != symbol
+                        or item.get("due_bill_redemption_date")
+                    ):
+                        raise AlpacaError("This split requires manually reviewed corporate actions")
+                    splits.append(
+                        {
+                            "effective_date": effective,
+                            "new_shares": ratio.numerator,
+                            "old_shares": ratio.denominator,
+                        }
+                    )
+                elif group == "cash_dividends":
+                    if (
+                        item.get("symbol") != symbol
+                        or item.get("currency") not in (None, "", "USD")
+                        or item.get("foreign") is True
+                        or item.get("due_bill_on_date")
+                        or not isinstance(item.get("id"), str)
+                        or not isinstance(item.get("payable_date"), str)
+                        or item.get("rate") is None
+                    ):
+                        raise AlpacaError(
+                            "This dividend requires manually reviewed corporate actions"
+                        )
+                    dividends.append(
+                        {
+                            "event_id": item["id"],
+                            "ex_date": effective,
+                            "pay_date": item["payable_date"],
+                            "amount_per_share": str(item["rate"]),
+                        }
+                    )
+                else:
+                    raise AlpacaError("This period contains an unsupported corporate action")
+        token = page.get("next_page_token")
+        if token is None:
+            return {
+                "source": "Alpaca Market Data corporate actions (90-day processing margin)",
+                "splits": splits,
+                "dividends": dividends,
+            }
+        if not isinstance(token, str) or not token or token in seen:
+            break
+        seen.add(token)
+        params["page_token"] = token
+    raise AlpacaError("Invalid or excessive corporate action pagination")

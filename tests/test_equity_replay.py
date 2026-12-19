@@ -118,6 +118,28 @@ class EquityReplayTest(TestCase):
 
 
 class EquityExperimentWindowTest(TestCase):
+    def test_trial_identity_includes_equity_cadence(self) -> None:
+        from qtrade_research.backtest import Parameters
+        from qtrade_research.experiment import Window, equity_window, score
+        from qtrade_research.experiment_spec import CostScenario
+
+        day = date(2026, 1, 5)
+        sessions = (EquitySession(day, (bar(day, 30, 101, 105), bar(day, 31, 110, 90))),)
+        parameters = Parameters(
+            CloseThreshold(Decimal(100)),
+            ExecutionCosts(*map(Decimal, (0, 0, 0, 0))),
+            Decimal(1000),
+            Decimal(1),
+        )
+        scenario = CostScenario("base", Decimal(1))
+
+        def trial(daily: bool) -> str:
+            window = equity_window(sessions, Window(0, 2, 0), daily=daily)
+            return score(window, parameters, Decimal(100), scenario).id
+
+        self.assertNotEqual(trial(True), trial(False))
+        self.assertEqual(trial(True), trial(True))
+
     def test_sliced_windows_apply_actions_once_and_ignore_future_actions(self) -> None:
         from qtrade_research.experiment import Window, equity_window
 

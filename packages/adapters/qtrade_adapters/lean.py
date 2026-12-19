@@ -68,3 +68,44 @@ def parse_minute_quote_openings(
         except ValueError as error:
             raise ValueError(f"Invalid LEAN minute quote at row {index}: {error}") from error
     return quotes
+
+
+def parse_daily_trades(raw: bytes, sessions: list[Session]) -> tuple[Candle, ...]:
+    expected = {session.day: session for session in sessions}
+    candles = []
+    previous = None
+    for index, row in enumerate(csv.reader(raw.decode().splitlines(), strict=True), start=1):
+        try:
+            if len(row) != 6:
+                raise ValueError("Expected a date, four prices and volume")
+            stamp = datetime.strptime(row[0], "%Y%m%d %H:%M")
+            if stamp.strftime("%Y%m%d %H:%M") != row[0] or stamp.time() != time():
+                raise ValueError("Expected the market date at midnight")
+            day = stamp.date()
+            if previous is not None and day <= previous:
+                raise ValueError("Market dates must be unique and chronological")
+            previous = day
+            if not sessions[0].day <= day <= sessions[-1].day:
+                continue
+            session = expected.get(day)
+            if session is None:
+                raise ValueError("Unexpected trade date inside the declared market calendar")
+            opening, high, low, closing, volume = map(int, row[1:])
+            if volume <= 0:
+                raise ValueError("An execution reference requires positive volume")
+            candles.append(
+                Candle(
+                    session.opens_at,
+                    session.closes_at,
+                    Decimal(f"{opening}e-4"),
+                    Decimal(f"{high}e-4"),
+                    Decimal(f"{low}e-4"),
+                    Decimal(f"{closing}e-4"),
+                    Decimal(volume),
+                )
+            )
+        except ValueError as error:
+            raise ValueError(f"Invalid LEAN daily trade at row {index}: {error}") from error
+    if len(candles) != len(sessions):
+        raise ValueError("LEAN history must contain every declared market session")
+    return tuple(candles)

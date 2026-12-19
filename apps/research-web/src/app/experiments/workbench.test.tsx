@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { LocaleProvider, useLocale } from '../locale';
+import messages from '../es.json';
 import { ExperimentWorkbench } from './workbench';
 
 const datasetId = 'a'.repeat(64);
@@ -27,6 +29,15 @@ const catalog = {
   next_cursor: null,
 };
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+});
 beforeEach(() => {
   global.fetch = mockFetch;
   mockFetch.mockReset();
@@ -162,13 +173,17 @@ test('loads a moving average configuration and displays the proposed periods', a
   fireEvent.click(
     screen.getByRole('button', { name: 'Load moving average example' }),
   );
+  fireEvent.click(screen.getByText('Fee schedule'));
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Apply 80 bps taker commission',
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
   const editor = screen.getByRole('textbox', {
     name: 'Experiment configuration (JSON)',
   });
   expect((editor as HTMLTextAreaElement).value).toContain('"period_grid"');
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Apply 80 bps taker commission' }),
-  );
   expect(JSON.parse((editor as HTMLTextAreaElement).value)).toMatchObject({
     period_grid: [
       { fast_period: 2, slow_period: 4 },
@@ -176,7 +191,163 @@ test('loads a moving average configuration and displays the proposed periods', a
     ],
     parameters: { costs: { commission_bps: '80', spread_bps: '10' } },
   });
+  fireEvent.click(screen.getByText('Cancel'));
   fireEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
   expect(await screen.findByText('Proposed periods')).toBeVisible();
   expect(screen.getByText('2 / 4')).toBeVisible();
+});
+
+test('keeps the window preview and submission configuration in sync', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/datasets') ? catalog : { items: [] }),
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  const training = await screen.findByLabelText('Training');
+  expect(
+    screen.getByText('4 complete windows · 24 validation bars'),
+  ).toBeVisible();
+  fireEvent.change(training, { target: { value: '18' } });
+  expect(
+    screen.getByText('3 complete windows · 18 validation bars'),
+  ).toBeVisible();
+  expect(
+    screen.getByLabelText<HTMLTextAreaElement>(
+      'Experiment configuration (JSON)',
+      { selector: 'textarea' },
+    ).value,
+  ).toContain('"training_bars": 18');
+});
+
+test('edits sizing and candidate pairs without replacing the validation window', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/datasets') ? catalog : { items: [] }),
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  const slider = await screen.findByRole('slider', { name: 'Training slider' });
+  fireEvent.change(slider, { target: { value: '16' } });
+  fireEvent.click(screen.getByRole('button', { name: '5k' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Load moving average example' }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+  fireEvent.change(screen.getByLabelText('slow period 3'), {
+    target: { value: '5' },
+  });
+  const editor = screen.getByLabelText<HTMLTextAreaElement>(
+    'Experiment configuration (JSON)',
+    { selector: 'textarea' },
+  );
+  expect(JSON.parse(editor.value)).toMatchObject({
+    windows: { training_bars: 16, warmup_bars: 5 },
+    parameters: { initial_cash: '5000' },
+    period_grid: [
+      { fast_period: 2, slow_period: 4 },
+      { fast_period: 3, slow_period: 6 },
+      { fast_period: 1, slow_period: 5 },
+    ],
+  });
+});
+
+function LanguageSwitch() {
+  const { language, change } = useLocale();
+  return (
+    <button onClick={() => change(language === 'en' ? 'es' : 'en')}>
+      Switch language
+    </button>
+  );
+}
+
+test('keeps experiment costs and selection rules when changing language and switching views', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/datasets') ? catalog : { items: [] }),
+  }));
+  render(
+    <LocaleProvider>
+      <LanguageSwitch />
+      <ExperimentWorkbench initialId="" />
+    </LocaleProvider>,
+  );
+  const commission = await screen.findByLabelText('Commission bps');
+  fireEvent.change(commission, { target: { value: '19' } });
+  fireEvent.change(screen.getByLabelText('Minimum fills'), {
+    target: { value: '4' },
+  });
+  const drawdown = screen.getByLabelText('Maximum drawdown %');
+  expect(drawdown).toHaveValue('20');
+  fireEvent.change(drawdown, { target: { value: '12,5' } });
+  fireEvent.blur(drawdown);
+  expect(drawdown).toHaveValue('12.5');
+  const toggle = screen.getByText('Switch language');
+  fireEvent.click(toggle);
+  expect(screen.getByText(messages['Run experiment'])).toBeVisible();
+  expect(document.documentElement.lang).toBe('es');
+  expect(localStorage.getItem('qtrade-language')).toBe('es');
+  fireEvent.click(screen.getByText(messages['Experiment history']));
+  expect(screen.queryByText(messages['Run experiment'])).toBeNull();
+  fireEvent.click(screen.getByText(messages['+ New experiment']));
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+  const config = screen.getByLabelText<HTMLTextAreaElement>(
+    'Experiment configuration (JSON)',
+    { selector: 'textarea' },
+  );
+  expect(JSON.parse(config.value)).toMatchObject({
+    parameters: { costs: { commission_bps: '19' } },
+    rules: { minimum_fills: 4, maximum_drawdown: '0.125' },
+  });
+});
+
+test('previews work and adjusts the draft budget explicitly', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/datasets') ? catalog : { items: [] }),
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  await screen.findByText('4 complete windows · 24 validation bars');
+  fireEvent.click(screen.getByText('Edit limits'));
+  fireEvent.change(screen.getByLabelText('Bar limit'), {
+    target: { value: '100' },
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('Budget exceeded');
+  expect(screen.getByText('Run experiment')).toBeDisabled();
+  fireEvent.click(screen.getByText('Raise limits to fit'));
+  expect(screen.getByText('Run experiment')).toBeEnabled();
+  expect(screen.getByLabelText('Bar limit')).toHaveValue(240);
+  fireEvent.click(screen.getByText('+ Scenario'));
+  expect(screen.getByLabelText('Cost multiplier 2')).toHaveValue('3');
+  fireEvent.change(screen.getByLabelText('Validation policy'), {
+    target: { value: 'aggregate' },
+  });
+  expect(screen.getByLabelText('Minimum validation windows')).toHaveValue('2');
+});
+
+test('isolates JSON changes until applied and rejects invalid drafts', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/datasets') ? catalog : { items: [] }),
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  const open = await screen.findByRole('button', { name: 'JSON' });
+  fireEvent.click(open);
+  const editor = screen.getByLabelText<HTMLTextAreaElement>(
+    'Experiment configuration (JSON)',
+    { selector: 'textarea' },
+  );
+  const config = JSON.parse(editor.value);
+  fireEvent.change(editor, { target: { value: '{' } });
+  expect(screen.getByText('Apply changes')).toBeDisabled();
+  fireEvent.click(screen.getByText('Cancel'));
+  fireEvent.click(open);
+  expect(JSON.parse(editor.value)).toEqual(config);
+  config.windows.training_bars = 18;
+  fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
+  fireEvent.click(screen.getByText('Format JSON'));
+  fireEvent.click(screen.getByText('Apply changes'));
+  expect(screen.getByLabelText('Training')).toHaveValue('18');
+  expect(
+    screen.getByText('3 complete windows · 18 validation bars'),
+  ).toBeVisible();
 });

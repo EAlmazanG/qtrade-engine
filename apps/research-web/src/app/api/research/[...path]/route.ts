@@ -1,3 +1,4 @@
+import { acceptsLocalRequest } from '../../local-proxy';
 import type { NextRequest } from 'next/server';
 
 const maxUpload = 16 * 1024 * 1024;
@@ -9,11 +10,15 @@ function error(status: number, message: string) {
 async function forward(request: NextRequest): Promise<Response> {
   const resource = request.nextUrl.pathname.slice('/api/research/'.length);
   const write = request.method === 'POST';
+  const edit = /^datasets\/[a-f0-9]{64}\/(resize|visibility)$/.test(resource);
+  if (!acceptsLocalRequest(request))
+    return error(403, 'Use the local workspace origin');
   const allowed = write
-    ? /^(datasets|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
+    ? edit ||
+      /^(datasets(?:\/import-daily)?|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
         resource,
       )
-    : /^(strategies|datasets|runs|experiments|runs\/[a-f0-9]{64}(\/(report|summary))?|experiments\/[a-f0-9]{64}(\/report(\/uncertainty)?)?)$/.test(
+    : /^(strategies|datasets(?:\/[a-f0-9]{64})?|runs|experiments|runs\/[a-f0-9]{64}(\/(report|summary|candles))?|experiments\/[a-f0-9]{64}(\/report(\/uncertainty)?)?)$/.test(
         resource,
       );
   if (!allowed) return error(404, 'Research endpoint not found');
@@ -25,7 +30,12 @@ async function forward(request: NextRequest): Promise<Response> {
   if (contentType) headers.set('content-type', contentType);
 
   const reader = request.body?.getReader();
-  const limit = resource === 'datasets' ? maxUpload : 32 * 1024;
+  const limit =
+    resource === 'datasets/import-daily'
+      ? 24 * 1024 * 1024
+      : resource === 'datasets'
+        ? maxUpload
+        : 32 * 1024;
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (reader) {

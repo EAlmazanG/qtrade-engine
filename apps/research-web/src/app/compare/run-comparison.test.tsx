@@ -50,6 +50,8 @@ afterEach(() => {
 
 test('compares saved runs with their own currency and historical context', async () => {
   const request = jest.fn().mockImplementation(async (url: string) => {
+    if (url.includes('runs?'))
+      return { ok: true, json: async () => ({ items: [], next_cursor: null }) };
     const id = url.split('/').at(-2) ?? '';
     return { ok: true, json: async () => summary(id, id === right) };
   });
@@ -62,6 +64,11 @@ test('compares saved runs with their own currency and historical context', async
     });
     fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
     expect(await screen.findByText(/historical samples differ/i)).toBeVisible();
+    const help = screen.getByRole('button', { name: 'About Max drawdown' });
+    fireEvent.focus(help);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Lower is better');
+    fireEvent.keyDown(help, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
     expect(screen.getByText('12 EUR')).toBeVisible();
     expect(screen.getByText('12 USD')).toBeVisible();
     expect(screen.getByText('0.0035 USD/share · cap 100 bps')).toBeVisible();
@@ -70,7 +77,9 @@ test('compares saved runs with their own currency and historical context', async
       screen.getByRole('link', { name: `Open run ${left}` }),
     ).toHaveAttribute('href', `/?run=${left}`);
     expect(window.location.search).toBe(`?left=${left}&right=${right}`);
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(
+      request.mock.calls.filter(([url]) => String(url).endsWith('/summary')),
+    ).toHaveLength(2);
   } finally {
     global.fetch = originalFetch;
   }

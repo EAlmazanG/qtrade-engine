@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zipfile import ZipFile
 
@@ -17,7 +17,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from qtrade_adapters.equities import Feed, validate_symbols
-from qtrade_research.alpaca import collect_history
+from qtrade_adapters.kraken import INSTRUMENTS, closed_rest_history
+from qtrade_research.alpaca import collect_history, collect_series
 from qtrade_research.alpaca_evidence import Provider, write_snapshot
 from qtrade_research.market_credentials import (
     MAX_CREDENTIAL_BYTES,
@@ -44,6 +45,16 @@ class HistoryRequest(BaseModel):
     symbols: Annotated[list[str], Field(min_length=1, max_length=5)]
     provider: Provider = "alpaca"
     feed: Feed = "iex"
+
+
+class ResearchHistoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["kraken", "alpaca-iex", "alpaca-sip", "massive-sip"]
+    symbol: Annotated[str, Field(min_length=1, max_length=16)]
+    start: date | None = None
+    end: date | None = None
+    actions: dict[str, object] | None = None
+    confirmed_no_actions: bool = False
 
 
 @app.middleware("http")
@@ -155,3 +166,72 @@ def evidence(bundle: UUID) -> FileResponse:
     return FileResponse(
         path, filename=f"market-session-{bundle.hex}.zip", media_type="application/zip"
     )
+
+
+def research_history(
+    payload: ResearchHistoryRequest, alpaca: MarketCredentials | None, massive: str | None
+) -> tuple[bytes, str]:
+    if payload.source == "kraken":
+        market = INSTRUMENTS.get(payload.symbol)
+        if market is None:
+            raise ValueError("Choose a supported Kraken pair")
+        if payload.start is not None or payload.end is not None or payload.actions is not None:
+            raise ValueError("Kraken imports the available recent hourly window")
+        with httpx.Client(timeout=15, trust_env=False) as client:
+            response = client.get(
+                "https://api.kraken.com/0/public/OHLC",
+                params={"pair": market.symbol, "interval": "60"},
+            )
+        if not response.is_success:
+            raise ValueError(f"Kraken returned HTTP {response.status_code}")
+        closed_rest_history(response.content, payload.symbol)
+        return response.content, "application/json"
+
+    assert alpaca is not None
+    start, end = payload.start, payload.end
+    if start is None or end is None or not 0 <= (end - start).days < 31:
+        raise ValueError("Choose an inclusive date range of up to 31 calendar days")
+    actions = payload.actions
+    if actions is None and (start == end or payload.confirmed_no_actions):
+        actions = {
+            "source": "Operator verified no actions"
+            if start != end
+            else "Single session, flat at open",
+            "splits": [],
+            "dividends": [],
+        }
+    feed: Feed = "iex" if payload.source == "alpaca-iex" else "sip"
+    with httpx.Client(headers=alpaca.alpaca_headers(), timeout=12, trust_env=False) as client:
+        if payload.source == "massive-sip":
+            credentials = MarketCredentials(alpaca.alpaca_key, alpaca.alpaca_secret, massive)
+            with httpx.Client(
+                headers=credentials.massive_headers(), timeout=12, trust_env=False
+            ) as reference:
+                archive, _ = collect_series(
+                    client, start, end, payload.symbol, feed, actions, massive=reference
+                )
+        else:
+            archive, _ = collect_series(client, start, end, payload.symbol, feed, actions)
+    return archive, "application/zip"
+
+
+@app.post("/research-history")
+async def fetch_research_history(payload: ResearchHistoryRequest) -> Response:
+    alpaca, massive = alpaca_credentials, massive_key
+    if payload.source != "kraken" and alpaca is None:
+        raise HTTPException(409, "Connect Alpaca in Connections to access the market calendar")
+    if payload.source == "massive-sip" and massive is None:
+        raise HTTPException(409, "Connect Massive in Connections to download SIP history")
+    if not download_slot.acquire(blocking=False):
+        raise HTTPException(409, "A market history download is already running")
+    try:
+        archive, media_type = await run_in_threadpool(research_history, payload, alpaca, massive)
+        return Response(archive, media_type=media_type)
+    except httpx.RequestError:
+        raise HTTPException(502, "The market data provider is currently unreachable") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    except (ArithmeticError, OSError, duckdb.Error):
+        raise HTTPException(422, "Failed to prepare the market history") from None
+    finally:
+        download_slot.release()

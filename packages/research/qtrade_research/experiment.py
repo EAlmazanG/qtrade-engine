@@ -13,6 +13,8 @@ from qtrade_engine.equity_replay import EquitySession, replay_equity
 from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
+    EQUITY_DAILY_MODEL,
     EQUITY_FORMAT,
     EQUITY_MODEL_VERSION,
     EQUITY_SERIES_FORMAT,
@@ -40,6 +42,8 @@ PROTOCOL = "hourly-walk-forward-v1"
 MOVING_PROTOCOL = "hourly-moving-average-walk-forward-v1"
 EQUITY_PROTOCOL = "equity-minute-walk-forward-v1"
 EQUITY_MOVING_PROTOCOL = "equity-minute-moving-average-walk-forward-v1"
+DAILY_PROTOCOL = "equity-daily-walk-forward-v2"
+DAILY_MOVING_PROTOCOL = "equity-daily-moving-average-walk-forward-v2"
 AGGREGATE_SUFFIX = "-aggregate-v1"
 UNCERTAINTY_SUFFIX = "-aggregate-uncertainty-v1"
 
@@ -140,10 +144,19 @@ def identify(
     data_sha256: str, instrument: str, source_format: ResearchSourceFormat, spec: ExperimentSpec
 ) -> Identity:
     validate_cost_source(spec.parameters, source_format)
-    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
+    equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT)
     return Identity(
-        protocol_version(equity, isinstance(spec, MovingAverageExperimentSpec), spec.rules),
-        EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
+        protocol_version(
+            equity,
+            isinstance(spec, MovingAverageExperimentSpec),
+            spec.rules,
+            daily=source_format == EQUITY_DAILY_FORMAT,
+        ),
+        EQUITY_DAILY_MODEL
+        if source_format == EQUITY_DAILY_FORMAT
+        else EQUITY_MODEL_VERSION
+        if equity
+        else MODEL_VERSION,
         spec.parameters.strategy.version,
         spec.parameters.costs.version,
         BuyAndHold.version,
@@ -154,8 +167,12 @@ def identify(
     )
 
 
-def protocol_version(equity: bool, moving: bool, rules: Rules | None = None) -> str:
-    if equity:
+def protocol_version(
+    equity: bool, moving: bool, rules: Rules | None = None, *, daily: bool = False
+) -> str:
+    if daily:
+        protocol = DAILY_MOVING_PROTOCOL if moving else DAILY_PROTOCOL
+    elif equity:
         protocol = EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
     else:
         protocol = MOVING_PROTOCOL if moving else PROTOCOL
@@ -215,7 +232,11 @@ def run_experiment(
     checkpoint: Callable[[], None] | None = None,
 ) -> ExperimentReport:
     identity = identify(sha256(raw).hexdigest(), instrument, source_format, spec)
-    if source_format == EQUITY_FORMAT or source_format == EQUITY_SERIES_FORMAT:
+    if (
+        source_format == EQUITY_FORMAT
+        or source_format == EQUITY_SERIES_FORMAT
+        or source_format == EQUITY_DAILY_FORMAT
+    ):
         sessions = load_equity_history(raw, instrument, source_format)
         return run_equity_experiment(sessions, identity, checkpoint=checkpoint)
     dataset = load_hourly(raw, instrument, source_format)
@@ -244,7 +265,12 @@ def run_equity_experiment(
         raise ValueError("Equity experiments require a whole-share order quantity")
     candles = tuple(candle for session in sessions for candle in session.candles)
     return _run_walk_forward(
-        candles, identity, lambda window: equity_window(sessions, window), checkpoint
+        candles,
+        identity,
+        lambda window: equity_window(
+            sessions, window, daily=identity.source_format == EQUITY_DAILY_FORMAT
+        ),
+        checkpoint,
     )
 
 
@@ -354,9 +380,12 @@ def candle_window(candles: Sequence[Candle], window: Window) -> CandleWindow:
 class EquityWindow(CandleWindow):
     warmup_sessions: tuple[EquitySession, ...]
     scored_sessions: tuple[EquitySession, ...]
+    daily: bool = False
 
 
-def equity_window(sessions: Sequence[EquitySession], window: Window) -> EquityWindow:
+def equity_window(
+    sessions: Sequence[EquitySession], window: Window, *, daily: bool = False
+) -> EquityWindow:
     warmup: list[EquitySession] = []
     scored: list[EquitySession] = []
     start = 0
@@ -390,6 +419,7 @@ def equity_window(sessions: Sequence[EquitySession], window: Window) -> EquityWi
         ),
         tuple(warmup),
         tuple(scored),
+        daily,
     )
 
 
@@ -400,11 +430,18 @@ def score(
     scenario: CostScenario,
 ) -> Trial:
     equity = isinstance(window, EquityWindow)
+    daily = isinstance(window, EquityWindow) and window.daily
     threshold = candidate if isinstance(candidate, Decimal) else None
     trial_id = digest(
         {
-            "protocol": protocol_version(equity, isinstance(parameters.strategy, MovingAverage)),
-            "simulator": EQUITY_MODEL_VERSION if equity else MODEL_VERSION,
+            "protocol": protocol_version(
+                equity, isinstance(parameters.strategy, MovingAverage), daily=daily
+            ),
+            "simulator": EQUITY_DAILY_MODEL
+            if daily
+            else EQUITY_MODEL_VERSION
+            if equity
+            else MODEL_VERSION,
             "strategy_version": parameters.strategy.version
             if candidate is not None
             else BuyAndHold.version,

@@ -1,7 +1,7 @@
 from hashlib import sha256
 
 from qtrade_adapters.kraken import load_hourly
-from qtrade_research.backtest import EQUITY_FORMAT, EQUITY_SERIES_FORMAT
+from qtrade_research.backtest import EQUITY_DAILY_FORMAT, EQUITY_FORMAT, EQUITY_SERIES_FORMAT
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -28,6 +28,7 @@ def backfill(sessions: sessionmaker[Session]) -> int:
             if (
                 record.source_format == EQUITY_FORMAT
                 or record.source_format == EQUITY_SERIES_FORMAT
+                or record.source_format == EQUITY_DAILY_FORMAT
             ):
                 raise ValueError(f"Unexpected legacy equity payload for dataset {dataset_id}")
             dataset = load_hourly(raw, record.instrument, record.source_format)

@@ -43,16 +43,19 @@ class TradeHour:
 
 
 def load_hourly(raw: bytes, instrument: str, source_format: SourceFormat) -> Dataset:
+    hours = closed_hours(raw, instrument, source_format)
+    return Dataset(tuple(hour.candle for hour in hours), int(source_format == "kraken-ohlc-rest"))
+
+
+def closed_hours(raw: bytes, instrument: str, source_format: SourceFormat) -> tuple[TradeHour, ...]:
     if instrument not in PAIR_KEYS:
         raise ValueError(f"Unsupported Kraken instrument: {instrument}")
     if source_format == "kraken-ohlc-rest":
-        hours = _require_trades(read_rest_hours(raw, instrument)[:-1])
-        return Dataset(tuple(hour.candle for hour in hours), 1)
+        return _require_trades(read_rest_hours(raw, instrument)[:-1])
     if source_format != "kraken-ohlcvt":
         raise ValueError(f"Unsupported historical source format: {source_format}")
     rows: list[object] = list(csv.reader(raw.decode("utf-8-sig").splitlines(), strict=True))
-    hours = _require_trades(_parse_hours(rows, source_format))
-    return Dataset(tuple(hour.candle for hour in hours), 0)
+    return _require_trades(_parse_hours(rows, source_format))
 
 
 def _require_trades(hours: tuple[TradeHour, ...]) -> tuple[TradeHour, ...]:

@@ -26,9 +26,12 @@ export type Run = {
   error_code: string | null;
 };
 export type Equity = { closed_at: string; net_equity: string };
+type Signal = { side: 'buy' | 'sell'; available_at: string };
+type Rejection = { signal: Signal; rejected_at: string; reason: string };
 export type Fill = {
   filled_at: string;
-  signal: { side: 'buy' | 'sell'; available_at: string };
+  signal: Signal;
+  quantity_after?: string;
   price: string;
   reference_price: string;
   quantity: string;
@@ -38,7 +41,12 @@ export type Fill = {
 };
 export type Report = {
   run_id: string;
-  manifest: { instrument: string; currency: 'EUR' | 'USD' };
+  manifest: {
+    instrument: string;
+    currency: 'EUR' | 'USD';
+    strategy?: string;
+    settings?: string;
+  };
   result: {
     gross_pnl: string;
     net_pnl: string;
@@ -47,6 +55,8 @@ export type Report = {
     max_drawdown: string;
     equity_curve: Equity[];
     fills: Fill[];
+    rejections?: Rejection[];
+    pending_signal?: Signal | null;
   };
 };
 
@@ -88,6 +98,21 @@ function strategy(value: unknown): value is Strategy {
   );
 }
 
+function signal(value: unknown): value is Signal {
+  return (
+    record(value) &&
+    (value.side === 'buy' || value.side === 'sell') &&
+    typeof value.available_at === 'string'
+  );
+}
+function rejection(value: unknown): value is Rejection {
+  return (
+    record(value) &&
+    signal(value.signal) &&
+    strings(value, ['rejected_at', 'reason'])
+  );
+}
+
 function fill(value: unknown): value is Fill {
   return (
     record(value) &&
@@ -101,9 +126,9 @@ function fill(value: unknown): value is Fill {
     ]) &&
     (value.sell_assessments === undefined ||
       typeof value.sell_assessments === 'string') &&
-    record(value.signal) &&
-    (value.signal.side === 'buy' || value.signal.side === 'sell') &&
-    typeof value.signal.available_at === 'string'
+    (value.quantity_after === undefined ||
+      typeof value.quantity_after === 'string') &&
+    signal(value.signal)
   );
 }
 
@@ -130,13 +155,35 @@ export function report(value: unknown): Report {
     ]) &&
     Array.isArray(value.result.fills) &&
     value.result.fills.every(fill) &&
+    (value.result.pending_signal == null ||
+      signal(value.result.pending_signal)) &&
+    (value.result.rejections === undefined ||
+      (Array.isArray(value.result.rejections) &&
+        value.result.rejections.every(rejection))) &&
     Array.isArray(value.result.equity_curve) &&
     value.result.equity_curve.every(equity)
   ) {
+    const parameters = value.manifest.parameters;
+    const settings =
+      record(parameters) && record(parameters.strategy)
+        ? parameters.strategy
+        : undefined;
     return {
       run_id: value.run_id,
       manifest: {
         instrument: value.manifest.instrument,
+        strategy:
+          typeof value.manifest.strategy === 'string'
+            ? value.manifest.strategy
+            : undefined,
+        settings:
+          settings &&
+          typeof settings.fast_period === 'number' &&
+          typeof settings.slow_period === 'number'
+            ? settings.fast_period + ' / ' + settings.slow_period
+            : settings && typeof settings.threshold === 'string'
+              ? settings.threshold
+              : undefined,
         currency: value.manifest.currency ?? 'EUR',
       },
       result: {
@@ -146,6 +193,8 @@ export function report(value: unknown): Report {
         net_return: String(value.result.net_return),
         max_drawdown: String(value.result.max_drawdown),
         fills: value.result.fills,
+        rejections: value.result.rejections,
+        pending_signal: value.result.pending_signal,
         equity_curve: value.result.equity_curve,
       },
     };

@@ -10,7 +10,14 @@ from zipfile import ZipFile
 
 import duckdb
 import httpx
-from qtrade_adapters.alpaca import AlpacaError, capture_iex, get_session, get_sessions, history
+from qtrade_adapters.alpaca import (
+    AlpacaError,
+    capture_iex,
+    corporate_actions,
+    get_session,
+    get_sessions,
+    history,
+)
 from qtrade_adapters.equities import MARKET_ZONE, Feed, Session, validate_symbols
 from qtrade_adapters.massive import historical_sip
 
@@ -74,7 +81,14 @@ def _require_completed(session: Session, started: datetime) -> None:
 
 
 def collect_series(
-    client: httpx.Client, start: date, end: date, symbol: str, feed: Feed, actions: object
+    client: httpx.Client,
+    start: date,
+    end: date,
+    symbol: str,
+    feed: Feed,
+    actions: object,
+    *,
+    massive: httpx.Client | None = None,
 ) -> tuple[bytes, int]:
     symbols = validate_symbols([symbol])
     if not 0 <= (end - start).days < 31:
@@ -82,7 +96,17 @@ def collect_series(
     sessions = get_sessions(client, start, end)
     if not sessions:
         raise ValueError("No regular US equity sessions in the requested range")
-    _require_completed(sessions[-1], datetime.now(UTC))
+    now = datetime.now(UTC)
+    _require_completed(sessions[-1], now)
+    if massive is not None:
+        if feed != "sip":
+            raise ValueError("Massive supplies the historical SIP reference")
+        if len(sessions) > 5:
+            raise ValueError("Request up to five market sessions per Massive import")
+        if now.astimezone(MARKET_ZONE).date() <= sessions[-1].day:
+            raise ValueError("Massive history is available after midnight New York time")
+    if actions is None:
+        actions = corporate_actions(client, start, end, symbol)
     metadata = encode_json(
         {
             "schema_version": 1,
@@ -97,8 +121,22 @@ def collect_series(
         root = Path(temporary)
         for session in sessions:
             started = datetime.now(UTC)
-            bars = history(client, session, symbols, feed)
-            snapshot = Snapshot(session, feed, "history", symbols, bars, started, datetime.now(UTC))
+            if massive is None:
+                bars = history(client, session, symbols, feed)
+            else:
+                bars = historical_sip(massive, session, symbols)
+            if len(bars) != (session.closes_at - session.opens_at).total_seconds() // 60:
+                raise ValueError(f"Incomplete minute coverage for {session.day.isoformat()}")
+            snapshot = Snapshot(
+                session,
+                feed,
+                "history",
+                symbols,
+                bars,
+                started,
+                datetime.now(UTC),
+                provider="alpaca" if massive is None else "massive",
+            )
             folder = root / session.day.isoformat()
             write_snapshot(folder, snapshot)
             with ZipFile(folder.with_suffix(".zip"), "w") as archive:

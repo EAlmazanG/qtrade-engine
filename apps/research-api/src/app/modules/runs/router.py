@@ -2,18 +2,22 @@ import json
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
     ParameterValidationError,
     StrategyId,
     create_manifest,
     encode_json,
     identify_run,
+    load_equity_history,
     validate_parameters,
 )
 from qtrade_research.strategy_schema import strategy_catalog
@@ -23,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_session
 from app.modules.datasets.model import DatasetRecord
+from app.modules.datasets.storage import read_dataset, read_equity_bundle
 from app.modules.runs.model import RunRecord, RunStatus
 
 router = APIRouter(tags=["research runs"])
@@ -156,3 +161,88 @@ def get_summary(run_id: str, database: Database) -> dict[str, object]:
         "total_cost": result["total_cost"],
         "fill_count": len(result["fills"]),
     }
+
+
+@router.get("/runs/{run_id}/candles")
+def get_candles(
+    run_id: Identifier,
+    database: Database,
+    start: Annotated[int, Query(ge=0)],
+    stop: Annotated[int, Query(gt=0)],
+    adjusted: bool = False,
+) -> dict[str, object]:
+    run = _get_run(run_id, database)
+    if run.status != "completed":
+        raise _error(409, "report_unavailable", "This run has no completed report")
+    source = database.get_one(DatasetRecord, run.dataset_id)
+    if not start < stop <= source.candle_count:
+        raise _error(422, "invalid_range", "Select bars within the run")
+    splits: list[int] = []
+    ratios: dict[int, Decimal] = {}
+    try:
+        if source.sha256 != json.loads(run.manifest)["dataset_sha256"]:
+            raise ValueError("Dataset changed")
+        fmt = source.source_format
+        if fmt == EQUITY_FORMAT or fmt == EQUITY_SERIES_FORMAT or fmt == EQUITY_DAILY_FORMAT:
+            history = load_equity_history(
+                read_equity_bundle(database, source), source.instrument, fmt
+            )
+            offset = 0
+            for session in history:
+                if session.split and start <= offset < stop:
+                    splits.append(offset)
+                    ratios[offset] = Decimal(session.split.old_shares) / session.split.new_shares
+                offset += len(session.candles)
+            candles = tuple(bar for session in history for bar in session.candles)
+        else:
+            candles = read_dataset(database, source).candles
+        if len(candles) != source.candle_count:
+            raise ValueError("Bar count changed")
+    except (ValueError, DecimalException) as error:
+        raise _error(409, "invalid_snapshot", "Historical prices unavailable") from error
+
+    step = (stop - start + 359) // 360
+    rows = []
+    factor = Decimal(1)
+    for index in reversed(range(start, stop, step)):
+        group = candles[index : min(index + step, stop)]
+        if adjusted and ratios:
+            prices = []
+            for local in reversed(range(len(group))):
+                bar = group[local]
+                prices.append(
+                    (
+                        bar.opening * factor,
+                        bar.high * factor,
+                        bar.low * factor,
+                        bar.closing * factor,
+                    )
+                )
+                if index + local in ratios:
+                    factor *= ratios[index + local]
+            row = (
+                prices[-1][0],
+                max(item[1] for item in prices),
+                min(item[2] for item in prices),
+                prices[0][3],
+            )
+        else:
+            row = (
+                group[0].opening,
+                max(bar.high for bar in group),
+                min(bar.low for bar in group),
+                group[-1].closing,
+            )
+        rows.append(tuple(map(str, row)))
+    result: dict[str, object] = {
+        "start": start,
+        "stop": stop,
+        "step": step,
+        "items": rows[::-1],
+        "splits": splits,
+    }
+    if adjusted:
+        result["adjustments"] = [
+            {"index": index, "factor": str(ratio)} for index, ratio in ratios.items()
+        ]
+    return result
