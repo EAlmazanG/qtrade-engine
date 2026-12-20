@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import resource
+import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -64,6 +66,8 @@ def main() -> None:
         json.dumps(
             {
                 "bars": args.bars,
+                "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                * (1 if sys.platform == "darwin" else 1024),
                 "repeats": args.repeats,
                 "sha256": signatures.pop(),
                 "median_seconds": dict(

@@ -182,6 +182,84 @@ class ExperimentTest(TestCase):
             )
             self.assertEqual(paper["threshold"], Decimal(100))
 
+    def test_parallel_replay_preserves_order_identity_and_cancellation(self) -> None:
+        from unittest.mock import patch
+
+        from qtrade_research.experiment import ExperimentCancelledError
+        from qtrade_research.parallel import worker_count
+
+        spec = parse_experiment(json.loads(CONFIG.read_bytes()))
+        calls = []
+        args = (DATA.read_bytes(), "BTC/EUR", "kraken-ohlcvt", spec)
+        with patch("qtrade_research.parallel.os.cpu_count", return_value=4):
+            self.assertEqual(worker_count(0, spec, 4, 50), 1)
+            self.assertEqual(worker_count(4, spec, 2, 50000), 2)
+            large = replace(spec, windows=WindowPlan(150000, 1000, 0, 0))
+            self.assertEqual(worker_count(4, large, 8, 2000000), 1)
+            with self.assertRaises(ValueError):
+                run_experiment(*args, workers=5)
+            parallel = run_experiment(*args, workers=2, checkpoint=lambda: calls.append(1))
+            self.assertEqual(encode_json(parallel), encode_json(self.run_model()))
+            self.assertEqual(len(calls), parallel.replays)
+
+            def cancel() -> None:
+                raise ExperimentCancelledError
+
+            with self.assertRaises(ExperimentCancelledError):
+                run_experiment(*args, workers=2, checkpoint=cancel)
+
+    def test_equity_parallel_windows_match_sequential_with_warmup(self) -> None:
+        from unittest.mock import patch
+
+        from qtrade_adapters.kraken import load_hourly
+        from qtrade_engine.equity_replay import EquitySession
+        from qtrade_research.backtest import EQUITY_DAILY_FORMAT
+        from qtrade_research.experiment import identify, run_equity_experiment
+
+        spec = parse_experiment(json.loads(CONFIG.read_bytes()))
+        spec = replace(spec, windows=WindowPlan(10, 6, 1, 1))
+        bars = load_hourly(DATA.read_bytes(), "BTC/EUR", "kraken-ohlcvt").candles
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        sessions = []
+        for index, bar in enumerate(bars):
+            opened = start + timedelta(days=index)
+            candle = replace(bar, opened_at=opened, closed_at=opened + timedelta(hours=6))
+            sessions.append(EquitySession(opened.date(), (candle,)))
+        identity = identify("a" * 64, "AAPL", EQUITY_DAILY_FORMAT, spec)
+        expected = run_equity_experiment(tuple(sessions), identity)
+        with patch("qtrade_research.parallel.os.cpu_count", return_value=2):
+            actual = run_equity_experiment(tuple(sessions), identity, workers=2)
+        self.assertEqual(encode_json(expected), encode_json(actual))
+        self.assertTrue(any(fold.validation for fold in actual.folds))
+
+    def test_adjusted_diagnostic_accounts_for_searches_and_outlier_dependence(self) -> None:
+        report = json.loads(encode_json(self.run_model()))
+        original = report["folds"][0]
+        width = report["identity"]["specification"]["windows"]["test_bars"]
+        report["folds"] = []
+        for i in range(16):
+            fold = json.loads(json.dumps(original))
+            fold["window"]["validation"].update(start=i * width, stop=(i + 1) * width)
+            pair = fold["validation"][0]
+            pair["benchmark"]["metrics"]["net_return"] = "0"
+            pair["strategy"]["metrics"]["net_return"] = "0.01" if i % 2 else "0.02"
+            report["folds"].append(fold)
+        result = diagnose_folds(report, "base")
+        self.assertEqual(result["family_size"], 2)
+        self.assertTrue(result["selection"]["robust"])
+        many = diagnose_folds(report, "base", searches=5000)
+        self.assertEqual(many["selection"]["adjusted_p_value"], 1)
+        self.assertFalse(many["selection"]["robust"])
+        for fold in report["folds"]:
+            fold["validation"][0]["strategy"]["metrics"]["net_return"] = "-0.001"
+        self.assertIsNone(diagnose_folds(report, "base")["selection"])
+        report["folds"][0]["validation"][0]["strategy"]["metrics"]["net_return"] = "0.5"
+        outlier = diagnose_folds(report, "base")
+        self.assertLess(outlier["selection"]["mean_without_best_fold"], 0)
+        self.assertFalse(outlier["selection"]["robust"])
+        with self.assertRaises(ValueError):
+            diagnose_folds(report, "base", searches=0)
+
     def test_paired_diagnostic_refuses_small_and_incomplete_fold_samples(self) -> None:
         report = json.loads(encode_json(asdict(self.run_model())))
         small = diagnose_folds(report, "base")
@@ -266,6 +344,10 @@ class ExperimentTest(TestCase):
             )
         )
         self.assertEqual(grid_excess_test(mixed), joint)
+        different = grid_excess_test([[row[0], row[1] - Decimal("0.1")] for row in mixed])
+        for test in different["tests"]:
+            self.assertEqual(test["adjusted_p_values"][0], test["p_value"])
+            self.assertEqual(test["adjusted_p_values"][1], 1)
 
     def test_fixed_grid_compares_all_settings_on_the_original_validation_windows(self) -> None:
         raw = DATA.read_bytes()

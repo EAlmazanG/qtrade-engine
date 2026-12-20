@@ -74,6 +74,7 @@ def run_prepared_batch(
     spec: ExperimentSpec,
     budget: Budget,
     *,
+    workers: int = 1,
     segment_notional: Decimal | None = None,
     minimum_retained_coverage: Decimal | None = None,
 ) -> dict[str, object]:
@@ -140,7 +141,7 @@ def run_prepared_batch(
             if planned_replays > budget.max_replays or planned_bar_work > budget.max_bar_work:
                 raise ValueError("Prepared batch exceeds the aggregate replay or bar budget")
 
-            results = []
+            reports = []
             for segment in planned:
                 assert segment.member is not None
                 member = _read(archive, segment.member)
@@ -168,14 +169,15 @@ def run_prepared_batch(
                         spec, parameters=replace(spec.parameters, order_quantity=quantity)
                     )
                 experiment = identify(member_digest, instrument, "kraken-ohlcvt", sized)
-                results.append((segment, dataset, experiment))
-            reports = [
-                {
-                    **asdict(segment),
-                    "report": asdict(run_normalized_experiment(dataset, experiment)),
-                }
-                for segment, dataset, experiment in results
-            ]
+                reports.append(
+                    {
+                        **asdict(segment),
+                        "report": asdict(
+                            run_normalized_experiment(dataset, experiment, workers=workers)
+                        ),
+                    }
+                )
+                del dataset, member
     except (BadZipFile, KeyError, NotImplementedError, OverflowError, TypeError) as error:
         raise ValueError("Invalid prepared Kraken development archive") from error
     return {

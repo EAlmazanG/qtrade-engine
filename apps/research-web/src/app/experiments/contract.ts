@@ -58,7 +58,14 @@ export type ExperimentReport = {
   multipliers?: Record<string, string>;
 };
 
+type SelectionDiagnostic = {
+  adjusted_p_value: string;
+  mean_without_best_fold: string;
+  robust: boolean;
+};
 export type FoldDiagnostic = {
+  selection?: SelectionDiagnostic | null;
+  family_size?: number;
   experiment_id: string;
   scenario: string;
   fold_count: number;
@@ -262,6 +269,18 @@ function interval(
   );
 }
 
+function selection(value: unknown): value is SelectionDiagnostic {
+  return (
+    record(value) &&
+    value.method === 'paired-centered-block-bonferroni-v1' &&
+    decimal(value.adjusted_p_value) &&
+    Number(value.adjusted_p_value) >= 0 &&
+    Number(value.adjusted_p_value) <= 1 &&
+    decimal(value.mean_without_best_fold) &&
+    typeof value.robust === 'boolean'
+  );
+}
+
 export function readFoldDiagnostic(
   value: unknown,
   experimentId: string,
@@ -273,6 +292,11 @@ export function readFoldDiagnostic(
     value.method === 'paired-moving-block-bootstrap-v1' &&
     value.experiment_id === experimentId &&
     value.scenario === scenario &&
+    (value.selection == null || selection(value.selection)) &&
+    (value.family_size === undefined ||
+      (typeof value.family_size === 'number' &&
+        Number.isSafeInteger(value.family_size) &&
+        value.family_size >= 1)) &&
     typeof value.fold_count === 'number' &&
     typeof value.paired_fold_count === 'number' &&
     (value.mean_net_excess_return === null ||
@@ -288,6 +312,8 @@ export function readFoldDiagnostic(
       scenario,
       fold_count: value.fold_count,
       paired_fold_count: value.paired_fold_count,
+      selection: value.selection,
+      family_size: value.family_size,
       mean_net_excess_return: value.mean_net_excess_return,
       interval_unavailable_reason: value.interval_unavailable_reason,
       intervals: value.intervals,

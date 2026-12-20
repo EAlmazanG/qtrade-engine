@@ -9,7 +9,7 @@ Side = Literal["buy", "sell"]
 BASIS_POINTS = Decimal(10_000)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Candle:
     opened_at: datetime
     closed_at: datetime
@@ -128,7 +128,7 @@ class AssessedShareCosts(ShareExecutionCosts):
         return fee
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Signal:
     side: Side
     available_at: datetime
@@ -146,14 +146,14 @@ class Fill:
     quantity_after: Decimal
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Rejection:
     signal: Signal
     rejected_at: datetime
     reason: Literal["insufficient_cash"] = "insufficient_cash"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EquityPoint:
     closed_at: datetime
     net_equity: Decimal

@@ -230,6 +230,8 @@ def run_experiment(
     spec: ExperimentSpec,
     *,
     checkpoint: Callable[[], None] | None = None,
+    workers: int = 1,
+    poll: Callable[[], None] | None = None,
 ) -> ExperimentReport:
     identity = identify(sha256(raw).hexdigest(), instrument, source_format, spec)
     if (
@@ -238,9 +240,13 @@ def run_experiment(
         or source_format == EQUITY_DAILY_FORMAT
     ):
         sessions = load_equity_history(raw, instrument, source_format)
-        return run_equity_experiment(sessions, identity, checkpoint=checkpoint)
+        return run_equity_experiment(
+            sessions, identity, checkpoint=checkpoint, workers=workers, poll=poll
+        )
     dataset = load_hourly(raw, instrument, source_format)
-    return run_normalized_experiment(dataset, identity, checkpoint=checkpoint)
+    return run_normalized_experiment(
+        dataset, identity, checkpoint=checkpoint, workers=workers, poll=poll
+    )
 
 
 def run_normalized_experiment(
@@ -248,9 +254,16 @@ def run_normalized_experiment(
     identity: Identity,
     *,
     checkpoint: Callable[[], None] | None = None,
+    workers: int = 1,
+    poll: Callable[[], None] | None = None,
 ) -> ExperimentReport:
     return _run_walk_forward(
-        dataset.candles, identity, lambda window: candle_window(dataset.candles, window), checkpoint
+        dataset.candles,
+        identity,
+        lambda window: candle_window(dataset.candles, window),
+        checkpoint,
+        workers,
+        poll,
     )
 
 
@@ -259,6 +272,8 @@ def run_equity_experiment(
     identity: Identity,
     *,
     checkpoint: Callable[[], None] | None = None,
+    workers: int = 1,
+    poll: Callable[[], None] | None = None,
 ) -> ExperimentReport:
     quantity = identity.specification.parameters.order_quantity
     if quantity != quantity.to_integral_value():
@@ -271,6 +286,8 @@ def run_equity_experiment(
             sessions, window, daily=identity.source_format == EQUITY_DAILY_FORMAT
         ),
         checkpoint,
+        workers,
+        poll,
     )
 
 
@@ -279,11 +296,19 @@ def _run_walk_forward(
     identity: Identity,
     read_window: Callable[[Window], CandleWindow],
     checkpoint: Callable[[], None] | None,
+    workers: int,
+    poll: Callable[[], None] | None,
 ) -> ExperimentReport:
+    from qtrade_research.parallel import parallel_folds, worker_count
+
     spec = identity.specification
     folds, planned, work = check_budget(len(candles), spec)
     with localcontext(Context(prec=34)):
-        reports = tuple(_fold(candles, fold, spec, read_window, checkpoint) for fold in folds)
+        count = worker_count(workers, spec, len(folds), work)
+        if count > 1:
+            reports = parallel_folds(folds, spec, read_window, count, checkpoint, poll)
+        else:
+            reports = tuple(_fold(candles, fold, spec, read_window, checkpoint) for fold in folds)
         strategy, benchmark, proposal = _aggregate(reports, spec)
     report = ExperimentReport(
         1,
@@ -313,7 +338,26 @@ def _fold(
     read_window: Callable[[Window], CandleWindow],
     checkpoint: Callable[[], None] | None,
 ) -> FoldReport:
-    training = read_window(fold.training)
+    return _score_fold(
+        fold,
+        spec,
+        read_window(fold.training),
+        lambda: read_window(fold.validation),
+        candles[fold.validation.start].opened_at,
+        candles[fold.validation.stop - 1].closed_at,
+        checkpoint,
+    )
+
+
+def _score_fold(
+    fold: Fold,
+    spec: ExperimentSpec,
+    training: CandleWindow,
+    read_validation: Callable[[], CandleWindow],
+    opened: datetime,
+    closed: datetime,
+    checkpoint: Callable[[], None] | None,
+) -> FoldReport:
     trials = []
     base = CostScenario("base", Decimal(1))
     for candidate in spec.candidates:
@@ -333,15 +377,15 @@ def _fold(
         key=_rank,
     )
     bounds = (
-        candles[fold.training.start].opened_at,
-        candles[fold.training.stop - 1].closed_at,
-        candles[fold.validation.start].opened_at,
-        candles[fold.validation.stop - 1].closed_at,
+        training.scored[0].opened_at,
+        training.scored[-1].closed_at,
+        opened,
+        closed,
     )
     selected = _candidate(ranking[0]) if ranking else None
     comparisons = []
     if selected is not None:
-        validation = read_window(fold.validation)
+        validation = read_validation()
         for scenario in (base, *spec.stress):
             trial = score(validation, spec.parameters, selected, scenario)
             if checkpoint is not None:
@@ -364,15 +408,27 @@ class CandleWindow:
     fingerprint: str
 
 
+def _window_digest(
+    scored: Sequence[object], warmup: Sequence[object], *, sessions: bool = False
+) -> str:
+    # Preserve sorted compact JSON without materializing both arrays as a single string.
+    checksum = sha256()
+    suffix = "_sessions" if sessions else ""
+    for prefix, values in (('{"scored', scored), (',"warmup', warmup)):
+        checksum.update((prefix + suffix + '":[').encode())
+        for offset in range(0, len(values), 2048):
+            if offset:
+                checksum.update(b",")
+            checksum.update(encode_json(values[offset : offset + 2048])[1:-1].encode())
+        checksum.update(b"]")
+    checksum.update(b"}")
+    return checksum.hexdigest()
+
+
 def candle_window(candles: Sequence[Candle], window: Window) -> CandleWindow:
     warmup = candles[window.warmup_start : window.start]
     scored = candles[window.start : window.stop]
-    fingerprint = digest(
-        {
-            "warmup": warmup,
-            "scored": scored,
-        }
-    )
+    fingerprint = _window_digest(scored, warmup)
     return CandleWindow(warmup, scored, fingerprint)
 
 
@@ -414,12 +470,7 @@ def equity_window(
     return EquityWindow(
         tuple(candle for session in warmup for candle in session.candles),
         tuple(candle for session in scored for candle in session.candles),
-        digest(
-            {
-                "warmup_sessions": warmup,
-                "scored_sessions": scored,
-            }
-        ),
+        _window_digest(scored, warmup, sessions=True),
         tuple(warmup),
         tuple(scored),
         daily,

@@ -142,11 +142,14 @@ def get_experiment_report(experiment_id: Identifier, database: Database) -> Resp
 
 @router.get("/{experiment_id}/report/uncertainty")
 def get_experiment_uncertainty(
-    experiment_id: Identifier, database: Database, scenario: str = "base"
+    experiment_id: Identifier,
+    database: Database,
+    scenario: str = "base",
+    searches: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
 ) -> Response:
     report = _report(experiment_id, database)
     try:
-        diagnostic = diagnose_folds(json.loads(report), scenario)
+        diagnostic = diagnose_folds(json.loads(report), scenario, searches=searches)
     except (ValueError, DecimalException) as error:
         raise _error(422, "invalid_experiment_diagnostic", str(error)) from error
     return Response(content=encode_json(diagnostic), media_type="application/json")

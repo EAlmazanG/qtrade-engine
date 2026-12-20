@@ -30,6 +30,7 @@ services:
     restart: on-failure
     network_mode: none
     environment:
+      QTRADE_RESEARCH_WORKERS: ${QTRADE_RESEARCH_WORKERS:-0}
       DATABASE_URL: sqlite:////data/research.sqlite3
     volumes:
       - research-data:/data

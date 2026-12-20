@@ -112,17 +112,22 @@ def _read_candles(
     path: Path, reader: duckdb.DuckDBPyConnection | None = None
 ) -> tuple[Candle, ...]:
     with open_market_reader() if reader is None else nullcontext(reader) as query:
-        rows = query.execute(
+        cursor = query.execute(
             """
             SELECT opened_at, closed_at, open, high, low, close, volume
             FROM read_parquet(?) ORDER BY opened_at
             """,
             [str(path)],
-        ).fetchall()
-    return tuple(
-        Candle(opened.replace(tzinfo=UTC), closed.replace(tzinfo=UTC), *map(Decimal, prices))
-        for opened, closed, *prices in rows
-    )
+        )
+        candles: list[Candle] = []
+        while rows := cursor.fetchmany(8192):
+            candles.extend(
+                Candle(
+                    opened.replace(tzinfo=UTC), closed.replace(tzinfo=UTC), *map(Decimal, prices)
+                )
+                for opened, closed, *prices in rows
+            )
+    return tuple(candles)
 
 
 def venue_instrument_id(instrument: str) -> str:

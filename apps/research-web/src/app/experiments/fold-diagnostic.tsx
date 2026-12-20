@@ -1,6 +1,7 @@
 'use client';
 
 import { useLocale } from '../locale';
+import { Hint } from '../parameter';
 import { Metric } from '../metric';
 import { useEffect, useRef, useState } from 'react';
 
@@ -21,6 +22,11 @@ export function FoldUncertainty({
 }) {
   const { t } = useLocale();
   const [scenario, setScenario] = useState('base');
+  const [searches, setSearches] = useState('1');
+  const valid =
+    Number.isInteger(Number(searches)) &&
+    Number(searches) >= 1 &&
+    Number(searches) <= 1000000;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [diagnostic, setDiagnostic] = useState<FoldDiagnostic>();
@@ -36,6 +42,7 @@ export function FoldUncertainty({
     setError('');
     try {
       const query = new URLSearchParams({ scenario });
+      if (Number(searches) > 1) query.set('searches', String(Number(searches)));
       const response = await request(
         'experiments/' + experimentId + '/report/uncertainty?' + query,
         { signal: controller.signal },
@@ -81,7 +88,34 @@ export function FoldUncertainty({
             ))}
           </select>
         </label>
-        <button type="button" disabled={busy} onClick={() => void estimate()}>
+        <div>
+          <label>
+            {t('Studies compared')}{' '}
+            <input
+              style={{ width: '8ch' }}
+              type="number"
+              min={1}
+              max={1000000}
+              step={1}
+              value={searches}
+              disabled={busy}
+              onChange={(event) => {
+                setSearches(event.target.value);
+                setDiagnostic(undefined);
+                setError('');
+              }}
+            />
+          </label>
+          <Hint
+            label="Studies compared"
+            text="Include discarded studies on the same data. The correction also counts each cost scenario."
+          />
+        </div>
+        <button
+          type="button"
+          disabled={busy || !valid}
+          onClick={() => void estimate()}
+        >
           {t('Estimate uncertainty')}{' '}
         </button>
       </div>
@@ -118,6 +152,35 @@ export function FoldUncertainty({
         <p>
           {t('At least 12 paired validation folds are needed for an interval.')}
         </p>
+      )}
+      {diagnostic?.selection && (
+        <div className="selection-check">
+          <strong>
+            {t(
+              diagnostic.selection.robust
+                ? 'Sensitivity checks passed'
+                : 'Sensitivity checks failed',
+            )}
+          </strong>
+          <span>
+            {t('Adjusted p-value')} ·{' '}
+            {Number(diagnostic.selection.adjusted_p_value).toPrecision(3)}{' '}
+            <small>
+              ({diagnostic.family_size} {t('comparisons')})
+            </small>
+          </span>
+          <span>
+            {t('Mean without the best window')} ·{' '}
+            {display(diagnostic.selection.mean_without_best_fold)}
+          </span>
+          <Hint
+            label="Sensitivity checks"
+            text="Requires adjusted p ≤ 0.05, two positive lower bounds and positive mean excess without the best window. Independent testing is still required."
+          />
+        </div>
+      )}
+      {diagnostic?.selection === null && diagnostic.intervals.length > 0 && (
+        <p>{t('Identical excess returns prevent a variability check.')}</p>
       )}
       {!!diagnostic?.intervals.length && (
         <div className="table-scroll">
