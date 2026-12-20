@@ -1,0 +1,266 @@
+"""Development-only matched event studies on a single instrument."""
+
+from collections import defaultdict, deque
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from hashlib import sha256
+from math import exp, lgamma, log
+from statistics import median
+
+from qtrade_engine.backtest import Candle
+from qtrade_engine.scanner import EVENTS, PatternScanner
+
+from qtrade_research.backtest import encode_json
+
+
+@dataclass(frozen=True, slots=True)
+class Sample:
+    bar: Candle
+    slot: int | None = None
+    session_open: bool = False
+    reset: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    names: frozenset[str]
+    context: tuple[int | None, str]
+    segment: int
+
+
+def detect(
+    samples: Sequence[Sample], minute: bool, poll: Callable[[], None] | None = None
+) -> list[Event]:
+    scanner = PatternScanner()
+    events = []
+    segment = 0
+    regime = "unknown"
+    for i, x in enumerate(samples):
+        if poll and i % 4096 == 0:
+            poll()
+        if i and samples[i - 1].bar.closed_at > x.bar.opened_at:
+            raise ValueError("Overlapping samples")
+        if x.reset:
+            segment += 1
+            scanner = PatternScanner()
+            regime = "unknown"
+        obs = scanner.update(
+            x.bar, slot=x.slot, session_open=x.session_open, session_minutes=minute
+        )
+        events.append(Event(obs.events, (x.slot, regime), segment))
+        regime = obs.regime
+    return events
+
+
+def sign_probability(wins: int, total: int) -> float:
+    """Two-sided exact sign test on non-tied block means."""
+    k = min(wins, total - wins)
+    mass = exp(lgamma(total + 1) - lgamma(k + 1) - lgamma(total - k + 1) - total * log(2))
+    tail = mass
+    while k and mass > tail * 1e-16:
+        mass *= k / (total - k + 1)
+        tail += mass
+        k -= 1
+    return min(1.0, 2 * tail)
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    pattern: str
+    horizon: int
+    occurrences: int
+    censored: int
+    pairs: int
+    blocks: int
+    positive_blocks: int
+    mean_net_bps: float | None
+    median_net_bps: float | None
+    hit_rate: float | None
+    control_bps: float | None
+    excess_bps: float | None
+    favorable_bps: float | None
+    adverse_bps: float | None
+    p_value: float | None
+    adjusted_p: float | None
+    status: str
+    examples: list[dict[str, object]]
+
+
+class Comparison:
+    def __init__(self) -> None:
+        self.count = self.censored = 0
+        self.last_exit = -1
+        self.returns: list[float] = []
+        self.controls = self.favorable = self.adverse = 0.0
+        self.differences: dict[int, float] = defaultdict(float)
+        self.examples: list[dict[str, object]] = []
+
+    def add(self, data: Sequence[Sample], i: int, j: int, h: int, cost: float, block: int) -> None:
+        entry = data[i + 1].bar.opening
+        exit_price = data[i + 1 + h].bar.opening
+        net = float((exit_price - entry) * 10000 / entry) - cost
+        control_entry = data[j + 1].bar.opening
+        control = (
+            float((data[j + 1 + h].bar.opening - control_entry) * 10000 / control_entry) - cost
+        )
+        held = data[i + 1 : i + 1 + h]
+        self.favorable += float((max(x.bar.high for x in held) - entry) * 10000 / entry)
+        self.adverse += float((min(x.bar.low for x in held) - entry) * 10000 / entry)
+        self.controls += control
+        self.returns.append(net)
+        self.differences[block] += net - control
+        self.last_exit = i + 1 + h
+        if len(self.examples) < 5:
+            self.examples.append(
+                {
+                    "signal": data[i].bar.closed_at.isoformat(),
+                    "control": data[j].bar.closed_at.isoformat(),
+                    "entry": data[i + 1].bar.opened_at.isoformat(),
+                    "exit": data[i + 1 + h].bar.opened_at.isoformat(),
+                    "net_bps": net,
+                }
+            )
+
+    def result(self, name: str, h: int, family: int) -> Result:
+        n = len(self.returns)
+        wins = sum(x > 0 for x in self.differences.values())
+        blocks = sum(x != 0 for x in self.differences.values())
+        p = sign_probability(wins, blocks) if blocks >= 12 and n >= 30 else None
+        adjusted = min(1.0, p * family) if p is not None else None
+        mean = sum(self.returns) / n if n else None
+        excess = sum(self.differences.values()) / n if n else None
+        status = "insufficient"
+        if adjusted is not None and excess is not None:
+            status = "inconclusive"
+            if adjusted <= 0.05 and (2 * wins - blocks) * excess > 0:
+                status = "positive" if excess > 0 else "negative"
+        return Result(
+            name,
+            h,
+            self.count,
+            self.censored,
+            n,
+            blocks,
+            wins,
+            mean,
+            median(self.returns) if n else None,
+            sum(x > 0 for x in self.returns) / n if n else None,
+            self.controls / n if n else None,
+            excess,
+            self.favorable / n if n else None,
+            self.adverse / n if n else None,
+            p,
+            adjusted,
+            status,
+            self.examples,
+        )
+
+
+def compare(
+    data: Sequence[Sample],
+    events: Sequence[Event],
+    horizon: int,
+    cost: float,
+    block_size: int,
+    family: int,
+    poll: Callable[[], None] | None = None,
+    embargo: int = 140,
+) -> list[Result]:
+    stats = {name: Comparison() for name in EVENTS}
+    candidates: dict[tuple[int | None, str], deque[int]] = defaultdict(deque)
+    for i, event in enumerate(events):
+        if poll and i % 16384 == 0:
+            poll()
+        if i % block_size == 0:
+            candidates.clear()
+        eligible = i - horizon - embargo - 2
+        if eligible >= 0 and eligible // block_size == i // block_size:
+            candidates[events[eligible].context].append(eligible)
+        if event.context[1] == "unknown":
+            continue
+        queue = candidates[event.context]
+        for name in sorted(event.names):
+            row = stats[name]
+            row.count += 1
+            end = i + 1 + horizon
+            if (
+                end >= len(data)
+                or events[end].segment != event.segment
+                or end // block_size != i // block_size
+            ):
+                row.censored += 1
+                continue
+            for j in reversed(queue):
+                if j <= row.last_exit or events[j].segment != event.segment:
+                    break
+                if name not in events[j].names:
+                    row.add(data, i, j, horizon, cost, i // block_size)
+                    break
+    return [s.result(name, horizon, family) for name, s in stats.items()]
+
+
+def study(
+    samples: Sequence[Sample],
+    instrument: str,
+    source: str,
+    digest: str,
+    *,
+    horizons: tuple[int, ...] = (1, 5, 10, 20),
+    cost_bps: Decimal,
+    studies: int = 1,
+    block_size: int = 1000,
+    poll: Callable[[], None] | None = None,
+) -> dict[str, object]:
+    if not samples or not horizons or len(set(horizons)) != len(horizons) or len(horizons) > 10:
+        raise ValueError("Select data and one to ten unique horizons")
+    if (
+        type(studies) is not int
+        or not 1 <= studies <= 1000000
+        or not cost_bps.is_finite()
+        or not 0 <= cost_bps < 10000
+        or type(block_size) is not int
+        or not 10 <= block_size <= 50000
+        or any(
+            type(h) is not int or not 1 <= h <= 250 or 2 * h + 143 >= block_size for h in horizons
+        )
+    ):
+        raise ValueError("Invalid study settings")
+    config = {
+        "version": 1,
+        "instrument": instrument,
+        "source": source,
+        "sha256": digest,
+        "bars": len(samples),
+        "first": samples[0].bar.opened_at.isoformat(),
+        "last": samples[-1].bar.closed_at.isoformat(),
+        "cost_bps": str(cost_bps),
+        "horizons": horizons,
+        "studies": studies,
+        "block_size": block_size,
+        "embargo_bars": 140,
+        "method": "paired-block-sign-embargo-v1",
+    }
+    family = len(EVENTS) * len(horizons) * studies
+    events = detect(samples, source in ("us-equity-session", "us-equity-series"), poll)
+    results = [
+        row
+        for h in horizons
+        for row in compare(samples, events, h, float(cost_bps), block_size, family, poll)
+    ]
+    results.sort(
+        key=lambda x: (
+            x.adjusted_p is None,
+            x.adjusted_p,
+            x.p_value,
+            -x.pairs,
+            x.pattern,
+            x.horizon,
+        )
+    )
+    return {
+        "id": sha256(encode_json(config).encode()).hexdigest(),
+        "config": config,
+        "family_size": family,
+        "results": results,
+    }

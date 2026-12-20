@@ -888,3 +888,52 @@ async def test_daily_equity_report_matches_cli(environment: Environment, tmp_pat
         ]
     )
     assert report.content == cli.rstrip(b"\n")
+
+
+@pytest.mark.asyncio
+async def test_pattern_job_isolated_cancel_retry_and_report(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    data = await submission(api)
+    path = "/api/v1/patterns"
+    payload = {"dataset_id": data["dataset_id"], "cost_bps": "8", "studies": 2}
+    assert (await api.post(path, json={**payload, "studies": 0})).status_code == 422
+    created = (await api.post(path, json=payload)).json()
+    url = path + "/" + created["id"]
+    assert (await api.post(url + "/cancel")).json()["status"] == "cancelled"
+    assert not process_pattern(sessions)
+    assert (await api.post(path, json=payload)).json()["status"] == "queued"
+    assert process_pattern(sessions)
+    assert (await api.get(url)).json()["status"] == "completed"
+    report = (await api.get(url + "/report")).json()
+    assert report["family_size"] == 632
+    assert len(report["results"]) == 316
+    assert all(row["status"] == "insufficient" for row in report["results"])
+    assert (await api.post(path, json=payload)).json()["status"] == "completed"
+    assert len((await api.get(path)).json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_pattern_report_from_equity_snapshot(
+    environment: Environment, tmp_path: Path
+) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    bundle, _ = _session_zip(tmp_path, date(2026, 11, 27), 210, 100, 90)
+    loaded = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "AAPL", "source_format": "us-equity-session"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=bundle.read_bytes(),
+    )
+    job = await api.post(
+        "/api/v1/patterns", json={"dataset_id": loaded.json()["id"], "cost_bps": "10"}
+    )
+    assert process_pattern(sessions)
+    report = (await api.get("/api/v1/patterns/" + job.json()["id"] + "/report")).json()
+    assert report["config"]["instrument"] == "AAPL"
+    assert report["config"]["bars"] == 210
+    assert report["config"]["embargo_bars"] == 140
+    assert all(row["pairs"] == 0 for row in report["results"])

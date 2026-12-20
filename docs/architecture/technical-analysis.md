@@ -42,3 +42,5 @@ Fixed UTC durations must be multiples of the base. Buckets start at the Unix epo
 ## Research extensions
 
 See the [technical pattern research plan](../product/technical-research.md) for proposed detectors, interpretation, study controls and acceptance tests.
+
+The [pattern laboratory](../runbooks/pattern-lab.md) combines the detectors in PatternScanner and exposes matched event studies.
