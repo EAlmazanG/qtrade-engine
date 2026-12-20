@@ -1,10 +1,18 @@
 from decimal import Context, Decimal, localcontext
 
-from qtrade_research.block_bootstrap import DRAWS, MINIMUM_FOLDS, SEED, paired_intervals
+from qtrade_research.block_bootstrap import (
+    DRAWS,
+    MINIMUM_FOLDS,
+    SEED,
+    excess_p_value,
+    paired_intervals,
+)
 from qtrade_research.experiment import digest
 
 
-def diagnose_folds(report: object, scenario: str) -> dict[str, object]:
+def diagnose_folds(report: object, scenario: str, *, searches: int = 1) -> dict[str, object]:
+    if type(searches) is not int or not 1 <= searches <= 1000000:
+        raise ValueError("Choose between 1 and 1000000 development searches")
     data = _object(report)
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ValueError("Expected an experiment report with schema version 1")
@@ -51,7 +59,26 @@ def diagnose_folds(report: object, scenario: str) -> dict[str, object]:
             reason = "insufficient_folds"
         else:
             reason = None
+        intervals = paired_intervals(differences) if reason is None else []
+        family_size = searches * (len(stress) + 1)
+        selection = None
+        if intervals and len(set(differences)) > 1:
+            raw = excess_p_value(differences)
+            adjusted = min(Decimal(1), raw * family_size)
+            without_best = (sum(differences) - max(differences)) / (len(differences) - 1)
+            selection = {
+                "method": "paired-centered-block-bonferroni-v1",
+                "p_value": raw,
+                "adjusted_p_value": adjusted,
+                "mean_without_best_fold": without_best,
+                "robust": adjusted <= Decimal("0.05")
+                and without_best > 0
+                and all(row["lower_95"] > 0 for row in intervals),
+            }
         return {
+            "searches": searches,
+            "family_size": family_size,
+            "selection": selection,
             "schema_version": 1,
             "method": "paired-moving-block-bootstrap-v1",
             "experiment_id": data["experiment_id"],
@@ -64,7 +91,7 @@ def diagnose_folds(report: object, scenario: str) -> dict[str, object]:
             "interval_unavailable_reason": reason,
             "resamples": DRAWS,
             "seed": SEED,
-            "intervals": paired_intervals(differences) if reason is None else [],
+            "intervals": intervals,
         }
 
 

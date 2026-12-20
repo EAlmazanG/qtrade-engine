@@ -2,7 +2,6 @@ import csv
 import json
 import sqlite3
 import sys
-from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal, DecimalException
 from pathlib import Path
@@ -41,6 +40,14 @@ def main() -> int:
     sensitivity.add_argument(
         "--window-notional", help="Quote currency amount per validation window"
     )
+    for command in (batch, prepared):
+        command.add_argument(
+            "--workers",
+            type=int,
+            choices=range(5),
+            default=0,
+            help="Process cap, 0 for automatic scheduling",
+        )
     for command in (batch, prepared, sensitivity):
         command.add_argument("--instrument", required=True)
         command.add_argument("--config", type=Path, required=True)
@@ -53,6 +60,12 @@ def main() -> int:
     diagnose = commands.add_parser("diagnose", help="Estimate paired walk-forward uncertainty")
     diagnose.add_argument("--report", type=Path, required=True)
     diagnose.add_argument("--scenario", default="base")
+    diagnose.add_argument(
+        "--searches",
+        type=int,
+        default=1,
+        help="Number of development studies compared, including discarded studies",
+    )
     evaluate = commands.add_parser("evaluate", help="Run a fixed candidate on the final sample")
     reserve = commands.add_parser("reserve-final", help="Reserve exact final sample bounds")
     reserve.add_argument("--start", required=True)
@@ -87,8 +100,12 @@ def main() -> int:
     try:
         if args.command == "run":
             spec = parse_experiment(json.loads(args.config.read_bytes()))
-            output = asdict(
-                run_experiment(args.data.read_bytes(), args.instrument, args.source_format, spec)
+            output: object = run_experiment(
+                args.data.read_bytes(),
+                args.instrument,
+                args.source_format,
+                spec,
+                workers=args.workers,
             )
         elif args.command == "freeze":
             output = freeze_candidate(
@@ -104,6 +121,7 @@ def main() -> int:
                 args.instrument,
                 parse_experiment(json.loads(args.config.read_bytes())),
                 Budget(args.max_replays, args.max_bar_work),
+                workers=args.workers,
                 segment_notional=Decimal(args.segment_notional)
                 if args.segment_notional is not None
                 else None,
@@ -112,7 +130,9 @@ def main() -> int:
                 else None,
             )
         elif args.command == "diagnose":
-            output = diagnose_folds(json.loads(args.report.read_bytes()), args.scenario)
+            output = diagnose_folds(
+                json.loads(args.report.read_bytes()), args.scenario, searches=args.searches
+            )
         elif args.command == "sensitivity":
             output = compare_fixed_grid(
                 args.data.read_bytes(),

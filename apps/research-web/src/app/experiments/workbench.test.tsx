@@ -100,7 +100,7 @@ test('cancels a running batch and renders its terminal status', async () => {
 });
 
 test('shows paired return uncertainty for the selected cost scenario', async () => {
-  const path = jobPath + '/report/uncertainty?scenario=double_costs';
+  const path = jobPath + '/report/uncertainty?scenario=double_costs&searches=3';
   mockFetch.mockImplementation(async (url: string) => ({
     ok: true,
     json: async () => {
@@ -115,6 +115,13 @@ test('shows paired return uncertainty for the selected cost scenario', async () 
           scenario: 'double_costs',
           fold_count: 15,
           paired_fold_count: 15,
+          family_size: 6,
+          selection: {
+            method: 'paired-centered-block-bonferroni-v1',
+            adjusted_p_value: '0.3',
+            mean_without_best_fold: '-0.022',
+            robust: false,
+          },
           mean_net_excess_return: '-0.018',
           interval_unavailable_reason: null,
           intervals: [{ block_length: 2, lower_95: '-0.03', upper_95: '0.01' }],
@@ -136,10 +143,18 @@ test('shows paired return uncertainty for the selected cost scenario', async () 
     name: 'Cost scenario',
   });
   fireEvent.change(scenario, { target: { value: 'double_costs' } });
+  const studies = screen.getByLabelText('Studies compared');
+  fireEvent.change(studies, { target: { value: '0' } });
+  expect(
+    screen.getByRole('button', { name: 'Estimate uncertainty' }),
+  ).toBeDisabled();
+  fireEvent.change(studies, { target: { value: '3' } });
   fireEvent.click(screen.getByRole('button', { name: 'Estimate uncertainty' }));
   expect(
     await screen.findByText(/Mean net excess return -1.8 pp/),
   ).toBeVisible();
+  expect(screen.getByText('Sensitivity checks failed')).toBeVisible();
+  expect(screen.getByText(/6 comparisons/)).toBeVisible();
   expect(screen.getByRole('cell', { name: '-3 pp' })).toBeVisible();
   expect(screen.getByRole('cell', { name: '1 pp' })).toBeVisible();
   expect(mockFetch).toHaveBeenCalledWith(

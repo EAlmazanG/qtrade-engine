@@ -1,7 +1,9 @@
 import csv
 import json
 import logging
+import os
 from decimal import DecimalException
+from time import monotonic
 
 from duckdb import DuckDBPyConnection
 from qtrade_research.backtest import (
@@ -61,15 +63,30 @@ def process_experiment(
         ExperimentRecord.id == experiment_id, ExperimentRecord.status == "running"
     )
     completed = 0
+    next_update = 0.0
 
     def checkpoint() -> None:
-        nonlocal completed
+        nonlocal completed, next_update
         completed += 1
+        now = monotonic()
+        if now < next_update:
+            return
+        next_update = now + 0.1
         with sessions.begin() as database:
             updated = database.scalar(
                 running.values(completed_replays=completed).returning(ExperimentRecord.id)
             )
             if updated is None:
+                raise ExperimentCancelledError
+
+    def poll() -> None:
+        with sessions() as db:
+            if (
+                db.scalar(
+                    select(ExperimentRecord.status).where(ExperimentRecord.id == experiment_id)
+                )
+                != "running"
+            ):
                 raise ExperimentCancelledError
 
     report = None
@@ -95,16 +112,21 @@ def process_experiment(
                 dataset.source_format,
                 parse_experiment(json.loads(run.configuration)),
             )
+        workers = int(os.environ.get("QTRADE_RESEARCH_WORKERS", "0"))
         if raw is not None and (
             source_format == EQUITY_FORMAT
             or source_format == EQUITY_SERIES_FORMAT
             or source_format == EQUITY_DAILY_FORMAT
         ):
             equity = load_equity_history(raw, identity.instrument, source_format)
-            result = run_equity_experiment(equity, identity, checkpoint=checkpoint)
+            result = run_equity_experiment(
+                equity, identity, checkpoint=checkpoint, workers=workers, poll=poll
+            )
         else:
             assert candles is not None
-            result = run_normalized_experiment(candles, identity, checkpoint=checkpoint)
+            result = run_normalized_experiment(
+                candles, identity, checkpoint=checkpoint, workers=workers, poll=poll
+            )
         if result.experiment_id == experiment_id:
             report = encode_json(result)
         else:

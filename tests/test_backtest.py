@@ -101,6 +101,18 @@ class BacktestTest(TestCase):
         )
         self.assertEqual(candle_window(bars, Window(1, len(bars), 0)).fingerprint, reference)
 
+    def test_window_hash_keeps_exact_json_across_chunk_boundaries(self) -> None:
+        from qtrade_research.experiment import Window, candle_window, digest
+
+        bars = load_hourly(ARCHIVE.read_bytes(), "BTC/EUR", "kraken-ohlcvt").candles * 1400
+        reference = digest(
+            {
+                "warmup": [asdict(bar) for bar in bars[:2048]],
+                "scored": [asdict(bar) for bar in bars[2048:]],
+            }
+        )
+        self.assertEqual(candle_window(bars, Window(2048, len(bars), 0)).fingerprint, reference)
+
     def test_ledger_costs_and_drawdown_match_manual_calculation(self) -> None:
         result = run_historical(
             ARCHIVE.read_bytes(),

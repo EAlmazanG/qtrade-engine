@@ -1,3 +1,4 @@
+from bisect import bisect_left
 from decimal import Decimal
 from random import Random
 from typing import TypedDict
@@ -52,17 +53,19 @@ def grid_excess_test(rows: list[list[Decimal]]) -> dict[str, object]:
         "mean_net_excess_returns": means,
         "resamples": DRAWS,
         "seed": SEED,
-        "tests": [
-            {
-                "block_length": length,
-                "p_value": _joint_tail(centered, observed, length),
-            }
-            for length in BLOCK_LENGTHS
-        ],
+        "tests": [_joint_tail(centered, means, length) for length in BLOCK_LENGTHS],
     }
 
 
-def _joint_tail(centered: list[tuple[Decimal, ...]], observed: Decimal, length: int) -> Decimal:
+class JointTest(TypedDict):
+    block_length: int
+    p_value: Decimal
+    adjusted_p_values: list[Decimal]
+
+
+def _joint_tail(
+    centered: list[tuple[Decimal, ...]], means: list[Decimal], length: int
+) -> JointTest:
     count = len(centered[0])
     block_count, tail = divmod(count, length)
     start_count = count - length + 1
@@ -73,8 +76,7 @@ def _joint_tail(centered: list[tuple[Decimal, ...]], observed: Decimal, length: 
         [sum(column[start : start + tail]) for start in range(start_count)] for column in centered
     ]
     random = Random(SEED)
-    exceedances = 0
-    observed_sum = observed * count
+    maxima = []
     for _ in range(DRAWS):
         starts = [random.randrange(start_count) for _ in range(block_count)]
         tail_start = random.randrange(start_count) if tail else None
@@ -83,5 +85,15 @@ def _joint_tail(centered: list[tuple[Decimal, ...]], observed: Decimal, length: 
             + (tail_block[tail_start] if tail_start is not None else 0)
             for block, tail_block in zip(block_sums, tails, strict=True)
         )
-        exceedances += int(maximum >= observed_sum)
-    return Decimal(exceedances + 1) / (DRAWS + 1)
+        maxima.append(maximum)
+    maxima.sort()
+    adjusted = [
+        Decimal(DRAWS + 1 - bisect_left(maxima, mean * count)) / (DRAWS + 1) for mean in means
+    ]
+    return {"block_length": length, "p_value": min(adjusted), "adjusted_p_values": adjusted}
+
+
+def excess_p_value(values: list[Decimal]) -> Decimal:
+    mean = sum(values, Decimal(0)) / len(values)
+    centered = [tuple(value - mean for value in values)]
+    return max(_joint_tail(centered, [mean], length)["p_value"] for length in BLOCK_LENGTHS)

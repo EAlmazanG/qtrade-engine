@@ -1,8 +1,10 @@
 import csv
 import json
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from io import BytesIO, TextIOWrapper
 from typing import Literal
 
 from qtrade_engine.backtest import Candle
@@ -43,44 +45,49 @@ class TradeHour:
 
 
 def load_hourly(raw: bytes, instrument: str, source_format: SourceFormat) -> Dataset:
-    hours = closed_hours(raw, instrument, source_format)
+    hours = _closed_hours(raw, instrument, source_format)
     return Dataset(tuple(hour.candle for hour in hours), int(source_format == "kraken-ohlc-rest"))
 
 
 def closed_hours(raw: bytes, instrument: str, source_format: SourceFormat) -> tuple[TradeHour, ...]:
+    return tuple(_closed_hours(raw, instrument, source_format))
+
+
+def _closed_hours(raw: bytes, instrument: str, source_format: SourceFormat) -> Iterator[TradeHour]:
     if instrument not in PAIR_KEYS:
         raise ValueError(f"Unsupported Kraken instrument: {instrument}")
     if source_format == "kraken-ohlc-rest":
-        return _require_trades(read_rest_hours(raw, instrument)[:-1])
+        yield from _require_trades(read_rest_hours(raw, instrument)[:-1])
+        return
     if source_format != "kraken-ohlcvt":
         raise ValueError(f"Unsupported historical source format: {source_format}")
-    rows: list[object] = list(csv.reader(raw.decode("utf-8-sig").splitlines(), strict=True))
-    return _require_trades(_parse_hours(rows, source_format))
+    with TextIOWrapper(BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+        yield from _require_trades(_parse_hours(csv.reader(stream, strict=True), source_format))
 
 
-def _require_trades(hours: tuple[TradeHour, ...]) -> tuple[TradeHour, ...]:
+def _require_trades(hours: Iterable[TradeHour]) -> Iterator[TradeHour]:
     for hour in hours:
         if not hour.has_trades:
             raise ValueError(f"No observed trades at {hour.candle.opened_at.isoformat()}")
-    return hours
+        yield hour
 
 
-def _parse_hours(rows: list[object], source_format: SourceFormat) -> tuple[TradeHour, ...]:
-    hours: list[TradeHour] = []
+def _parse_hours(rows: Iterable[object], source_format: SourceFormat) -> Iterator[TradeHour]:
+    previous: datetime | None = None
     for index, row in enumerate(rows, start=1):
         try:
             hour = _trade_hour(row, source_format)
         except (InvalidOperation, ValueError, OverflowError, OSError) as error:
             raise ValueError(f"Invalid candle at row {index}: {error}") from error
         candle = hour.candle
-        if hours and candle.opened_at != hours[-1].candle.closed_at:
-            if candle.opened_at < hours[-1].candle.closed_at:
+        if previous is not None and candle.opened_at != previous:
+            if candle.opened_at < previous:
                 raise ValueError(f"Duplicate or out-of-order candle at row {index}")
             raise ValueError(f"Missing hourly candle before row {index}")
-        hours.append(hour)
-    if not hours:
+        previous = candle.closed_at
+        yield hour
+    if previous is None:
         raise ValueError("The dataset must contain at least one closed candle")
-    return tuple(hours)
 
 
 def read_archive_interval(raw: bytes, start: datetime, end: datetime) -> dict[datetime, str]:
@@ -127,7 +134,7 @@ def read_rest_hours(raw: bytes, instrument: str) -> tuple[TradeHour, ...]:
     pair_keys = PAIR_KEYS.get(instrument)
     if pair_keys is None:
         raise ValueError(f"Unsupported Kraken instrument: {instrument}")
-    hours = _parse_hours(_rest_rows(raw, pair_keys), "kraken-ohlc-rest")
+    hours = tuple(_parse_hours(_rest_rows(raw, pair_keys), "kraken-ohlc-rest"))
     if len(hours) < 2:
         raise ValueError("The dataset must contain at least one closed candle")
     return hours

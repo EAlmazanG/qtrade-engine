@@ -1931,3 +1931,15 @@ body:has(.fill-dialog[open]) {
     padding: 10px 7px;
   }
 }
+.selection-check,
+.diagnostic-controls > div {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.selection-check {
+  padding: 12px 0;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+}

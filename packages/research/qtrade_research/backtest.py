@@ -11,7 +11,9 @@ from qtrade_adapters.kraken import Dataset, SourceFormat, load_hourly
 from qtrade_engine.backtest import (
     AssessedShareCosts,
     BacktestResult,
+    Candle,
     CloseThreshold,
+    EquityPoint,
     ExecutionCosts,
     ShareExecutionCosts,
     Strategy,
@@ -304,6 +306,18 @@ def _encode_value(value: object) -> object:
         return value.isoformat()
     if isinstance(value, Decimal):
         return str(value)
+    if type(value) is Candle:
+        return {
+            "opened_at": value.opened_at.isoformat(),
+            "closed_at": value.closed_at.isoformat(),
+            "opening": str(value.opening),
+            "high": str(value.high),
+            "low": str(value.low),
+            "closing": str(value.closing),
+            "volume": str(value.volume),
+        }
+    if type(value) is EquityPoint:
+        return {"closed_at": value.closed_at.isoformat(), "net_equity": str(value.net_equity)}
     if is_dataclass(value) and not isinstance(value, type):
         return {field.name: getattr(value, field.name) for field in fields(value)}
     raise TypeError(f"Unsupported report value: {type(value).__name__}")

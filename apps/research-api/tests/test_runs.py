@@ -204,8 +204,9 @@ async def experiment_submission(api: AsyncClient) -> dict[str, object]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("moving", [False, True])
 async def test_persisted_experiment_matches_offline_cli(
-    environment: Environment, tmp_path: Path, moving: bool
+    environment: Environment, tmp_path: Path, moving: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("QTRADE_RESEARCH_WORKERS", "2")
     from app.modules.experiments.model import ExperimentRecord
     from app.modules.experiments.worker import process_experiment, recover_experiments
 
@@ -273,6 +274,8 @@ async def test_persisted_experiment_matches_offline_cli(
     assert diagnostic.content == subprocess.check_output(
         [sys.executable, "-m", "qtrade_research.experiments", "diagnose", "--report", report_path],
     ).rstrip(b"\n")
+    assert (await api.get(uncertainty, params={"searches": 0})).status_code == 422
+    assert (await api.get(uncertainty, params={"searches": 4})).json()["family_size"] == 8
     invalid = await api.get(uncertainty, params={"scenario": "unknown"})
     assert invalid.status_code == 422
     assert invalid.json()["detail"]["code"] == "invalid_experiment_diagnostic"
@@ -301,7 +304,7 @@ async def test_cancelling_queued_and_active_experiments_is_terminal(
     assert created.status_code == 202
     second = created.headers["Location"]
 
-    def cancel_after_claim(*args, checkpoint) -> None:
+    def cancel_after_claim(*args, checkpoint, **kwargs) -> None:
         with sessions.begin() as database:
             database.execute(
                 update(ExperimentRecord)

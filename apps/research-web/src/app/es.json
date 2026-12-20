@@ -572,5 +572,15 @@
   "Download failed. Check the date, symbols and provider access.": "Comprueba la fecha, los símbolos y los permisos del proveedor.",
   "Connect the required providers before downloading": "Conecta los proveedores necesarios para descargar.",
   "A session download is already running": "Ya hay una descarga en curso.",
-  "The market data provider is currently unreachable": "El proveedor de datos no responde."
+  "The market data provider is currently unreachable": "El proveedor de datos no responde.",
+  "Studies compared": "Estudios comparados",
+  "Include discarded studies on the same data. The correction also counts each cost scenario.": "Incluye los estudios descartados sobre estos datos. El ajuste también cuenta cada escenario de costes.",
+  "Sensitivity checks passed": "Supera el análisis de sensibilidad",
+  "Sensitivity checks failed": "No supera el análisis de sensibilidad",
+  "Adjusted p-value": "Valor p ajustado",
+  "comparisons": "comparaciones",
+  "Mean without the best window": "Ventaja media sin la mejor ventana",
+  "Sensitivity checks": "Análisis de sensibilidad",
+  "Requires adjusted p ≤ 0.05, two positive lower bounds and positive mean excess without the best window. Independent testing is still required.": "Exige p ajustado ≤ 0,05, ambos límites inferiores positivos y ventaja media positiva sin la mejor ventana. Falta la prueba independiente.",
+  "Identical excess returns prevent a variability check.": "La ventaja es idéntica en todas las ventanas. No se puede estimar su variabilidad."
 }
