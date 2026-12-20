@@ -41,24 +41,31 @@ const data = {
   family_size: 316,
   results: [row],
 };
+beforeEach(() => {
+  window.scrollTo = jest.fn();
+  window.history.replaceState(null, '', '/patterns');
+});
+
 test('opens a completed study, filters rows and inspects matched observations', async () => {
   const fetchMock = jest
     .fn()
     .mockImplementation(async (url: string, opts?: RequestInit) => ({
       ok: true,
       json: async () =>
-        url.includes('datasets')
-          ? { items: [dataset], next_cursor: null }
-          : url.endsWith('report')
-            ? data
-            : opts?.method === 'POST'
-              ? {
-                  id,
-                  dataset_id: id,
-                  status: 'completed',
-                  created_at: '2022-01-01',
-                }
-              : [],
+        url.endsWith('catalog')
+          ? { events: ['doji', 'pin_bar'] }
+          : url.includes('datasets')
+            ? { items: [dataset], next_cursor: null }
+            : url.endsWith('report')
+              ? data
+              : opts?.method === 'POST'
+                ? {
+                    id,
+                    dataset_id: id,
+                    status: 'completed',
+                    created_at: '2022-01-01',
+                  }
+                : [],
     }));
   global.fetch = fetchMock;
   render(<Patterns />);
@@ -83,4 +90,36 @@ test('rejects malformed effect values', () => {
   expect(() =>
     report({ ...data, results: [{ ...row, adjusted_p: '0.3' }] }),
   ).toThrow();
+});
+
+test('requires every control and positive net return before showing a candidate', async () => {
+  const { Results } = await import('./results');
+  const pattern = 'doji+high_volume';
+  const rows = [1, 5].flatMap((horizon) =>
+    ['none', 'doji', 'high_volume'].map((comparator) => ({
+      ...row,
+      pattern,
+      horizon,
+      comparator,
+      status: horizon === 1 && comparator === 'doji' ? 'negative' : 'positive',
+      adjusted_p: 0.01,
+    })),
+  );
+  const reuse = jest.fn();
+  render(
+    <Results
+      data={{
+        ...data,
+        config: { ...data.config, combination: ['doji', 'high_volume'] },
+        results: rows,
+      }}
+      id={id}
+      reuse={reuse}
+    />,
+  );
+  fireEvent.click(screen.getByText('Candidates · 1'));
+  expect(screen.queryByRole('button', { name: /doji · 1 ·/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /doji · 5 ·/ })).toBeTruthy();
+  fireEvent.click(screen.getByText(/Refine combination/));
+  expect(reuse).toHaveBeenCalledWith(['doji', 'high_volume']);
 });

@@ -1,10 +1,13 @@
-type Job = {
+export type Job = {
+  configuration?: string;
   id: string;
   dataset_id: string;
   status: string;
   created_at: string;
 };
 export type Row = {
+  comparator?: string;
+  eligible_controls?: number;
   pattern: string;
   horizon: number;
   status: string;
@@ -25,6 +28,7 @@ export type Row = {
 export type Report = {
   id: string;
   config: {
+    combination?: string[];
     instrument: string;
     bars: number;
     first: string;
@@ -46,6 +50,7 @@ export function job(v: unknown): Job {
     obj(v) &&
     id(v.id) &&
     id(v.dataset_id) &&
+    (v.configuration === undefined || typeof v.configuration === 'string') &&
     typeof v.created_at === 'string' &&
     typeof v.status === 'string' &&
     ['queued', 'running', 'failed', 'cancelled', 'completed'].includes(v.status)
@@ -60,6 +65,9 @@ export function jobs(v: unknown) {
 function row(v: unknown): v is Row {
   return (
     obj(v) &&
+    (v.comparator === undefined || typeof v.comparator === 'string') &&
+    (v.eligible_controls === undefined ||
+      Number.isSafeInteger(v.eligible_controls)) &&
     typeof v.pattern === 'string' &&
     typeof v.status === 'string' &&
     [
@@ -93,6 +101,7 @@ export function report(v: unknown): Report {
     const c = v.config;
     if (
       obj(c) &&
+      (c.combination === undefined || strings(c.combination)) &&
       ['instrument', 'first', 'last', 'cost_bps'].every(
         (k) => typeof c[k] === 'string',
       ) &&
@@ -102,4 +111,27 @@ export function report(v: unknown): Report {
       return v as Report;
   }
   throw Error('Invalid report');
+}
+function strings(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+export function catalog(v: unknown) {
+  if (obj(v) && strings(v.events)) return v.events;
+  throw Error('Invalid catalog');
+}
+export function settings(item: Job) {
+  const value: unknown = JSON.parse(item.configuration ?? '{}');
+  if (!obj(value)) throw Error('Invalid configuration');
+  return {
+    parent: id(value.parent_id) ? String(value.parent_id) : undefined,
+    names: strings(value.combination) ? value.combination : [],
+    cost: typeof value.cost_bps === 'string' ? value.cost_bps : '',
+    studies: typeof value.studies === 'number' ? value.studies : 1,
+  };
+}
+export function candidate(rows: Row[]) {
+  return (
+    rows.length > 0 &&
+    rows.every((r) => r.status === 'positive' && (r.mean_net_bps ?? 0) > 0)
+  );
 }

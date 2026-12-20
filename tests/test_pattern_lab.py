@@ -118,3 +118,37 @@ class PatternStudyTests(TestCase):
         self.assertEqual(row.pairs, 1)
         self.assertEqual(row.examples[0]["control"], data[13].bar.closed_at.isoformat())
         self.assertEqual(compare(data, events, 5, 0, 200, 1, embargo=155)[0].pairs, 0)
+
+    def test_combination_requires_incremental_effect_on_common_events(self) -> None:
+        from qtrade_research.pattern_lab import compare_joint, shortlist
+
+        names = ("doji", "high_volume")
+        for single, accepted in [(100, True), (110, False)]:
+            data = [Sample(bar(i, {3: single, 8: 110}.get(i % 12, 100))) for i in range(480)]
+            masks = {1: names[:1], 2: names[1:], 6: names}
+            events = [Event(frozenset(masks.get(i % 12, ())), (None, "up"), 0) for i in range(480)]
+            rows = compare_joint(data, events, 1, 1, 24, 328, names, embargo=0)
+            self.assertEqual([x.comparator for x in rows], ["none", *names])
+            self.assertEqual([x.pairs for x in rows], [40] * 3)
+            self.assertEqual(len(shortlist(rows)), int(accepted))
+            self.assertEqual(len({x.examples[0]["signal"] for x in rows}), 1)
+            costly = compare_joint(data, events, 1, 1200, 24, 328, names, embargo=0)
+            self.assertFalse(shortlist(costly))
+
+    def test_no_partial_matches_and_no_comparison_across_resets(self) -> None:
+        from qtrade_research.pattern_lab import compare_joint, contrasts
+
+        names = ("doji", "high_volume")
+        self.assertEqual(len(contrasts(names + ("ema_up",))), 7)
+        self.assertEqual(len(contrasts(names + ("ema_up", "macd_up"))), 9)
+        data = [Sample(bar(i)) for i in range(12)]
+        for segment in (0, 1):
+            masks = {1: names[:1], 6: names}
+            events = [
+                Event(frozenset(masks.get(i, ())), (None, "up"), segment if i >= 6 else 0)
+                for i in range(12)
+            ]
+            rows = compare_joint(data, events, 1, 1, 12, 328, names, embargo=0)
+            self.assertFalse(any(x.pairs for x in rows))
+            self.assertEqual(rows[1].eligible_controls, 1 - segment)
+            self.assertEqual(rows[2].eligible_controls, 0)

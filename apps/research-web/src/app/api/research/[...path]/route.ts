@@ -19,7 +19,8 @@ async function forward(request: NextRequest): Promise<Response> {
       /^(datasets(?:\/import-daily)?|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
         resource,
       )
-    : /^patterns(\/[a-f0-9]{64}(\/report)?)?$/.test(resource) ||
+    : resource === 'patterns/catalog' ||
+      /^patterns(\/[a-f0-9]{64}(\/report)?)?$/.test(resource) ||
       /^(strategies|datasets(?:\/[a-f0-9]{64})?|runs(?:\/summaries)?|experiments|runs\/[a-f0-9]{64}(\/(report|summary|candles))?|experiments\/[a-f0-9]{64}(\/report(\/uncertainty)?)?)$/.test(
         resource,
       );

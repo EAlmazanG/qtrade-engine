@@ -3,8 +3,10 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
+from qtrade_engine.scanner import EVENTS
+from qtrade_research.pattern_lab import canonical_combination
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -19,6 +21,8 @@ Database = Annotated[Session, Depends(get_session)]
 
 class Submission(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    parent_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    combination: tuple[str, ...] = ()
     dataset_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     cost_bps: Decimal = Field(ge=0, lt=10000, decimal_places=4, max_digits=8)
     studies: int = Field(default=1, ge=1, le=1000000, strict=True)
@@ -39,8 +43,19 @@ def submit(body: Submission, db: Database) -> dict[str, str]:
     dataset = db.get(DatasetRecord, body.dataset_id)
     if not dataset or dataset.archived:
         raise HTTPException(404, "Unknown history")
+    if body.parent_id:
+        parent = db.get(PatternJob, body.parent_id)
+        if not parent or parent.status != "completed":
+            raise HTTPException(422, "Expected a completed parent study")
+        if body.studies <= Submission.model_validate_json(parent.configuration).studies:
+            raise HTTPException(422, "Include the parent in the search count")
+    try:
+        body.combination = canonical_combination(body.combination)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"message": str(exc)}) from exc
+    body.cost_bps = Decimal(format(body.cost_bps.normalize(), "f")) if body.cost_bps else Decimal(0)
     config = body.model_dump_json()
-    key = sha256(("pattern-study-embargo-v1:" + config).encode()).hexdigest()
+    key = sha256(("pattern-study-v2:" + config).encode()).hexdigest()
     db.execute(
         insert(PatternJob)
         .values(
@@ -62,11 +77,27 @@ def submit(body: Submission, db: Database) -> dict[str, str]:
 
 
 @router.get("")
-def recent(db: Database) -> list[dict[str, str]]:
+def recent(db: Database, offset: Annotated[int, Query(ge=0)] = 0) -> list[dict[str, str]]:
     return [
         view(job)
-        for job in db.scalars(select(PatternJob).order_by(PatternJob.created_at.desc()).limit(50))
+        for job in db.scalars(
+            select(PatternJob)
+            .order_by(PatternJob.created_at.desc(), PatternJob.id)
+            .offset(offset)
+            .limit(50)
+        )
     ]
+
+
+@router.get("/catalog")
+def catalog() -> dict[str, object]:
+    return {
+        "events": EVENTS,
+        "version": 2,
+        "horizons": [1, 5, 10, 20],
+        "matching": "same_closed_bar",
+        "max_components": 4,
+    }
 
 
 @router.get("/{key}")

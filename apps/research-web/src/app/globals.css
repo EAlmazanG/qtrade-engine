@@ -1998,62 +1998,199 @@ body:has(.fill-dialog[open]) {
   border-left: 3px solid var(--accent);
   background: #edf4ef;
 }
-.lab .table-scroll {
-  max-height: 57vh;
-  overflow: auto;
-}
-.lab th {
-  position: sticky;
-  top: 0;
-  background: var(--paper);
-  z-index: 1;
-}
-.lab td,
-.lab th {
-  padding: 0.55rem;
-  white-space: nowrap;
-}
-.lab tbody tr {
-  cursor: pointer;
-}
-.lab tr[aria-selected='true'],
-.lab tbody tr:hover {
-  background: #e8f2ed;
-}
-.lab td button:first-letter {
-  text-transform: uppercase;
-}
-.lab-meter {
-  height: 4px;
-  background: var(--line);
-  position: relative;
-}
-.lab-meter i {
-  position: absolute;
-  height: 4px;
-  background: var(--accent);
-}
-
 .lab-tools input,
 .lab-tools select {
   width: auto;
   flex: 1 1 11rem;
 }
-.lab header select {
-  width: min(100%, 26rem);
+.lab-picker {
+  margin-bottom: 1rem;
 }
-.lab td:first-child {
-  position: sticky;
-  left: 0;
-  background: var(--paper);
-  z-index: 1;
+.pattern-tabs,
+.selected-events,
+.lab-key {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
 }
-.lab th:first-child {
-  left: 0;
-  z-index: 2;
+.pattern-tabs {
+  border-bottom: 1px solid var(--line);
+  margin: 1rem 0;
 }
-.lab td button {
-  max-width: 12rem;
+.pattern-tabs button {
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding: 10px 0;
+}
+.pattern-tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.lab .pattern-tabs input,
+.pattern-tabs button:last-child {
+  margin-left: auto;
+  width: auto;
+}
+.selected-events button {
+  background: #e2efe9;
+  border-radius: 20px;
+  padding: 4px 14px;
+}
+.lab-catalog {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  max-height: 290px;
+  overflow: auto;
+  gap: 0.2rem;
+  margin-top: 0.75rem;
+}
+.lab-catalog button {
   text-align: left;
-  white-space: normal;
+  padding: 0.45rem 0.7rem;
+}
+.lab-catalog button[aria-pressed='true'],
+.lab-catalog button:hover,
+.lab-history button[aria-pressed='true'] {
+  background: #e0eee8;
+}
+.signal-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 30%);
+  gap: 1.5rem;
+  align-items: start;
+}
+.signal-grid {
+  max-height: 65vh;
+  overflow: auto;
+}
+.signal-line {
+  display: grid;
+  grid-template-columns: minmax(100px, 2fr) repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 3px;
+  margin: 0.2rem 0;
+  text-align: center;
+}
+.signal-line button:first-child,
+.signal-head span:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.signal-line button:first-child:first-letter,
+.lab-catalog button:first-letter {
+  text-transform: uppercase;
+}
+.signal-head {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 0.65rem 0;
+}
+.heat {
+  background: #e9efec;
+  color: var(--ink);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.heat.insufficient {
+  background: #f1f2ef;
+  color: var(--muted);
+}
+.lab .positive {
+  color: #006046;
+}
+.lab .negative {
+  color: #9e3f2a;
+}
+.heat.positive {
+  background: #bce9d5;
+}
+.heat.negative {
+  background: #f9d9cf;
+}
+.heat[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.signal-review aside {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.signal-review dl div {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  padding: 0.28rem 0;
+  border-bottom: 1px solid var(--line);
+  gap: 0.4rem;
+}
+.signal-review dd {
+  text-align: right;
+  font-weight: 600;
+}
+.lab-history {
+  margin-top: 2rem;
+}
+.lab-history > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 3fr 1.5fr 1fr;
+  align-items: center;
+  text-align: left;
+  gap: 1rem;
+  border-top: 1px solid var(--line);
+  padding: 0.9rem;
+}
+.lab-history small,
+.lab-history time {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 0;
+  font-weight: 400;
+}
+.lab-history .running,
+.lab-history .queued {
+  color: #a45707;
+}
+@media (max-width: 980px) {
+  .signal-review {
+    grid-template-columns: 1fr;
+  }
+  .signal-review dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    column-gap: 1rem;
+  }
+  .signal-grid {
+    max-height: 42vh;
+  }
+  .lab-history > button {
+    grid-template-columns: 1fr 2fr;
+  }
+}
+@media (max-width: 560px) {
+  .signal-line button {
+    font-size: 0.74rem;
+    padding: 0.25rem;
+  }
+  .signal-line {
+    grid-template-columns: 29% repeat(4, minmax(0, 1fr));
+  }
+  .lab .pattern-tabs input {
+    max-width: 100%;
+    margin-left: 0;
+  }
+}
+.lab .research-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lab .signal-line .heat {
+  font-variant-numeric: tabular-nums;
 }

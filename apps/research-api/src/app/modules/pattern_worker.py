@@ -59,6 +59,8 @@ def analyze(db: Session, body: Submission, poll: Callable[[], None]) -> str:
             digest,
             cost_bps=Decimal(body.cost_bps),
             studies=body.studies,
+            combination=body.combination,
+            parent_id=body.parent_id,
             block_size=7800
             if fmt in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
             else 252

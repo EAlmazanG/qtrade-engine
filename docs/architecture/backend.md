@@ -25,3 +25,5 @@ Backtest submissions use the same manifest identity and parameter rules as the C
 Walk-forward experiments use the same dataset registry, local worker and reference engine. Their separate persisted resource tracks budgets, progress, cancellation and reports. The final evaluator is an operator-only command outside the API and research volume. See [ADR 0008](../adr/0008-walk-forward-and-final-evaluation.md).
 
 The [pattern laboratory](../runbooks/pattern-lab.md) uses a separate research_pattern_jobs queue. POST /api/v1/patterns accepts dataset_id, cost_bps and studies. The worker polls cancellation during scanning and matching, recovers interrupted studies at startup and publishes results only for a running job. GET /api/v1/patterns/{id}/report returns the versioned report.
+
+Report v2 supports canonical same-close combinations and a completed parent ID without schema changes. The [pattern workflow](../runbooks/pattern-lab.md#agent-workflow) documents discovery, polling and comparison semantics.

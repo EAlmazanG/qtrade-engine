@@ -85,12 +85,15 @@ class Result:
     adjusted_p: float | None
     status: str
     examples: list[dict[str, object]]
+    comparator: str
+    eligible_controls: int
 
 
 class Comparison:
     def __init__(self) -> None:
         self.count = self.censored = 0
         self.last_exit = -1
+        self.eligible_controls = 0
         self.returns: list[float] = []
         self.controls = self.favorable = self.adverse = 0.0
         self.differences: dict[int, float] = defaultdict(float)
@@ -122,7 +125,7 @@ class Comparison:
                 }
             )
 
-    def result(self, name: str, h: int, family: int) -> Result:
+    def result(self, name: str, h: int, family: int, comparator: str = "none") -> Result:
         n = len(self.returns)
         wins = sum(x > 0 for x in self.differences.values())
         blocks = sum(x != 0 for x in self.differences.values())
@@ -154,6 +157,8 @@ class Comparison:
             adjusted,
             status,
             self.examples,
+            comparator,
+            self.eligible_controls if "+" in name else n,
         )
 
 
@@ -200,6 +205,92 @@ def compare(
     return [s.result(name, horizon, family) for name, s in stats.items()]
 
 
+def canonical_combination(names: Sequence[str]) -> tuple[str, ...]:
+    if not names:
+        return ()
+    if not 2 <= len(names) <= 4 or len(set(names)) != len(names) or not set(names).issubset(EVENTS):
+        raise ValueError("Select two to four distinct catalog events")
+    return tuple(sorted(names))
+
+
+def contrasts(names: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    components = tuple((name,) for name in names)
+    omissions = tuple(tuple(n for n in names if n != drop) for drop in names)
+    return ((), *components, *(omissions if len(names) > 2 else ()))
+
+
+def compare_joint(
+    data: Sequence[Sample],
+    events: Sequence[Event],
+    horizon: int,
+    cost: float,
+    block_size: int,
+    family: int,
+    names: tuple[str, ...],
+    poll: Callable[[], None] | None = None,
+    embargo: int = 140,
+) -> list[Result]:
+    """Match the same joint events to every comparator before inspecting returns."""
+    selected = frozenset(names)
+    rows = {frozenset(c): Comparison() for c in contrasts(names)}
+    controls: dict[tuple[int | None, str], dict[frozenset[str], int]] = defaultdict(dict)
+    last_exit = -1
+    for i, event in enumerate(events):
+        if poll and i % 16384 == 0:
+            poll()
+        if i % block_size == 0 or (i and event.segment != events[i - 1].segment):
+            controls.clear()
+        eligible = i - horizon - embargo - 2
+        if eligible > last_exit and eligible // block_size == i // block_size:
+            other = events[eligible]
+            mask = other.names & selected
+            if other.segment == event.segment and mask in rows:
+                controls[other.context][mask] = eligible
+        if event.context[1] == "unknown" or not selected <= event.names:
+            continue
+        end = i + 1 + horizon
+        censored = (
+            end >= len(data)
+            or events[end].segment != event.segment
+            or end // block_size != i // block_size
+        )
+        for row in rows.values():
+            row.count += 1
+            row.censored += int(censored)
+        matches = controls[event.context]
+        if not censored:
+            for key in matches:
+                rows[key].eligible_controls += 1
+        if censored or len(matches) != len(rows):
+            continue
+        for mask, row in rows.items():
+            row.add(data, i, matches[mask], horizon, cost, i // block_size)
+        last_exit = end
+        controls.clear()
+    return [
+        row.result("+".join(names), horizon, family, "+".join(sorted(mask)) or "none")
+        for mask, row in rows.items()
+    ]
+
+
+def shortlist(results: list[Result]) -> list[dict[str, object]]:
+    groups: dict[tuple[str, int], list[Result]] = defaultdict(list)
+    for result in results:
+        groups[result.pattern, result.horizon].append(result)
+    return [
+        {
+            "events": name.split("+"),
+            "horizon": horizon,
+            "mean_net_bps": rows[0].mean_net_bps,
+            "minimum_excess_bps": min(r.excess_bps or 0 for r in rows),
+            "worst_adjusted_p": max(r.adjusted_p or 0 for r in rows),
+            "pairs": rows[0].pairs,
+        }
+        for (name, horizon), rows in groups.items()
+        if all(row.status == "positive" and (row.mean_net_bps or 0) > 0 for row in rows)
+    ]
+
+
 def study(
     samples: Sequence[Sample],
     instrument: str,
@@ -209,6 +300,8 @@ def study(
     horizons: tuple[int, ...] = (1, 5, 10, 20),
     cost_bps: Decimal,
     studies: int = 1,
+    combination: tuple[str, ...] = (),
+    parent_id: str | None = None,
     block_size: int = 1000,
     poll: Callable[[], None] | None = None,
 ) -> dict[str, object]:
@@ -226,8 +319,11 @@ def study(
         )
     ):
         raise ValueError("Invalid study settings")
+    names = canonical_combination(combination)
     config = {
-        "version": 1,
+        "version": 2,
+        "combination": names,
+        "parent_id": parent_id,
         "instrument": instrument,
         "source": source,
         "sha256": digest,
@@ -241,12 +337,16 @@ def study(
         "embargo_bars": 140,
         "method": "paired-block-sign-embargo-v1",
     }
-    family = len(EVENTS) * len(horizons) * studies
+    family = (len(EVENTS) + (len(contrasts(names)) if names else 0)) * len(horizons) * studies
     events = detect(samples, source in ("us-equity-session", "us-equity-series"), poll)
     results = [
         row
         for h in horizons
-        for row in compare(samples, events, h, float(cost_bps), block_size, family, poll)
+        for row in (
+            compare_joint(samples, events, h, float(cost_bps), block_size, family, names, poll)
+            if names
+            else compare(samples, events, h, float(cost_bps), block_size, family, poll)
+        )
     ]
     results.sort(
         key=lambda x: (
@@ -263,4 +363,5 @@ def study(
         "config": config,
         "family_size": family,
         "results": results,
+        "candidates": shortlist(results),
     }

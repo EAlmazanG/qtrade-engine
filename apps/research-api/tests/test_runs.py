@@ -937,3 +937,30 @@ async def test_pattern_report_from_equity_snapshot(
     assert report["config"]["bars"] == 210
     assert report["config"]["embargo_bars"] == 140
     assert all(row["pairs"] == 0 for row in report["results"])
+
+
+@pytest.mark.asyncio
+async def test_pattern_combination_lineage_and_replay(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    assert len((await api.get(path + "/catalog")).json()["events"]) == 79
+    body = {"dataset_id": (await submission(api))["dataset_id"], "cost_bps": "10"}
+    parent = (await api.post(path, json=body)).json()["id"]
+    assert process_pattern(sessions)
+    for invalid in [["doji"], ["doji", "doji"], ["doji", "unknown"]]:
+        assert (await api.post(path, json={**body, "combination": invalid})).status_code == 422
+    names = ["high_volume", "doji"]
+    combo = {**body, "combination": names, "parent_id": parent}
+    assert (await api.post(path, json=combo)).status_code == 422
+    combo["studies"] = 2
+    key = (await api.post(path, json=combo)).json()["id"]
+    assert key == (await api.post(path, json={**combo, "combination": names[::-1]})).json()["id"]
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + key + "/report")).json()
+    assert report["config"]["parent_id"] == parent
+    assert report["config"]["combination"] == sorted(names)
+    assert report["family_size"] == 656
+    assert len(report["results"]) == 12
+    assert report["candidates"] == []
