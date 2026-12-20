@@ -38,3 +38,7 @@ Fixed UTC durations must be multiples of the base. Buckets start at the Unix epo
 - `MarketStructure` emits strict local highs and lows once. Tied extremes are ignored. A pivot occurs at the candidate close and becomes available only after the configured right-hand bars close. Consume `confirmed` at confirmation time.
 - Two or more same-side unbroken pivots within the configured basis points of a new pivot form a horizontal level at their mean. Touches count pivots at formation. Each side retains up to 32 candidate pivots and 32 levels by default.
 - A trend line joins the two latest confirmed highs or lows. Its slope is price per observed bar. Use `line.price_at(structure.index)` on the current reading. Lines and levels expire on a close strictly through them. These are geometric references without an estimated probability of reversal.
+
+## Research extensions
+
+See the [technical pattern research plan](../product/technical-research.md) for proposed detectors, interpretation, study controls and acceptance tests.
