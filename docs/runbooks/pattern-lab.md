@@ -1,6 +1,6 @@
 # Pattern laboratory
 
-Open **Patterns** in the local research workspace. Choose a registered development history, enter the estimated all-in round trip in basis points and include prior searches on the same research question in the study count. Enter zero explicitly for a frictionless sensitivity run. Never register the independent final sample here.
+Open **Patterns** in the local research workspace. Choose a registered development history, enter the total entry and exit cost as a percentage and enter the number of previous attempts on the same question. Include discarded variants and external trials. A first scan uses zero previous attempts. The UI converts 0.30% to 30 basis points and adds the current study once. The API still takes basis points and a cumulative count. Enter zero explicitly for a frictionless sensitivity run. Never register the independent final sample here.
 
 Use development data only. The individual scan studies the native resolution of one history per run. It produces 79 event definitions × 4 horizons. Some events require intraday or session data. Zero events on an incompatible feed convey no evidence. Each instrument, calendar, feed, horizon and resolution defines a separate question.
 

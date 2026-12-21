@@ -2544,3 +2544,16 @@ body:has(.fill-dialog[open]) {
     text-overflow: ellipsis;
   }
 }
+
+.study-equivalent {
+  display: block;
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: 0.88rem;
+}
+.study-costs [role='alert'] {
+  color: #99402e;
+}
+.study-costs .study-list {
+  margin-top: 4px;
+}

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Patterns from './page';
-import { report } from './contract';
+import { report, toBasisPoints, costPercent } from './contract';
 
 const id = 'a'.repeat(64);
 const dataset = {
@@ -69,8 +69,8 @@ test('opens a completed study, filters rows and inspects matched observations', 
     }));
   global.fetch = fetchMock;
   render(<Patterns />);
-  fireEvent.change(await screen.findByLabelText('Round trip (bps)'), {
-    target: { value: '8' },
+  fireEvent.change(await screen.findByLabelText('Total cost per trade (%)'), {
+    target: { value: '0,08' },
   });
   fireEvent.click(screen.getByText('Combine'));
   fireEvent.click(screen.getByRole('button', { name: 'doji' }));
@@ -82,11 +82,16 @@ test('opens a completed study, filters rows and inspects matched observations', 
   expect(screen.queryByRole('button', { name: 'Analyze patterns' })).toBeNull();
   fireEvent.click(screen.getByText('New study'));
   expect(
-    (screen.getByLabelText('Round trip (bps)') as HTMLInputElement).value,
-  ).toBe('8');
+    (screen.getByLabelText('Total cost per trade (%)') as HTMLInputElement)
+      .value,
+  ).toBe('0,08');
   fireEvent.click(screen.getByText('Analyze patterns'));
   const post = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'POST');
-  expect(JSON.parse(post![1].body).combination).toEqual([]);
+  expect(JSON.parse(post![1].body)).toMatchObject({
+    combination: [],
+    cost_bps: '8',
+    studies: 1,
+  });
   const button = await screen.findByRole('button', { name: 'doji' });
   button.focus();
   expect(document.activeElement).toBe(button);
@@ -183,15 +188,30 @@ test('repeats an event on a higher frame and adds a persistent state', async () 
   fireEvent.change(screen.getAllByLabelText('Timeframe')[2], {
     target: { value: '4h' },
   });
-  fireEvent.change(screen.getByLabelText('Round trip (bps)'), {
-    target: { value: '5' },
+  fireEvent.change(screen.getByLabelText('Previous attempts at this idea'), {
+    target: { value: '3' },
+  });
+  fireEvent.change(screen.getByLabelText('Total cost per trade (%)'), {
+    target: { value: '0.05' },
   });
   fireEvent.click(screen.getByText('Analyze patterns'));
   const post = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'POST');
+  expect(JSON.parse(post![1].body)).toMatchObject({
+    cost_bps: '5',
+    studies: 4,
+  });
   expect(JSON.parse(post![1].body).combination).toEqual([
     'doji',
     'doji@4h:3:1',
     'trend_up@4h:1:0',
   ]);
   await screen.findByText('Review settings');
+});
+
+test('keeps the fixed cost precision and rejects invalid percentages', () => {
+  expect(costPercent('30', 'es')).toBe('0,3');
+  for (const bps of ['0', '0.0001', '29', '9999.9999'])
+    expect(toBasisPoints(costPercent(bps, 'es'))).toBe(bps);
+  for (const invalid of ['', '-1', '100', '1,2.3', '0.0000001'])
+    expect(toBasisPoints(invalid)).toBeNull();
 });

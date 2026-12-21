@@ -229,3 +229,19 @@ export function candidate(rows: Row[]) {
     rows.every((r) => r.status === 'positive' && (r.mean_net_bps ?? 0) > 0)
   );
 }
+
+export function toBasisPoints(percent: string) {
+  const value = percent.trim().replace(',', '.');
+  if (!/^(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(value) || Number(value) >= 100)
+    return null;
+  return String(Number((Number(value) * 100).toFixed(4)));
+}
+
+export function costPercent(bps: string, language: string) {
+  return bps
+    ? (Number(bps) / 100).toLocaleString(language, {
+        useGrouping: false,
+        maximumFractionDigits: 6,
+      })
+    : '';
+}

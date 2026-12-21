@@ -4,6 +4,8 @@ import { useLocale } from '../locale';
 import { type Dataset, datasets, request } from '../research-contract';
 import {
   jobs,
+  toBasisPoints,
+  costPercent,
   job,
   report,
   catalog,
@@ -19,7 +21,7 @@ import { Picker, useLabel } from './picker';
 import { Results } from './results';
 
 export default function Patterns() {
-  const { t } = useLocale(),
+  const { t, language } = useLocale(),
     label = useLabel();
   const [library, setLibrary] = useState<Dataset[]>([]);
   const [events, setEvents] = useState<Catalog>({
@@ -144,6 +146,7 @@ export default function Patterns() {
     };
   }, [active, busy]);
   async function send(form?: FormData) {
+    if (form && (bps === null || !validCount)) return;
     if (form && combining && (issue || selection.length < 2)) return;
     setSending(true);
     setError(false);
@@ -154,8 +157,8 @@ export default function Patterns() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               dataset_id: form.get('asset'),
-              cost_bps: form.get('cost'),
-              studies: Number(form.get('studies')),
+              cost_bps: bps,
+              studies: total,
               combination: combining ? selection : [],
               parent_id: parent?.id,
             }),
@@ -179,8 +182,8 @@ export default function Patterns() {
     );
     change(names);
     setCombining(names.length > 0);
-    setCost(previous?.cost ?? '');
-    setCount(String(names.length && previous ? previous.studies + 1 : 1));
+    setCost(costPercent(previous?.cost ?? '', language));
+    setCount(String(names.length && previous ? previous.studies : 0));
     setAsset(active?.dataset_id ?? '');
     setEditing(true);
     setExpanded(false);
@@ -192,7 +195,15 @@ export default function Patterns() {
   const issue = combining ? checkSelection(selection, events, frames) : '';
   const current = library.find((x) => x.id === asset) ?? library[0];
   const [cost, setCost] = useState('');
-  const [count, setCount] = useState('1');
+  const [count, setCount] = useState('0');
+  const minimum = parent ? settings(parent).studies : 0;
+  const total = Number(count) + 1;
+  const validCount =
+    count !== '' &&
+    Number.isInteger(total) &&
+    total > minimum &&
+    total <= 1000000;
+  const bps = toBasisPoints(cost);
   const [query, setQuery] = useState('');
   const unit = baseUnit(source);
   const previous = active ? settings(active) : undefined;
@@ -298,41 +309,75 @@ export default function Patterns() {
                 <div className="study-costs">
                   <div>
                     <label>
-                      {t('Round trip (bps)')}
+                      {t('Total cost per trade (%)')}
                       <input
-                        type="number"
-                        step="0.0001"
-                        min="0"
-                        max="9999.9999"
+                        type="text"
+                        inputMode="decimal"
                         name="cost"
                         required
                         value={cost}
                         onChange={(e) => setCost(e.target.value)}
-                        placeholder={t('e.g. 8')}
+                        placeholder={t('e.g. 0.30')}
+                        aria-describedby="cost-tip"
+                        aria-invalid={Boolean(cost) && bps === null}
                       />
                     </label>
-                    <small>
-                      {t('Entry and exit combined. 10 bps = 0.1%.')}
+                    <small id="cost-tip">
+                      {t('Add fees, spread and slippage for entry and exit.')}
                     </small>
+                    {cost && bps === null ? (
+                      <small role="alert">
+                        {t(
+                          'Enter a percentage from 0 to less than 100, with up to 6 decimals.',
+                        )}
+                      </small>
+                    ) : (
+                      <strong className="study-equivalent">
+                        {bps === null
+                          ? t('e.g. 0.30')
+                          : costPercent(bps, language)}{' '}
+                        % ={' '}
+                        {Number(bps ?? 30).toLocaleString(language, {
+                          maximumFractionDigits: 4,
+                        })}{' '}
+                        {t('bps')}
+                      </strong>
+                    )}
                   </div>
                   <div>
                     <label>
-                      {t('Studies compared')}
+                      {t('Previous attempts at this idea')}
                       <input
                         type="number"
                         name="studies"
                         required
-                        min={parent ? settings(parent).studies + 1 : 1}
-                        max="1000000"
+                        min={minimum}
+                        max="999999"
                         value={count}
                         onChange={(e) => setCount(e.target.value)}
+                        aria-describedby="attempt-tip"
                       />
                     </label>
-                    <small>
-                      {t(
-                        'Count this study and previous attempts to adjust for multiple tests.',
-                      )}
+                    <small id="attempt-tip">
+                      {minimum
+                        ? t('Minimum from the previous study') + ' · ' + minimum
+                        : t(
+                            'First time? Leave 0. Count earlier variants, even discarded ones.',
+                          )}
                     </small>
+                    {validCount && (
+                      <strong className="study-equivalent">
+                        {t('Total including this study')} · {total}
+                      </strong>
+                    )}
+                    <details className="study-list">
+                      <summary>{t('Why count attempts?')}</summary>
+                      <p>
+                        {t(
+                          'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
+                        )}
+                      </p>
+                    </details>
                   </div>
                 </div>
               </section>
@@ -344,7 +389,8 @@ export default function Patterns() {
               </h2>
               <small>
                 {current.candle_count.toLocaleString()} {t('bars')} ·{' '}
-                {t('Cost')} {cost || '—'} {t('bps')}
+                {t('Cost')}{' '}
+                {bps === null ? '—' : costPercent(bps, language) + ' %'}
               </small>
               <hr />
               {!combining ? (
@@ -388,6 +434,7 @@ export default function Patterns() {
                 type="submit"
                 disabled={
                   sending ||
+                  (cost !== '' && bps === null) ||
                   (combining && (Boolean(issue) || selection.length < 2))
                 }
               >
@@ -483,8 +530,8 @@ export default function Patterns() {
                       )
                     : t('Scan all patterns')}
                   <small>
-                    {config.cost} {t('bps')} · {config.studies}{' '}
-                    {t('Studies compared')} · {s.id.slice(0, 8)}
+                    {costPercent(config.cost, language)} % ·{' '}
+                    {t('Total attempts')} {config.studies} · {s.id.slice(0, 8)}
                   </small>
                 </span>
                 <time>{s.created_at.slice(0, 16).replace('T', ' ')} UTC</time>

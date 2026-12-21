@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { useLocale } from '../locale';
-import { baseUnit, candidate, type Row, type Report } from './contract';
+import {
+  costPercent,
+  baseUnit,
+  candidate,
+  type Row,
+  type Report,
+} from './contract';
 import { useLabel } from './picker';
 
 export function Results({
@@ -85,7 +91,9 @@ export function Results({
       )}
       <p>
         {c.first.slice(0, 10)} – {c.last.slice(0, 10)} · {c.bars} {t('bars')} ·{' '}
-        {c.cost_bps} {t('bps')} · {data.family_size} {t('comparisons')}
+        {t('Cost')} {costPercent(c.cost_bps, language)} % ·{' '}
+        {t('Total attempts')} {c.studies} · {data.family_size}{' '}
+        {t('comparisons')}
       </p>
       {c.clock && names.some((x) => x.includes('@')) && (
         <p>
