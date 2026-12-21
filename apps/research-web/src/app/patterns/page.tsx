@@ -33,6 +33,7 @@ export default function Patterns() {
     frames: {},
     nativeOnly: [],
   });
+  const [symbolQuery, setSymbolQuery] = useState('');
   const [asset, setAsset] = useState('');
   const [history, setHistory] = useState<Job[]>([]);
   const [active, setActive] = useState<Job>();
@@ -65,7 +66,7 @@ export default function Patterns() {
       do {
         const page: ReturnType<typeof datasets> = datasets(
           await request(
-            'datasets?limit=100' +
+            'datasets?limit=100&include_patterns=true' +
               (cursor ? '&after=' + encodeURIComponent(cursor) : ''),
             { signal },
           ),
@@ -81,7 +82,13 @@ export default function Patterns() {
       }
       if (!signal.aborted) {
         setEvents(ids);
-        setLibrary(items);
+        setLibrary(
+          items.sort(
+            (a, b) =>
+              a.instrument.localeCompare(b.instrument) ||
+              b.candle_count - a.candle_count,
+          ),
+        );
         setReady(true);
       }
     }
@@ -149,6 +156,7 @@ export default function Patterns() {
     };
   }, [active, busy]);
   async function send(form?: FormData) {
+    if (form && !histories.length) return;
     if (form && (bps === null || !validCount || validation.issue)) return;
     if (form && combining && (issue || selection.length < 2)) return;
     setSending(true);
@@ -195,16 +203,21 @@ export default function Patterns() {
         x === selectedAsset ? active.dataset_id : x,
       );
     setAdvanced(saved);
+    setSymbolQuery('');
     setAsset(assetId);
     setEditing(true);
     setExpanded(false);
     window.scrollTo(0, 0);
   }
-  const source = (library.find((x) => x.id === asset) ?? library[0])
-    ?.source_format;
+  const histories = library.filter((x) =>
+    x.instrument.toLowerCase().includes(symbolQuery.trim().toLowerCase()),
+  );
+  const current =
+    histories.find((x) => x.id === asset) ?? histories[0] ?? library[0];
+  const source = current?.source_format;
   const frames = events.frames[resolution(source)] ?? ['base'];
   const issue = combining ? checkSelection(selection, events, frames) : '';
-  const current = library.find((x) => x.id === asset) ?? library[0];
+
   const validation = prepare(
     advanced,
     combining,
@@ -290,16 +303,33 @@ export default function Patterns() {
                   <i>01</i>
                   {t('Which market?')}
                 </h2>
+                {library.length > 8 && (
+                  <input
+                    type="search"
+                    aria-label={t('Find a symbol')}
+                    placeholder={t('Find a symbol')}
+                    value={symbolQuery}
+                    onChange={(e) => {
+                      setSymbolQuery(e.target.value);
+                      setAdvanced({ ...advanced, additional: [] });
+                    }}
+                  />
+                )}
+                {!histories.length && (
+                  <p role="alert">{t('No matching symbols')}</p>
+                )}
                 <select
+                  disabled={!histories.length}
                   aria-label={t('History')}
                   name="asset"
                   value={current.id}
                   onChange={(e) => {
                     setAsset(e.target.value);
+                    setSymbolQuery('');
                     setAdvanced({ ...advanced, additional: [] });
                   }}
                 >
-                  {library.map((x) => (
+                  {histories.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.instrument} · {baseUnit(x.source_format)} ·{' '}
                       {x.id.slice(0, 6)} · {x.first_opened_at.slice(0, 10)} –{' '}
@@ -307,6 +337,13 @@ export default function Patterns() {
                     </option>
                   ))}
                 </select>
+                {current.source_format?.startsWith('pattern-') && (
+                  <small>
+                    {t(
+                      'Signal research only. Price returns exclude dividends. Gaps reset the indicators.',
+                    )}
+                  </small>
+                )}
                 <small className="mobile-range">
                   {current.first_opened_at.slice(0, 10)} –{' '}
                   {current.last_closed_at.slice(0, 10)}
@@ -476,6 +513,7 @@ export default function Patterns() {
                 type="submit"
                 disabled={
                   sending ||
+                  !histories.length ||
                   Boolean(validation.issue) ||
                   (cost !== '' && bps === null) ||
                   (combining && (Boolean(issue) || selection.length < 2))

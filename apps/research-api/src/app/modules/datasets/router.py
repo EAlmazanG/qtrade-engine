@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.db.session import get_session
 from app.modules.datasets.editing import resize
-from app.modules.datasets.model import DatasetRecord
+from app.modules.datasets.model import PATTERN_FORMATS, DatasetRecord, PatternFormat
 from app.modules.datasets.storage import (
     publish_equity_bundle,
     publish_snapshot,
@@ -46,7 +46,7 @@ class DatasetView(BaseModel):
     id: str
     sha256: str
     instrument: str
-    source_format: ResearchSourceFormat
+    source_format: ResearchSourceFormat | PatternFormat
     candle_count: int
     first_opened_at: datetime
     last_closed_at: datetime
@@ -198,10 +198,13 @@ def list_datasets(
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     after: DatasetId | None = None,
     archived: bool = False,
+    include_patterns: bool = False,
     market: Literal["crypto"] | None = None,
     symbol: Annotated[str | None, Query(max_length=16)] = None,
 ) -> DatasetPage:
     statement = select(DatasetRecord).where(DatasetRecord.archived == archived).limit(limit + 1)
+    if not include_patterns or market == "crypto":
+        statement = statement.where(DatasetRecord.source_format.not_in(PATTERN_FORMATS))
     if market == "crypto":
         statement = statement.where(
             DatasetRecord.source_format.not_in(

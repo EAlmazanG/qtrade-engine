@@ -212,9 +212,9 @@ def read_dataset(
     database: Session, source: DatasetRecord, reader: duckdb.DuckDBPyConnection | None = None
 ) -> Dataset:
     if (
-        source.source_format == EQUITY_FORMAT
-        or source.source_format == EQUITY_SERIES_FORMAT
-        or source.source_format == EQUITY_DAILY_FORMAT
+        source.replay_format == EQUITY_FORMAT
+        or source.replay_format == EQUITY_SERIES_FORMAT
+        or source.replay_format == EQUITY_DAILY_FORMAT
     ):
         raise ValueError("Use the equity replay path for this dataset")
     snapshot = database.get(SnapshotRecord, source.id)
@@ -222,7 +222,7 @@ def read_dataset(
         raw = source.payload
         if raw is None or sha256(raw).hexdigest() != source.sha256:
             raise ValueError("Legacy market source does not match its identity")
-        return load_hourly(raw, source.instrument, source.source_format)
+        return load_hourly(raw, source.instrument, source.replay_format)
 
     if (
         snapshot.schema_version != SCHEMA_VERSION

@@ -86,7 +86,7 @@ def submit_run(
     try:
         parameters = validate_parameters(submission.parameters, submission.strategy)
         manifest = create_manifest(
-            dataset.sha256, dataset.instrument, dataset.source_format, parameters
+            dataset.sha256, dataset.instrument, dataset.replay_format, parameters
         )
     except ParameterValidationError as error:
         raise _error(422, "invalid_parameters", str(error), field=error.field) from error
@@ -186,7 +186,7 @@ def get_candles(
     try:
         if source.sha256 != json.loads(run.manifest)["dataset_sha256"]:
             raise ValueError("Dataset changed")
-        fmt = source.source_format
+        fmt = source.replay_format
         if fmt == EQUITY_FORMAT or fmt == EQUITY_SERIES_FORMAT or fmt == EQUITY_DAILY_FORMAT:
             history = load_equity_history(
                 read_equity_bundle(database, source), source.instrument, fmt

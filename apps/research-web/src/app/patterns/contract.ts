@@ -158,7 +158,8 @@ export function catalog(v: unknown): Catalog {
   };
 }
 export function resolution(source?: string) {
-  if (source === 'us-equity-daily') return 'daily';
+  if (source === 'us-equity-daily' || source === 'pattern-daily')
+    return 'daily';
   return source?.startsWith('us-equity-') ? 'minute' : 'hourly';
 }
 export function baseUnit(source?: string) {

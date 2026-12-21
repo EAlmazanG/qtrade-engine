@@ -30,7 +30,7 @@ SESSION_EVENTS = {
 
 
 def frames(source: str) -> dict[str, int]:
-    if source == "us-equity-daily":
+    if source in ("us-equity-daily", "pattern-daily"):
         return DAILY
     if source in ("us-equity-session", "us-equity-series"):
         return MINUTES

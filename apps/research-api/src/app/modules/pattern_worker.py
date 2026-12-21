@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.modules.datasets.model import DatasetRecord
 from app.modules.datasets.storage import read_dataset, read_equity_bundle
+from app.modules.pattern_archive import unpack
 from app.modules.pattern_model import PatternJob
 from app.modules.pattern_router import Submission
 
@@ -27,6 +28,11 @@ class CancelledError(Exception):
 
 def load_samples(db: Session, data: DatasetRecord) -> list[Sample]:
     fmt = data.source_format
+    if fmt in ("pattern-hourly", "pattern-daily"):
+        symbol, kind, observations = unpack(read_equity_bundle(db, data))
+        if (symbol, kind) != (data.instrument, fmt):
+            raise ValueError("Unexpected history identity")
+        return observations
     samples: list[Sample] = []
     if fmt == EQUITY_FORMAT or fmt == EQUITY_SERIES_FORMAT or fmt == EQUITY_DAILY_FORMAT:
         sessions = load_equity_history(read_equity_bundle(db, data), data.instrument, fmt)
@@ -118,7 +124,7 @@ def analyze(db: Session, body: Submission, poll: Callable[[], None]) -> str:
             block_size=7800
             if fmt in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT)
             else 252
-            if fmt == EQUITY_DAILY_FORMAT
+            if fmt in (EQUITY_DAILY_FORMAT, "pattern-daily")
             else 720,
             poll=poll,
         )

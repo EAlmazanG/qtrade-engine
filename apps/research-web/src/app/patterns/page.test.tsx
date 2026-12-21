@@ -238,6 +238,9 @@ test('submits a bounded multi-asset study and blocks duplicate horizons', async 
     }));
   global.fetch = mock;
   render(<Patterns />);
+  fireEvent.change(await screen.findByLabelText('History'), {
+    target: { value: id },
+  });
   fireEvent.click(await screen.findByLabelText('Run robustness checks'));
   const horizons = screen.getByLabelText(/Horizons in original/);
   fireEvent.change(horizons, { target: { value: '5, 5' } });
