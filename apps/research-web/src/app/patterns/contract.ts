@@ -1,3 +1,4 @@
+import { assets, options, type Asset, type Options } from './robustness';
 export type Job = {
   configuration?: string;
   id: string;
@@ -27,8 +28,10 @@ export type Row = {
   adverse_bps: number | null;
 };
 export type Report = {
+  assets?: Asset[];
   id: string;
   config: {
+    robustness?: Options;
     combination?: string[];
     source?: string;
     clock?: string;
@@ -115,6 +118,8 @@ export function report(v: unknown): Report {
     const c = v.config;
     if (
       obj(c) &&
+      ((v.assets === undefined && c.robustness === undefined) ||
+        (assets(v.assets) && options(c.robustness))) &&
       (c.source === undefined || typeof c.source === 'string') &&
       (c.clock === undefined || typeof c.clock === 'string') &&
       (c.embargo_bars === undefined || Number.isSafeInteger(c.embargo_bars)) &&
@@ -217,6 +222,7 @@ export function settings(item: Job) {
   const value: unknown = JSON.parse(item.configuration ?? '{}');
   if (!obj(value)) throw Error('Invalid configuration');
   return {
+    robustness: options(value.robustness) ? value.robustness : undefined,
     parent: id(value.parent_id) ? String(value.parent_id) : undefined,
     names: strings(value.combination) ? value.combination : [],
     cost: typeof value.cost_bps === 'string' ? value.cost_bps : '',

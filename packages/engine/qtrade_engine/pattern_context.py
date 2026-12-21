@@ -128,7 +128,7 @@ def _aggregate(bars: list[Candle]) -> Candle:
     )
 
 
-class _Frame:
+class ClosedFrame:
     def __init__(self, frame: str, source: str) -> None:
         self.frame = frame
         self.sizes = frames(source)
@@ -208,7 +208,7 @@ class ContextScanner:
 
     def reset(self) -> None:
         self.higher = {
-            f: _Frame(f, self.source) for f in {r.frame for r in self.rules} if f != "base"
+            f: ClosedFrame(f, self.source) for f in {r.frame for r in self.rules} if f != "base"
         }
         self.base: deque[Observation] = deque(maxlen=100)
         self.last = None

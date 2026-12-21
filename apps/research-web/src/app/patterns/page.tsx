@@ -18,11 +18,14 @@ import {
   type Job,
 } from './contract';
 import { Picker, useLabel } from './picker';
+import { RobustSetup, RobustResults } from './robust-view';
+import { draft, prepare } from './robustness';
 import { Results } from './results';
 
 export default function Patterns() {
   const { t, language } = useLocale(),
     label = useLabel();
+  const [advanced, setAdvanced] = useState(draft());
   const [library, setLibrary] = useState<Dataset[]>([]);
   const [events, setEvents] = useState<Catalog>({
     events: [],
@@ -146,7 +149,7 @@ export default function Patterns() {
     };
   }, [active, busy]);
   async function send(form?: FormData) {
-    if (form && (bps === null || !validCount)) return;
+    if (form && (bps === null || !validCount || validation.issue)) return;
     if (form && combining && (issue || selection.length < 2)) return;
     setSending(true);
     setError(false);
@@ -158,6 +161,7 @@ export default function Patterns() {
             body: JSON.stringify({
               dataset_id: form.get('asset'),
               cost_bps: bps,
+              robustness: advanced.enabled ? validation.options : undefined,
               studies: total,
               combination: combining ? selection : [],
               parent_id: parent?.id,
@@ -175,7 +179,7 @@ export default function Patterns() {
     }
   }
   const [combining, setCombining] = useState(false);
-  function edit(names: string[]) {
+  function edit(names: string[], selectedAsset?: string) {
     window.history.replaceState(null, '', window.location.pathname);
     setParent(
       names.length && active?.status === 'completed' ? active : undefined,
@@ -184,7 +188,14 @@ export default function Patterns() {
     setCombining(names.length > 0);
     setCost(costPercent(previous?.cost ?? '', language));
     setCount(String(names.length && previous ? previous.studies : 0));
-    setAsset(active?.dataset_id ?? '');
+    const assetId = selectedAsset ?? active?.dataset_id ?? '';
+    const saved = draft(names.length ? previous?.robustness : undefined);
+    if (selectedAsset && active && selectedAsset !== active.dataset_id)
+      saved.additional = saved.additional.map((x) =>
+        x === selectedAsset ? active.dataset_id : x,
+      );
+    setAdvanced(saved);
+    setAsset(assetId);
     setEditing(true);
     setExpanded(false);
     window.scrollTo(0, 0);
@@ -194,6 +205,13 @@ export default function Patterns() {
   const frames = events.frames[resolution(source)] ?? ['base'];
   const issue = combining ? checkSelection(selection, events, frames) : '';
   const current = library.find((x) => x.id === asset) ?? library[0];
+  const validation = prepare(
+    advanced,
+    combining,
+    library,
+    current,
+    frames.length,
+  );
   const [cost, setCost] = useState('');
   const [count, setCount] = useState('0');
   const minimum = parent ? settings(parent).studies : 0;
@@ -276,7 +294,10 @@ export default function Patterns() {
                   aria-label={t('History')}
                   name="asset"
                   value={current.id}
-                  onChange={(e) => setAsset(e.target.value)}
+                  onChange={(e) => {
+                    setAsset(e.target.value);
+                    setAdvanced({ ...advanced, additional: [] });
+                  }}
                 >
                   {library.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -381,6 +402,15 @@ export default function Patterns() {
                   </div>
                 </div>
               </section>
+              <RobustSetup
+                value={advanced}
+                change={setAdvanced}
+                library={library}
+                current={current}
+                combo={combining}
+                work={validation.work}
+                issue={validation.issue}
+              />
             </div>
             <aside className="study-preview">
               <strong>{t('Study preview')}</strong>
@@ -417,12 +447,24 @@ export default function Patterns() {
               <hr />
               <strong>{t('Return after entry')}</strong>
               <div className="study-ruler">
-                {[1, 5, 10, 20].map((n) => (
+                {(advanced.enabled
+                  ? validation.issue
+                    ? []
+                    : validation.options.horizons
+                  : [1, 5, 10, 20]
+                ).map((n) => (
                   <span key={n}>{n}</span>
                 ))}
               </div>
               <small>
                 {t('Bars of')} {unit}
+                {advanced.enabled &&
+                  ' · ' +
+                    t('Robustness') +
+                    ' · ' +
+                    (advanced.additional.length + 1) +
+                    ' × ' +
+                    t('Asset')}
               </small>
               <p>
                 {t(
@@ -434,6 +476,7 @@ export default function Patterns() {
                 type="submit"
                 disabled={
                   sending ||
+                  Boolean(validation.issue) ||
                   (cost !== '' && bps === null) ||
                   (combining && (Boolean(issue) || selection.length < 2))
                 }
@@ -482,9 +525,20 @@ export default function Patterns() {
               </a>
             </p>
           )}
-          {!editing && active && data && (
-            <Results data={data} id={active.id} reuse={edit} />
-          )}
+          {!editing &&
+            active &&
+            data &&
+            (data.assets && data.config.robustness ? (
+              <RobustResults
+                report={data}
+                assets={data.assets}
+                options={data.config.robustness}
+                id={active.id}
+                reuse={edit}
+              />
+            ) : (
+              <Results data={data} id={active.id} reuse={edit} />
+            ))}
         </>
       )}
       {expanded && (
@@ -530,6 +584,7 @@ export default function Patterns() {
                       )
                     : t('Scan all patterns')}
                   <small>
+                    {config.robustness && t('Robustness') + ' · '}
                     {costPercent(config.cost, language)} % ·{' '}
                     {t('Total attempts')} {config.studies} · {s.id.slice(0, 8)}
                   </small>

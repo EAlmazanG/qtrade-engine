@@ -26,3 +26,5 @@ The [pattern laboratory](../runbooks/pattern-lab.md) at /patterns runs independe
 New study starts with a history and offers a full scan or a combination of two to four conditions. Switching modes retains the draft and only submits conditions in combination mode. Study history lists queued and completed jobs separately from the editor. The detail view shows the tested signal above its comparison groups.
 
 Patterns lets users combine [events and prior states](../runbooks/pattern-lab.md#timeframes-and-prior-context) across supported timeframes. It displays a horizon matrix, current queue, paginated history, parent links and a candidate filter. See the [agent workflow](../runbooks/pattern-lab.md#agent-workflow).
+
+The optional [robustness view](../runbooks/pattern-lab.md#robustness-studies) groups results by asset, clock, horizon and direction. Refinements carry the selected history and study count into the manual editor.

@@ -117,6 +117,9 @@ class Result:
     eligible_controls: int
 
 
+Matches = dict[tuple[str, str], list[tuple[int, int]]]
+
+
 class Comparison:
     def __init__(self) -> None:
         self.count = self.censored = 0
@@ -199,6 +202,7 @@ def compare(
     family: int,
     poll: Callable[[], None] | None = None,
     embargo: int = 140,
+    matches_out: Matches | None = None,
 ) -> list[Result]:
     stats = {name: Comparison() for name in EVENTS}
     candidates: dict[tuple[int | None, str], deque[int]] = defaultdict(deque)
@@ -228,7 +232,11 @@ def compare(
                 if j <= row.last_exit or events[j].segment != event.segment:
                     break
                 if name not in events[j].names:
-                    row.add(data, i, j, horizon, cost, i // block_size)
+                    if matches_out is not None:
+                        matches_out.setdefault((name, "none"), []).append((i, j))
+                    else:
+                        row.add(data, i, j, horizon, cost, i // block_size)
+                    row.last_exit = end
                     break
     return [s.result(name, horizon, family) for name, s in stats.items()]
 
@@ -258,6 +266,7 @@ def compare_joint(
     names: tuple[str, ...],
     poll: Callable[[], None] | None = None,
     embargo: int = 140,
+    matches_out: Matches | None = None,
 ) -> list[Result]:
     """Match the same joint events to every comparator before inspecting returns."""
     selected = frozenset(names)
@@ -293,6 +302,11 @@ def compare_joint(
         if censored or len(matches) != len(rows):
             continue
         for mask, row in rows.items():
+            if matches_out is not None:
+                matches_out.setdefault(
+                    ("+".join(names), "+".join(sorted(mask)) or "none"), []
+                ).append((i, matches[mask]))
+                continue
             row.add(data, i, matches[mask], horizon, cost, i // block_size)
             if event.evidence and len(row.returns) <= 5:
                 row.examples[-1]["matched_closes"] = dict(event.evidence)
@@ -353,33 +367,7 @@ def study(
     names = canonical_combination(combination)
     rules = validate_conditions(names, source)
     context = ContextScanner(source, names) if any("@" in key for key in names) else None
-    embargo = 140
-    if context:
-        embargo = max(
-            140,
-            max(
-                (max(140, warmup(r.event)) + r.window + r.lag) * frames(source)[r.frame]
-                for r in rules
-            ),
-        )
-        if any(r.event == "high_volume" and r.frame not in ("1d", "1w", "1mo") for r in rules):
-            session = (
-                390
-                if source in ("us-equity-session", "us-equity-series")
-                else 1
-                if source == "us-equity-daily"
-                else 24
-            )
-            embargo = max(
-                embargo,
-                20 * session
-                + max(
-                    (r.window + r.lag) * frames(source)[r.frame]
-                    for r in rules
-                    if r.event == "high_volume"
-                ),
-            )
-        block_size = max(block_size, 4 * embargo)
+    block_size, embargo = matching_limits(source, rules, block_size)
     config = {
         "version": 3 if context else 2,
         "clock": context.clock if context else "base",
@@ -430,3 +418,34 @@ def study(
         "results": results,
         "candidates": shortlist(results),
     }
+
+
+def matching_limits(source: str, rules: tuple[Condition, ...], block_size: int) -> tuple[int, int]:
+    embargo = 140
+    if any("@" in r.key for r in rules):
+        embargo = max(
+            140,
+            max(
+                (max(140, warmup(r.event)) + r.window + r.lag) * frames(source)[r.frame]
+                for r in rules
+            ),
+        )
+        if any(r.event == "high_volume" and r.frame not in ("1d", "1w", "1mo") for r in rules):
+            session = (
+                390
+                if source in ("us-equity-session", "us-equity-series")
+                else 1
+                if source == "us-equity-daily"
+                else 24
+            )
+            embargo = max(
+                embargo,
+                20 * session
+                + max(
+                    (r.window + r.lag) * frames(source)[r.frame]
+                    for r in rules
+                    if r.event == "high_volume"
+                ),
+            )
+        block_size = max(block_size, 4 * embargo)
+    return block_size, embargo

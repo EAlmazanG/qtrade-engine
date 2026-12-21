@@ -215,3 +215,52 @@ test('keeps the fixed cost precision and rejects invalid percentages', () => {
   for (const invalid of ['', '-1', '100', '1,2.3', '0.0000001'])
     expect(toBasisPoints(invalid)).toBeNull();
 });
+
+test('submits a bounded multi-asset study and blocks duplicate horizons', async () => {
+  const other = { ...dataset, id: 'b'.repeat(64), instrument: 'SECOND' };
+  const mock = jest
+    .fn()
+    .mockImplementation(async (url: string, opts?: RequestInit) => ({
+      ok: true,
+      json: async () =>
+        url.endsWith('catalog')
+          ? { events: ['doji'], frames: { hourly: { base: 1, '4h': 4 } } }
+          : url.includes('datasets')
+            ? { items: [dataset, other], next_cursor: null }
+            : opts?.method === 'POST'
+              ? {
+                  id,
+                  dataset_id: id,
+                  status: 'cancelled',
+                  created_at: '2022-01-01',
+                }
+              : [],
+    }));
+  global.fetch = mock;
+  render(<Patterns />);
+  fireEvent.click(await screen.findByLabelText('Run robustness checks'));
+  const horizons = screen.getByLabelText(/Horizons in original/);
+  fireEvent.change(horizons, { target: { value: '5, 5' } });
+  expect(screen.getByRole('alert').textContent).toMatch(/distinct horizons/);
+  fireEvent.change(horizons, { target: { value: '50, 5' } });
+  fireEvent.change(screen.getByLabelText('Total cost per trade (%)'), {
+    target: { value: '0,1' },
+  });
+  fireEvent.click(screen.getByLabelText(/Explore up to/));
+  fireEvent.click(screen.getByLabelText(/SECOND/));
+  fireEvent.click(screen.getByText('Analyze patterns'));
+  const post = mock.mock.calls.find(([, opts]) => opts?.method === 'POST');
+  expect(JSON.parse(post![1].body).robustness).toEqual({
+    all_frames: true,
+    auto_pairs: true,
+    horizons: [5, 50],
+    stop: 100,
+    target: 200,
+    additional: [other.id],
+  });
+  await screen.findByText('Review settings');
+});
+
+test('rejects invalid robustness payloads', () => {
+  expect(() => report({ ...data, assets: [{ reports: [{}] }] })).toThrow();
+});

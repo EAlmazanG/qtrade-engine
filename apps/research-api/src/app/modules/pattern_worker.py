@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from decimal import Decimal
+from hashlib import sha256
 
 from qtrade_research.backtest import (
     EQUITY_DAILY_FORMAT,
@@ -10,6 +11,7 @@ from qtrade_research.backtest import (
     load_equity_history,
 )
 from qtrade_research.pattern_lab import Sample, study
+from qtrade_research.pattern_robustness import evaluate
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -23,8 +25,7 @@ class CancelledError(Exception):
     pass
 
 
-def analyze(db: Session, body: Submission, poll: Callable[[], None]) -> str:
-    data = db.get_one(DatasetRecord, body.dataset_id)
+def load_samples(db: Session, data: DatasetRecord) -> list[Sample]:
     fmt = data.source_format
     samples: list[Sample] = []
     if fmt == EQUITY_FORMAT or fmt == EQUITY_SERIES_FORMAT or fmt == EQUITY_DAILY_FORMAT:
@@ -50,7 +51,59 @@ def analyze(db: Session, body: Submission, poll: Callable[[], None]) -> str:
                     reset=i > 0 and candles[i - 1].closed_at != bar.opened_at,
                 )
             )
-    symbol, digest = data.instrument, data.sha256
+    return samples
+
+
+def analyze(db: Session, body: Submission, poll: Callable[[], None]) -> str:
+    data = db.get_one(DatasetRecord, body.dataset_id)
+    symbol, digest, fmt = data.instrument, data.sha256, data.source_format
+    if body.robustness:
+        options = body.robustness
+        plan = options.plan()
+        ids = (body.dataset_id, *options.additional)
+        family = plan.family(fmt, body.combination, len(ids), body.studies)
+        config = {
+            "version": 4,
+            "instrument": symbol,
+            "source": fmt,
+            "first": data.first_opened_at,
+            "last": data.last_closed_at,
+            "bars": data.candle_count,
+            "method": "paired-development-70-30-v1",
+            **body.model_dump(mode="json"),
+        }
+        assets = []
+        for key in ids:
+            poll()
+            item = db.get_one(DatasetRecord, key)
+            samples = load_samples(db, item)
+            meta = {
+                "id": key,
+                "instrument": item.instrument,
+                "sha256": item.sha256,
+                "first": item.first_opened_at,
+                "last": item.last_closed_at,
+                "bars": len(samples),
+            }
+            db.rollback()
+            reports = evaluate(
+                samples, fmt, body.combination, plan, float(body.cost_bps), family, poll
+            )
+            assets.append({**meta, "reports": reports})
+            del samples
+        fingerprint = sha256(
+            encode_json([config, [a["sha256"] for a in assets]]).encode()
+        ).hexdigest()
+        return encode_json(
+            {
+                "id": fingerprint,
+                "config": config,
+                "family_size": family,
+                "assets": assets,
+                "results": [],
+            }
+        )
+    samples = load_samples(db, data)
     db.rollback()
     return encode_json(
         study(

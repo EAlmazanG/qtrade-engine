@@ -992,3 +992,50 @@ async def test_context_job_preserves_time_and_validates_frames(environment: Envi
     }
     assert len(report["results"]) == 28
     assert not report["candidates"]
+
+
+@pytest.mark.asyncio
+async def test_robustness_contract(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    key = (await submission(api))["dataset_id"]
+    body = {"dataset_id": key, "cost_bps": "8"}
+    options = {"horizons": [1, 50], "all_frames": True, "auto_pairs": True}
+    for bad in [{"horizons": [0]}, {"horizons": [1, 1]}, {"stop": 0}, {"additional": [key]}]:
+        assert (
+            await api.post(path, json={**body, "robustness": {**options, **bad}})
+        ).status_code == 422
+    response = await api.post(path, json={**body, "robustness": options})
+    assert response.status_code == 200
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
+    assert report["config"]["version"] == 4
+    assert report["config"]["robustness"]["horizons"] == [1, 50]
+    assert len(report["assets"][0]["reports"]) == 7
+    assert report["assets"][0]["reports"][0]["rows"] == []
+
+
+@pytest.mark.asyncio
+async def test_multiple_pattern_histories(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    key = (await submission(api))["dataset_id"]
+    second = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "ETH/EUR", "source_format": "kraken-ohlcvt"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=DATA.read_bytes().replace(b"95,102", b"96,102"),
+    )
+    assert second.status_code == 201
+    options = {"horizons": [1], "additional": [second.json()["id"]]}
+    response = await api.post(
+        path, json={"dataset_id": key, "robustness": options, "cost_bps": "8"}
+    )
+    assert response.status_code == 200
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
+    assert [a["instrument"] for a in report["assets"]] == ["BTC/EUR", "ETH/EUR"]
