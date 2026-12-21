@@ -4,20 +4,20 @@ import { type Catalog, decode, encode } from './contract';
 
 export function useLabel() {
   const { t } = useLocale();
-  return (id: string) =>
+  return (id: string, unit?: string) =>
     id
       .split('+')
       .map((key) => {
         const { event, frame, n, lag } = decode(key);
         const name = t(event.replaceAll('_', ' '));
-        if (!key.includes('@')) return name;
+        if (!key.includes('@')) return unit ? name + ' · ' + unit : name;
         const look = n > 1 ? ' · ' + t('Last') + ' ' + n : '';
         return (
           name +
           ' · ' +
-          (frame === 'base' ? t('Native') : frame) +
+          (frame === 'base' ? (unit ?? t('Native')) : frame) +
           look +
-          (lag ? ' · −' + lag : '')
+          (lag ? ' · ' + t('Skip') + ' ' + lag : '')
         );
       })
       .join(' + ');
@@ -53,6 +53,7 @@ export function Picker({
     (label(x) + ' ' + x).toLowerCase().includes(filter.toLowerCase()),
   );
   function add(event: string) {
+    if (selection.length >= 4) return;
     const options = catalog.nativeOnly.includes(event) ? ['base'] : frames;
     const available = options.find(
       (frame) =>
@@ -61,7 +62,8 @@ export function Picker({
         ),
     );
     const frame = available ?? 'base';
-    setCombine(true);
+    setExpanded(false);
+    setFilter('');
     change([
       ...selection,
       encode({ event, frame, n: 1, lag: available ? 0 : 1 }, catalog),
@@ -69,30 +71,51 @@ export function Picker({
   }
   return (
     <section className="lab-picker">
-      <div className="pattern-tabs">
+      <h2>
+        <i>02</i>
+        {t('What do you want to test?')}
+      </h2>
+      <div className="study-modes">
         <button
+          type="button"
           aria-pressed={!combine}
           onClick={() => {
             setCombine(false);
-            change([]);
+            setExpanded(false);
             setStates(false);
+            setFilter('');
           }}
         >
-          {t('Individual')} · {catalog.events.length}
+          <strong>{t('Scan all patterns')}</strong>
+          <small>{t('Measure each pattern independently.')}</small>
         </button>
         <button
+          type="button"
           aria-pressed={combine}
           onClick={() => {
             setCombine(true);
-            setExpanded(true);
+            setExpanded(!selection.length);
+            setFilter('');
           }}
         >
-          {t('Combine')}
-        </button>
-        <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-          {t('Catalog')} {expanded ? '−' : '+'}
+          <strong>{t('Combine')}</strong>
+          <small>
+            {t('Test whether 2–4 conditions work better together.')}
+          </small>
         </button>
       </div>
+      {!combine && (
+        <details className="study-list">
+          <summary>
+            {t('Included patterns')} · {catalog.events.length}
+          </summary>
+          <ul>
+            {catalog.events.map((x) => (
+              <li key={x}>{label(x)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {combine && (
         <>
           {selection.map((key, i) => {
@@ -111,7 +134,9 @@ export function Picker({
             return (
               <div className="context-row" key={i}>
                 <div>
-                  <small>{t(state ? 'State' : 'Event')}</small>
+                  <small>
+                    {i + 1} · {t(state ? 'State' : 'Event')}
+                  </small>
                   <strong>{label(rule.event)}</strong>
                 </div>
                 <label>
@@ -132,7 +157,7 @@ export function Picker({
                     ))}
                   </select>
                 </label>
-                <label>
+                <label hidden={state}>
                   {t('Window')}
                   <select
                     disabled={state}
@@ -160,78 +185,107 @@ export function Picker({
                   </select>
                 </label>
                 <button
+                  type="button"
                   aria-label={t('Repeat') + ' ' + label(rule.event)}
                   title={t('Repeat')}
                   disabled={selection.length >= 4}
                   onClick={() => add(rule.event)}
                 >
-                  ＋
+                  {t('Repeat')}
                 </button>
                 <button
+                  type="button"
                   aria-label={t('Remove') + ' ' + label(rule.event)}
                   onClick={() => change(selection.filter((_, j) => i !== j))}
                 >
-                  ×
+                  {t('Remove')}
                 </button>
               </div>
             );
           })}
-          {issue ? (
-            <p role="alert">{t(issue)}</p>
-          ) : (
-            <p>
-              {t(
-                'Combine 2–4 conditions. Count only closed bars in each timeframe.',
-              )}
-            </p>
+          {issue && <p role="alert">{t(issue)}</p>}
+          {selection.length > 0 && (
+            <details className="study-list">
+              <summary>{t('How are bars counted?')}</summary>
+              <p>
+                {t(
+                  'A window of 3 with 1 skipped checks the three bars before the latest close. States use one close. Keep a current event on the shortest timeframe.',
+                )}
+              </p>
+            </details>
+          )}
+          {!expanded && selection.length < 4 && (
+            <button
+              type="button"
+              className="add-rule"
+              onClick={() => {
+                setExpanded(true);
+                setStates(false);
+              }}
+            >
+              + {t('Add condition')}
+            </button>
           )}
         </>
       )}
-      {expanded && (
-        <>
+      {combine && expanded && (
+        <div className="rule-library">
           <div className="pattern-tabs">
-            <button
-              aria-pressed={!states}
-              onClick={() => {
-                setStates(false);
-                setFilter('');
-              }}
-            >
-              {t('Events')}
-            </button>
-            <button
-              aria-pressed={states}
-              onClick={() => {
-                setStates(true);
-                setFilter('');
-              }}
-            >
-              {t('Trend and context')}
-            </button>
+            {['Events', 'Trend and context'].map((title, i) => (
+              <button
+                type="button"
+                key={title}
+                aria-pressed={states === Boolean(i)}
+                onClick={() => {
+                  setStates(Boolean(i));
+                  setFilter('');
+                }}
+              >
+                {t(title)}
+              </button>
+            ))}
             <input
               aria-label={t('Search catalog')}
               placeholder={t('Search catalog')}
               type="search"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (shown.length === 1) add(shown[0]);
+                }
+              }}
             />
           </div>
+          <p>
+            {t(
+              states
+                ? 'Choose a state that must be true at a close.'
+                : 'Choose an event that occurs on a specific bar.',
+            )}
+          </p>
+          {!shown.length && <p>{t('No matching patterns')}</p>}
           <div className="lab-catalog">
             {shown.map((x) => (
               <button
                 type="button"
                 key={x}
                 title={x}
-                aria-pressed={selection.some((k) => decode(k).event === x)}
                 disabled={selection.length >= 4}
                 onClick={() => add(x)}
               >
-                {selection.some((k) => decode(k).event === x) ? '＋ ' : ''}
+                <span aria-hidden="true">＋ </span>
                 {label(x)}
               </button>
             ))}
           </div>
-        </>
+          {selection.length > 0 && (
+            <button type="button" onClick={() => setExpanded(false)}>
+              {t('Cancel')}
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

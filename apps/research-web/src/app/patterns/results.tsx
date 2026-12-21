@@ -24,8 +24,8 @@ export function Results({
     !combo
       ? label(r.pattern)
       : r.comparator === 'none'
-        ? t('None selected')
-        : label(r.comparator ?? '');
+        ? t('No conditions met')
+        : label(r.comparator ?? '', baseUnit(c.source));
   const groups = new Map<string, Row[]>();
   const tests = new Map<string, Row[]>();
   for (const x of data.results) {
@@ -63,7 +63,8 @@ export function Results({
     <section>
       <div className="lab-tools">
         <h2>
-          {c.instrument} · {combo ? label(names.join('+')) : t('Individual')}
+          {c.instrument} ·{' '}
+          {combo ? t('Combined signal') : t('Scan all patterns')}
         </h2>
         <a
           href={'/api/research/patterns/' + id + '/report'}
@@ -72,6 +73,16 @@ export function Results({
           {t('Download JSON')} ↓
         </a>
       </div>
+      {combo && (
+        <div className="study-conditions">
+          {names.map((name, i) => (
+            <span key={name}>
+              {i > 0 && <b>{t('AND')} </b>}
+              {label(name, baseUnit(c.source))}
+            </span>
+          ))}
+        </div>
+      )}
       <p>
         {c.first.slice(0, 10)} – {c.last.slice(0, 10)} · {c.bars} {t('bars')} ·{' '}
         {c.cost_bps} {t('bps')} · {data.family_size} {t('comparisons')}
@@ -93,7 +104,7 @@ export function Results({
             setFilter('');
           }}
         >
-          {t('All results')} · {tests.size}
+          {t(combo ? 'All horizons' : 'All results')} · {tests.size}
         </button>
         <button
           aria-pressed={short}
@@ -107,8 +118,8 @@ export function Results({
         </button>
         <input
           type="search"
-          aria-label={t('Find pattern')}
-          placeholder={t('Find pattern')}
+          aria-label={t(combo ? 'Find comparison' : 'Find pattern')}
+          placeholder={t(combo ? 'Find comparison' : 'Find pattern')}
           value={filter}
           onChange={(e) => {
             setFilter(e.target.value);
@@ -123,7 +134,7 @@ export function Results({
             )
           : combo
             ? t(
-                'Same joint events against each subset. Cells show excess in bps.',
+                'Each row is a comparison group. Positive values mean the full signal earned more, in bps.',
               )
             : t(
                 'Excess vs. control in bps by horizon. Select a value for details.',
@@ -213,12 +224,23 @@ export function Results({
                 {t(row.horizon === 1 ? 'bar' : 'bars')}
               </small>
               <h3>
-                {combo ? t('Against') + ' ' : ''}
+                {combo ? t('Comparison group') + ' · ' : ''}
                 {heading(row)}
               </h3>
               <strong className={'verdict ' + row.status}>
                 {t(row.status)}
               </strong>
+              <p className="study-outcome">
+                {t(
+                  qualified
+                    ? 'Candidate for independent validation'
+                    : row.status === 'insufficient'
+                      ? 'Minimum 30 pairs and 12 non-tied blocks.'
+                      : combo
+                        ? 'The combination does not clear all controls.'
+                        : 'No positive net result with adjusted evidence.',
+                )}
+              </p>
               <dl>
                 {[
                   ['Excess (bps)', signed(row.excess_bps)],
@@ -255,19 +277,8 @@ export function Results({
                   </div>
                 ))}
               </dl>
-              <p>
-                {t(
-                  qualified
-                    ? 'Candidate for independent validation'
-                    : row.status === 'insufficient'
-                      ? 'Minimum 30 pairs and 12 non-tied blocks.'
-                      : combo
-                        ? 'The combination does not clear all controls.'
-                        : 'No positive net result with adjusted evidence.',
-                )}
-              </p>
               <button onClick={() => reuse(row.pattern.split('+'))}>
-                {t('Refine combination')} →
+                {t(combo ? 'Refine combination' : 'Combine this pattern')} →
               </button>
               {row.examples?.some((x) => x.matched_closes) && (
                 <details>

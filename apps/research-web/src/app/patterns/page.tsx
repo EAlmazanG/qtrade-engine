@@ -156,7 +156,7 @@ export default function Patterns() {
               dataset_id: form.get('asset'),
               cost_bps: form.get('cost'),
               studies: Number(form.get('studies')),
-              combination: selection,
+              combination: combining ? selection : [],
               parent_id: parent?.id,
             }),
           })
@@ -179,6 +179,8 @@ export default function Patterns() {
     );
     change(names);
     setCombining(names.length > 0);
+    setCost(previous?.cost ?? '');
+    setCount(String(names.length && previous ? previous.studies + 1 : 1));
     setAsset(active?.dataset_id ?? '');
     setEditing(true);
     setExpanded(false);
@@ -187,95 +189,200 @@ export default function Patterns() {
   const source = (library.find((x) => x.id === asset) ?? library[0])
     ?.source_format;
   const frames = events.frames[resolution(source)] ?? ['base'];
-  const issue = checkSelection(selection, events, frames);
+  const issue = combining ? checkSelection(selection, events, frames) : '';
+  const current = library.find((x) => x.id === asset) ?? library[0];
+  const [cost, setCost] = useState('');
+  const [count, setCount] = useState('1');
+  const [query, setQuery] = useState('');
+  const unit = baseUnit(source);
   const previous = active ? settings(active) : undefined;
   const pending = history.filter((s) =>
     ['queued', 'running'].includes(s.status),
   );
-  const visible = expanded
-    ? history
-    : [...pending, ...history.filter((s) => !pending.includes(s)).slice(0, 3)];
+  const visible = history.filter((s) => {
+    const item = library.find((x) => x.id === s.dataset_id);
+    const names = settings(s).names;
+    return [
+      item?.instrument,
+      s.id,
+      t(s.status),
+      names.length ? label(names.join('+')) : t('Scan all patterns'),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+  });
   return (
     <main className="research lab">
       <header className="research-header">
         <h1>{t('Patterns')}</h1>
-        {!editing && (
-          <button className="primary" onClick={() => edit([])}>
-            + {t('New study')}
+        <div className="study-nav">
+          <button
+            aria-pressed={editing && !expanded}
+            onClick={() => (editing ? setExpanded(false) : edit([]))}
+          >
+            {t('New study')}
           </button>
-        )}
+          <button aria-pressed={expanded} onClick={() => setExpanded(true)}>
+            {t('Study history')}
+            {pending.length > 0 && ' · ' + pending.length + ' ' + t('active')}
+          </button>
+          {!editing && (
+            <button aria-pressed={!expanded} onClick={() => setExpanded(false)}>
+              {t('Study details')}
+            </button>
+          )}
+        </div>
       </header>
       {error && (
         <p role="alert">{t('Unable to load the study. Retry or reload.')}</p>
       )}
       {!ready && !error && <p>{t('Loading…')}</p>}
-      {ready && editing && (
-        <>
-          {parent && (
-            <p>
-              {t('Based on')}{' '}
-              <a href={'?study=' + parent.id}>{parent.id.slice(0, 8)}</a>
-            </p>
-          )}
-          <Picker
-            catalog={events}
-            frames={frames}
-            unit={baseUnit(source)}
-            issue={issue}
-            selection={selection}
-            change={change}
-            combine={combining}
-            setCombine={setCombining}
-          />
-          {library.length ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void send(new FormData(e.currentTarget));
-              }}
-            >
-              <label>
-                {t('History')}
+      {ready &&
+        editing &&
+        (current ? (
+          <form
+            className="study-builder"
+            hidden={expanded}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send(new FormData(e.currentTarget));
+            }}
+          >
+            <div>
+              {parent && (
+                <p>
+                  {t('Based on')}{' '}
+                  <a href={'?study=' + parent.id}>{parent.id.slice(0, 8)}</a>
+                </p>
+              )}
+              <section>
+                <h2>
+                  <i>01</i>
+                  {t('Which market?')}
+                </h2>
                 <select
+                  aria-label={t('History')}
                   name="asset"
-                  value={
-                    library.some((x) => x.id === asset) ? asset : library[0]?.id
-                  }
+                  value={current.id}
                   onChange={(e) => setAsset(e.target.value)}
                 >
                   {library.map((x) => (
                     <option key={x.id} value={x.id}>
-                      {x.instrument} · {x.first_opened_at.slice(0, 10)} –{' '}
-                      {x.last_closed_at.slice(0, 10)} · {x.candle_count}{' '}
-                      {t('bars')} · {x.id.slice(0, 6)}
+                      {x.instrument} · {baseUnit(x.source_format)} ·{' '}
+                      {x.id.slice(0, 6)} · {x.first_opened_at.slice(0, 10)} –{' '}
+                      {x.last_closed_at.slice(0, 10)}
                     </option>
                   ))}
                 </select>
-              </label>
-              <label>
-                {t('Round trip (bps)')}
-                <input
-                  type="number"
-                  step="0.0001"
-                  min="0"
-                  max="9999.9999"
-                  name="cost"
-                  required
-                  defaultValue={previous?.cost}
-                  placeholder="—"
-                />
-              </label>
-              <label>
-                {t('Studies compared')}
-                <input
-                  type="number"
-                  name="studies"
-                  required
-                  min={parent ? settings(parent).studies + 1 : 1}
-                  max="1000000"
-                  defaultValue={parent ? settings(parent).studies + 1 : 1}
-                />
-              </label>
+                <small className="mobile-range">
+                  {current.first_opened_at.slice(0, 10)} –{' '}
+                  {current.last_closed_at.slice(0, 10)}
+                </small>
+              </section>
+              <Picker
+                catalog={events}
+                frames={frames}
+                unit={unit}
+                issue={issue}
+                selection={selection}
+                change={change}
+                combine={combining}
+                setCombine={setCombining}
+              />
+              <section>
+                <h2>
+                  <i>03</i>
+                  {t('Costs and prior studies')}
+                </h2>
+                <div className="study-costs">
+                  <div>
+                    <label>
+                      {t('Round trip (bps)')}
+                      <input
+                        type="number"
+                        step="0.0001"
+                        min="0"
+                        max="9999.9999"
+                        name="cost"
+                        required
+                        value={cost}
+                        onChange={(e) => setCost(e.target.value)}
+                        placeholder={t('e.g. 8')}
+                      />
+                    </label>
+                    <small>
+                      {t('Entry and exit combined. 10 bps = 0.1%.')}
+                    </small>
+                  </div>
+                  <div>
+                    <label>
+                      {t('Studies compared')}
+                      <input
+                        type="number"
+                        name="studies"
+                        required
+                        min={parent ? settings(parent).studies + 1 : 1}
+                        max="1000000"
+                        value={count}
+                        onChange={(e) => setCount(e.target.value)}
+                      />
+                    </label>
+                    <small>
+                      {t(
+                        'Count this study and previous attempts to adjust for multiple tests.',
+                      )}
+                    </small>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <aside className="study-preview">
+              <strong>{t('Study preview')}</strong>
+              <h2>
+                {current.instrument} · {unit}
+              </h2>
+              <small>
+                {current.candle_count.toLocaleString()} {t('bars')} ·{' '}
+                {t('Cost')} {cost || '—'} {t('bps')}
+              </small>
+              <hr />
+              {!combining ? (
+                <p>
+                  {events.events.length} {t('patterns tested separately')}
+                </p>
+              ) : (
+                <>
+                  <strong>{t('All conditions must hold')}</strong>
+                  <ol>
+                    {selection.map((k, i) => (
+                      <li key={i}>{label(k, unit)}</li>
+                    ))}
+                  </ol>
+                  {selection.length < 2 && (
+                    <p>
+                      {selection.length === 0
+                        ? t('Choose a first event.')
+                        : t('Add one more condition.')}
+                    </p>
+                  )}
+                </>
+              )}
+              <hr />
+              <strong>{t('Return after entry')}</strong>
+              <div className="study-ruler">
+                {[1, 5, 10, 20].map((n) => (
+                  <span key={n}>{n}</span>
+                ))}
+              </div>
+              <small>
+                {t('Bars of')} {unit}
+              </small>
+              <p>
+                {t(
+                  'Compare net returns with similar periods without the signal.',
+                )}
+              </p>
               <button
                 className="primary"
                 type="submit"
@@ -284,64 +391,71 @@ export default function Patterns() {
                   (combining && (Boolean(issue) || selection.length < 2))
                 }
               >
-                {t('Analyze patterns')}
+                {t(sending ? 'Sending…' : 'Analyze patterns')}
               </button>
-            </form>
-          ) : (
-            <a href="/assets">{t('Add history')}</a>
+            </aside>
+          </form>
+        ) : (
+          !expanded && <a href="/assets">{t('Add history')}</a>
+        ))}
+      {!expanded && (
+        <>
+          {!editing && active?.status === 'completed' && !data && !error && (
+            <p role="status">{t('Loading…')}</p>
           )}
-          <p>
-            {t(
-              'Compare signals with similar periods on the same asset over 1, 5, 10 and 20 bars. Include previous searches in the study count.',
-            )}
-          </p>
+          {!editing && busy && (
+            <p role="status">
+              {t(active.status)} ·{' '}
+              {library.find((x) => x.id === active.dataset_id)?.instrument} ·{' '}
+              {previous?.names.length
+                ? label(previous.names.join('+'))
+                : t('Scan all patterns')}{' '}
+              <button disabled={sending} onClick={() => void send()}>
+                {t('Cancel')}
+              </button>
+            </p>
+          )}
+          {!editing && active && !busy && active.status !== 'completed' && (
+            <p role="status">
+              {t(active.status)} ·{' '}
+              {library.find((x) => x.id === active.dataset_id)?.instrument} ·{' '}
+              {previous?.names.length
+                ? label(previous.names.join('+'))
+                : t('Scan all patterns')}{' '}
+              <button onClick={() => edit(previous?.names ?? [])}>
+                {t('Review settings')}
+              </button>
+            </p>
+          )}
+          {!editing && previous?.parent && (
+            <p>
+              {t('Based on')}{' '}
+              <a href={'?study=' + previous.parent}>
+                {previous.parent.slice(0, 8)}
+              </a>
+            </p>
+          )}
+          {!editing && active && data && (
+            <Results data={data} id={active.id} reuse={edit} />
+          )}
         </>
       )}
-      {!editing && busy && (
-        <p role="status">
-          {t(active.status)} ·{' '}
-          {library.find((x) => x.id === active.dataset_id)?.instrument} ·{' '}
-          {previous?.names.length
-            ? label(previous.names.join('+'))
-            : t('Individual')}{' '}
-          <button disabled={sending} onClick={() => void send()}>
-            {t('Cancel')}
-          </button>
-        </p>
-      )}
-      {!editing && active && !busy && active.status !== 'completed' && (
-        <p role="status">
-          {t(active.status)} ·{' '}
-          {library.find((x) => x.id === active.dataset_id)?.instrument} ·{' '}
-          {previous?.names.length
-            ? label(previous.names.join('+'))
-            : t('Individual')}{' '}
-          <button onClick={() => edit(previous?.names ?? [])}>
-            {t('Review settings')}
-          </button>
-        </p>
-      )}
-      {!editing && previous?.parent && (
-        <p>
-          {t('Based on')}{' '}
-          <a href={'?study=' + previous.parent}>
-            {previous.parent.slice(0, 8)}
-          </a>
-        </p>
-      )}
-      {!editing && active && data && (
-        <Results data={data} id={active.id} reuse={edit} />
-      )}
-      {history.length > 0 && (
+      {expanded && (
         <section className="lab-history">
           <div className="lab-tools">
             <h2>
-              {t('Studies')} · {pending.length} {t('active')}
+              {t('Studies')} · {visible.length}
+              {query.trim() && ' / ' + history.length}
             </h2>
-            <button onClick={() => setExpanded(!expanded)}>
-              {t(expanded ? 'Show recent' : 'View history')}
-            </button>
+            <input
+              type="search"
+              aria-label={t('Search studies')}
+              placeholder={t('Search studies')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </div>
+          {!visible.length && <p>{t('No studies to display.')}</p>}
           {visible.map((s) => {
             const config = settings(s);
             return (
@@ -360,8 +474,14 @@ export default function Patterns() {
                 </strong>
                 <span>
                   {config.names.length
-                    ? label(config.names.join('+'))
-                    : t('Individual')}
+                    ? label(
+                        config.names.join('+'),
+                        baseUnit(
+                          library.find((x) => x.id === s.dataset_id)
+                            ?.source_format,
+                        ),
+                      )
+                    : t('Scan all patterns')}
                   <small>
                     {config.cost} {t('bps')} · {config.studies}{' '}
                     {t('Studies compared')} · {s.id.slice(0, 8)}

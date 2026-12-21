@@ -72,7 +72,21 @@ test('opens a completed study, filters rows and inspects matched observations', 
   fireEvent.change(await screen.findByLabelText('Round trip (bps)'), {
     target: { value: '8' },
   });
+  fireEvent.click(screen.getByText('Combine'));
+  fireEvent.click(screen.getByRole('button', { name: 'doji' }));
+  expect(
+    (screen.getByText('Analyze patterns') as HTMLButtonElement).disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByText('Scan all patterns'));
+  fireEvent.click(screen.getByRole('button', { name: /Study history/ }));
+  expect(screen.queryByRole('button', { name: 'Analyze patterns' })).toBeNull();
+  fireEvent.click(screen.getByText('New study'));
+  expect(
+    (screen.getByLabelText('Round trip (bps)') as HTMLInputElement).value,
+  ).toBe('8');
   fireEvent.click(screen.getByText('Analyze patterns'));
+  const post = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'POST');
+  expect(JSON.parse(post![1].body).combination).toEqual([]);
   const button = await screen.findByRole('button', { name: 'doji' });
   button.focus();
   expect(document.activeElement).toBe(button);
@@ -118,8 +132,8 @@ test('requires every control and positive net return before showing a candidate'
     />,
   );
   fireEvent.click(screen.getByText('Candidates · 1'));
-  expect(screen.queryByRole('button', { name: /doji · 1 ·/ })).toBeNull();
-  expect(screen.getByRole('button', { name: /doji · 5 ·/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /doji · 1h · 1 ·/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /doji · 1h · 5 ·/ })).toBeTruthy();
   fireEvent.click(screen.getByText(/Refine combination/));
   expect(reuse).toHaveBeenCalledWith(['doji', 'high_volume']);
 });
@@ -150,7 +164,7 @@ test('repeats an event on a higher frame and adds a persistent state', async () 
   global.fetch = fetchMock;
   render(<Patterns />);
   fireEvent.click(await screen.findByText('Combine'));
-  fireEvent.click(screen.getByText('doji'));
+  fireEvent.click(screen.getByRole('button', { name: 'doji' }));
   fireEvent.click(screen.getByLabelText('Repeat doji'));
   const frames = screen.getAllByLabelText('Timeframe');
   expect((frames[1] as HTMLSelectElement).value).toBe('4h');
@@ -160,8 +174,12 @@ test('repeats an event on a higher frame and adds a persistent state', async () 
   fireEvent.change(screen.getAllByLabelText('Skip recent bars')[1], {
     target: { value: '1' },
   });
+  fireEvent.click(screen.getByText('Scan all patterns'));
+  expect(screen.queryByLabelText('Timeframe')).toBeNull();
+  fireEvent.click(screen.getByText('Combine'));
+  fireEvent.click(screen.getByText(/Add condition/));
   fireEvent.click(screen.getByText('Trend and context'));
-  fireEvent.click(screen.getByText('trend up'));
+  fireEvent.click(screen.getByRole('button', { name: 'trend up' }));
   fireEvent.change(screen.getAllByLabelText('Timeframe')[2], {
     target: { value: '4h' },
   });
