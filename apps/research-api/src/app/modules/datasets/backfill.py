@@ -26,12 +26,12 @@ def backfill(sessions: sessionmaker[Session]) -> int:
             if sha256(raw).hexdigest() != record.sha256:
                 raise ValueError(f"Source checksum mismatch for dataset {dataset_id}")
             if (
-                record.source_format == EQUITY_FORMAT
-                or record.source_format == EQUITY_SERIES_FORMAT
-                or record.source_format == EQUITY_DAILY_FORMAT
+                record.replay_format == EQUITY_FORMAT
+                or record.replay_format == EQUITY_SERIES_FORMAT
+                or record.replay_format == EQUITY_DAILY_FORMAT
             ):
                 raise ValueError(f"Unexpected legacy equity payload for dataset {dataset_id}")
-            dataset = load_hourly(raw, record.instrument, record.source_format)
+            dataset = load_hourly(raw, record.instrument, record.replay_format)
             if (
                 len(dataset.candles) != record.candle_count
                 or dataset.candles[0].opened_at.isoformat() != record.first_opened_at

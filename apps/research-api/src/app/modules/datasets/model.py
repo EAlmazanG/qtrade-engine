@@ -1,3 +1,5 @@
+from typing import Literal
+
 from qtrade_research.backtest import ResearchSourceFormat
 from sqlalchemy import ForeignKey, LargeBinary, String, false
 from sqlalchemy.orm import Mapped, mapped_column
@@ -44,18 +46,28 @@ class TradingRulesRecord(Base):
     source_sha256: Mapped[str] = mapped_column(String(64))
 
 
+PatternFormat = Literal["pattern-daily", "pattern-hourly"]
+PATTERN_FORMATS = ("pattern-daily", "pattern-hourly")
+
+
 class DatasetRecord(Base):
     __tablename__ = "research_datasets"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     sha256: Mapped[str] = mapped_column(String(64))
     instrument: Mapped[str] = mapped_column(String(16))
-    source_format: Mapped[ResearchSourceFormat] = mapped_column(String(24))
+    source_format: Mapped[ResearchSourceFormat | PatternFormat] = mapped_column(String(24))
     archived: Mapped[bool] = mapped_column(server_default=false())
     candle_count: Mapped[int]
     first_opened_at: Mapped[str] = mapped_column(String(32))
     last_closed_at: Mapped[str] = mapped_column(String(32))
     payload: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+
+    @property
+    def replay_format(self) -> ResearchSourceFormat:
+        if self.source_format == "pattern-daily" or self.source_format == "pattern-hourly":
+            raise ValueError("Pattern histories cannot be replayed")
+        return self.source_format
 
 
 class SnapshotRecord(Base):

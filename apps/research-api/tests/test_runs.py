@@ -1039,3 +1039,52 @@ async def test_multiple_pattern_histories(environment: Environment) -> None:
     assert process_pattern(sessions)
     report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
     assert [a["instrument"] for a in report["assets"]] == ["BTC/EUR", "ETH/EUR"]
+
+
+@pytest.mark.asyncio
+async def test_pattern_only_archive_is_isolated(environment: Environment) -> None:
+    from app.modules.pattern_archive import register, unpack
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+
+    def bundle(times: list[int]) -> bytes:
+        raw = BytesIO()
+        with ZipFile(raw, "w") as archive:
+            archive.writestr(
+                "metadata.json",
+                json.dumps(
+                    {
+                        "format": "pattern-hourly",
+                        "symbol": "TEST/EUR",
+                        "source": "fixture",
+                        "sha256": "a" * 64,
+                    }
+                ),
+            )
+            archive.writestr(
+                "bars.csv", "".join(f"{t},{t + 3600},10,12,8,11,30,0\n" for t in times)
+            )
+        return raw.getvalue()
+
+    raw = bundle([0, 3600, 10800])
+    assert [x.reset for x in unpack(raw)[2]] == [False, False, True]
+    for stamps in ([0, 0], [3600, 0], [0, 3601]):
+        with pytest.raises(ValueError):
+            unpack(bundle(stamps))
+    with sessions.begin() as db:
+        key = register(db, raw)
+        assert register(db, raw) == key
+    assert not (await api.get("/api/v1/datasets")).json()["items"]
+    assert (await api.get("/api/v1/datasets?include_patterns=true")).json()["items"][0]["id"] == key
+    for route, body in [
+        (RUNS, await submission(api)),
+        ("/api/v1/experiments", await experiment_submission(api)),
+    ]:
+        response = await api.post(route, json={**body, "dataset_id": key})
+        assert response.status_code == 422
+    path = "/api/v1/patterns"
+    job = (await api.post(path, json={"dataset_id": key, "cost_bps": "8"})).json()
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + job["id"] + "/report")).json()
+    assert report["config"]["bars"] == 3

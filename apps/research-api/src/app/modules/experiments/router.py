@@ -78,12 +78,12 @@ def submit_experiment(
         raise _error(404, "dataset_not_found", "Dataset not found")
     try:
         spec = parse_experiment(submission.configuration)
-        if dataset.source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT):
+        if dataset.replay_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT):
             quantity = spec.parameters.order_quantity
             if quantity != quantity.to_integral_value():
                 raise ValueError("Equity experiments require a whole-share order quantity")
         _, planned, _ = check_budget(dataset.candle_count, spec)
-        identity = identify(dataset.sha256, dataset.instrument, dataset.source_format, spec)
+        identity = identify(dataset.sha256, dataset.instrument, dataset.replay_format, spec)
     except (ValueError, DecimalException) as error:
         raise _error(422, "invalid_experiment", str(error)) from error
     experiment_id = digest(asdict(identity))

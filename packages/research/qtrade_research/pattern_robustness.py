@@ -324,7 +324,7 @@ def evaluate(
         rules = tuple(Condition.parse(n) for n in names)
         base = (
             252
-            if source == "us-equity-daily"
+            if source in ("us-equity-daily", "pattern-daily")
             else 720
             if "2h" in frames(source)
             else 7800

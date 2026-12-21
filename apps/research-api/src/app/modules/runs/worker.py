@@ -75,17 +75,17 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
             manifest = create_manifest(
                 dataset.sha256,
                 dataset.instrument,
-                dataset.source_format,
+                dataset.replay_format,
                 parse_parameters(run.parameters.encode(), strategy),
             )
             stored_manifest = run.manifest
             if (
-                dataset.source_format == EQUITY_FORMAT
-                or dataset.source_format == EQUITY_SERIES_FORMAT
-                or dataset.source_format == EQUITY_DAILY_FORMAT
+                dataset.replay_format == EQUITY_FORMAT
+                or dataset.replay_format == EQUITY_SERIES_FORMAT
+                or dataset.replay_format == EQUITY_DAILY_FORMAT
             ):
                 raw = read_equity_bundle(database, dataset)
-                source_format = dataset.source_format
+                source_format = dataset.replay_format
                 candles = None
             else:
                 candles = read_dataset(database, dataset, market)

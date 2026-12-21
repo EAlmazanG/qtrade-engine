@@ -40,6 +40,7 @@ export function RobustSetup({
       Math.ceil((x.candle_count - Math.floor(x.candle_count * 0.7)) / block) <
         12,
   );
+  const [find, setFind] = useState('');
   const others = library.filter(
     (x) =>
       x.instrument !== current.instrument &&
@@ -120,32 +121,47 @@ export function RobustSetup({
             {!others.length && (
               <p>{t('No other histories with this format.')}</p>
             )}
-            {others.map((x) => (
-              <label key={x.id} className="rb-check">
-                <input
-                  type="checkbox"
-                  checked={value.additional.includes(x.id)}
-                  disabled={
-                    !value.additional.includes(x.id) &&
-                    (value.additional.length >= 3 ||
-                      others.some(
-                        (y) =>
-                          y.instrument === x.instrument &&
-                          value.additional.includes(y.id),
-                      ))
-                  }
-                  onChange={(e) =>
-                    patch({
-                      additional: e.target.checked
-                        ? [...value.additional, x.id]
-                        : value.additional.filter((id) => id !== x.id),
-                    })
-                  }
-                />
-                {x.instrument} · {x.first_opened_at.slice(0, 10)} –{' '}
-                {x.last_closed_at.slice(0, 10)} · {x.id.slice(0, 6)}
-              </label>
-            ))}
+            {others.length > 8 && (
+              <input
+                type="search"
+                aria-label={t('Find a symbol')}
+                placeholder={t('Find a symbol')}
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+              />
+            )}
+            {others
+              .filter(
+                (x) =>
+                  value.additional.includes(x.id) ||
+                  x.instrument.includes(find.trim().toUpperCase()),
+              )
+              .map((x) => (
+                <label key={x.id} className="rb-check">
+                  <input
+                    type="checkbox"
+                    checked={value.additional.includes(x.id)}
+                    disabled={
+                      !value.additional.includes(x.id) &&
+                      (value.additional.length >= 3 ||
+                        others.some(
+                          (y) =>
+                            y.instrument === x.instrument &&
+                            value.additional.includes(y.id),
+                        ))
+                    }
+                    onChange={(e) =>
+                      patch({
+                        additional: e.target.checked
+                          ? [...value.additional, x.id]
+                          : value.additional.filter((id) => id !== x.id),
+                      })
+                    }
+                  />
+                  {x.instrument} · {x.first_opened_at.slice(0, 10)} –{' '}
+                  {x.last_closed_at.slice(0, 10)} · {x.id.slice(0, 6)}
+                </label>
+              ))}
           </details>
           <p>
             {t('Estimated bar visits')} · {work.toLocaleString(language)}

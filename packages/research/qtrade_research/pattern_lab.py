@@ -62,7 +62,9 @@ def detect(
             regime = "unknown"
         obs = scanner.update(
             x.bar,
-            slot=0 if context and context.source == "us-equity-daily" else x.slot,
+            slot=0
+            if context and context.source in ("us-equity-daily", "pattern-daily")
+            else x.slot,
             session_open=x.session_open,
             session_minutes=minute,
         )
@@ -435,7 +437,7 @@ def matching_limits(source: str, rules: tuple[Condition, ...], block_size: int) 
                 390
                 if source in ("us-equity-session", "us-equity-series")
                 else 1
-                if source == "us-equity-daily"
+                if source in ("us-equity-daily", "pattern-daily")
                 else 24
             )
             embargo = max(

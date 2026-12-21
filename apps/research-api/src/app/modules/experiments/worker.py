@@ -95,7 +95,7 @@ def process_experiment(
         with sessions() as database:
             run = database.get_one(ExperimentRecord, experiment_id)
             dataset = database.get_one(DatasetRecord, run.dataset_id)
-            source_format = dataset.source_format
+            source_format = dataset.replay_format
             if (
                 source_format == EQUITY_FORMAT
                 or source_format == EQUITY_SERIES_FORMAT
@@ -109,7 +109,7 @@ def process_experiment(
             identity = identify(
                 dataset.sha256,
                 dataset.instrument,
-                dataset.source_format,
+                dataset.replay_format,
                 parse_experiment(json.loads(run.configuration)),
             )
         workers = int(os.environ.get("QTRADE_RESEARCH_WORKERS", "0"))

@@ -848,5 +848,7 @@
   "Validation cannot reach 12 blocks. Results will be descriptive only.": "La validación no alcanza 12 bloques. Solo obtendrás resultados descriptivos.",
   "Correction factor": "Factor de corrección",
   "Discovery evidence": "Evidencia en exploración",
-  "Short simulation excludes borrowing availability and financing.": "La simulación de cortos no comprueba disponibilidad de préstamo ni incluye financiación."
+  "Short simulation excludes borrowing availability and financing.": "La simulación de cortos no comprueba disponibilidad de préstamo ni incluye financiación.",
+  "Signal research only. Price returns exclude dividends. Gaps reset the indicators.": "Solo para patrones. Rentabilidad sin dividendos. Los huecos reinician los indicadores.",
+  "No matching symbols": "No hay símbolos que coincidan"
 }
