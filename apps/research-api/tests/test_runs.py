@@ -888,3 +888,154 @@ async def test_daily_equity_report_matches_cli(environment: Environment, tmp_pat
         ]
     )
     assert report.content == cli.rstrip(b"\n")
+
+
+@pytest.mark.asyncio
+async def test_pattern_job_isolated_cancel_retry_and_report(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    data = await submission(api)
+    path = "/api/v1/patterns"
+    payload = {"dataset_id": data["dataset_id"], "cost_bps": "8", "studies": 2}
+    assert (await api.post(path, json={**payload, "studies": 0})).status_code == 422
+    created = (await api.post(path, json=payload)).json()
+    url = path + "/" + created["id"]
+    assert (await api.post(url + "/cancel")).json()["status"] == "cancelled"
+    assert not process_pattern(sessions)
+    assert (await api.post(path, json=payload)).json()["status"] == "queued"
+    assert process_pattern(sessions)
+    assert (await api.get(url)).json()["status"] == "completed"
+    report = (await api.get(url + "/report")).json()
+    assert report["family_size"] == 632
+    assert len(report["results"]) == 316
+    assert all(row["status"] == "insufficient" for row in report["results"])
+    assert (await api.post(path, json=payload)).json()["status"] == "completed"
+    assert len((await api.get(path)).json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_pattern_report_from_equity_snapshot(
+    environment: Environment, tmp_path: Path
+) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    bundle, _ = _session_zip(tmp_path, date(2026, 11, 27), 210, 100, 90)
+    loaded = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "AAPL", "source_format": "us-equity-session"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=bundle.read_bytes(),
+    )
+    job = await api.post(
+        "/api/v1/patterns", json={"dataset_id": loaded.json()["id"], "cost_bps": "10"}
+    )
+    assert process_pattern(sessions)
+    report = (await api.get("/api/v1/patterns/" + job.json()["id"] + "/report")).json()
+    assert report["config"]["instrument"] == "AAPL"
+    assert report["config"]["bars"] == 210
+    assert report["config"]["embargo_bars"] == 140
+    assert all(row["pairs"] == 0 for row in report["results"])
+
+
+@pytest.mark.asyncio
+async def test_pattern_combination_lineage_and_replay(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    assert len((await api.get(path + "/catalog")).json()["events"]) == 79
+    body = {"dataset_id": (await submission(api))["dataset_id"], "cost_bps": "10"}
+    parent = (await api.post(path, json=body)).json()["id"]
+    assert process_pattern(sessions)
+    for invalid in [["doji"], ["doji", "doji"], ["doji", "unknown"]]:
+        assert (await api.post(path, json={**body, "combination": invalid})).status_code == 422
+    names = ["high_volume", "doji"]
+    combo = {**body, "combination": names, "parent_id": parent}
+    assert (await api.post(path, json=combo)).status_code == 422
+    combo["studies"] = 2
+    key = (await api.post(path, json=combo)).json()["id"]
+    assert key == (await api.post(path, json={**combo, "combination": names[::-1]})).json()["id"]
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + key + "/report")).json()
+    assert report["config"]["parent_id"] == parent
+    assert report["config"]["combination"] == sorted(names)
+    assert report["family_size"] == 656
+    assert len(report["results"]) == 12
+    assert report["candidates"] == []
+
+
+@pytest.mark.asyncio
+async def test_context_job_preserves_time_and_validates_frames(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    body = {"dataset_id": (await submission(api))["dataset_id"], "cost_bps": "8"}
+    meta = (await api.get(path + "/catalog")).json()
+    assert "trend_up" in meta["states"]
+    assert meta["frames"]["hourly"]["4h"] == 4
+    invalid = await api.post(path, json={**body, "combination": ["doji", "doji@5m:3:0"]})
+    assert invalid.status_code == 422
+    names = ["doji", "doji@4h:3:1", "trend_up@1d:1:0"]
+    item = (await api.post(path, json={**body, "combination": names})).json()
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + item["id"] + "/report")).json()
+    assert report["config"]["version"] == 3
+    assert report["config"]["combination"] == names
+    assert report["config"]["conditions"][1] == {
+        "event": "doji",
+        "frame": "4h",
+        "window": 3,
+        "lag": 1,
+    }
+    assert len(report["results"]) == 28
+    assert not report["candidates"]
+
+
+@pytest.mark.asyncio
+async def test_robustness_contract(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    key = (await submission(api))["dataset_id"]
+    body = {"dataset_id": key, "cost_bps": "8"}
+    options = {"horizons": [1, 50], "all_frames": True, "auto_pairs": True}
+    for bad in [{"horizons": [0]}, {"horizons": [1, 1]}, {"stop": 0}, {"additional": [key]}]:
+        assert (
+            await api.post(path, json={**body, "robustness": {**options, **bad}})
+        ).status_code == 422
+    response = await api.post(path, json={**body, "robustness": options})
+    assert response.status_code == 200
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
+    assert report["config"]["version"] == 4
+    assert report["config"]["robustness"]["horizons"] == [1, 50]
+    assert len(report["assets"][0]["reports"]) == 7
+    assert report["assets"][0]["reports"][0]["rows"] == []
+
+
+@pytest.mark.asyncio
+async def test_multiple_pattern_histories(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    key = (await submission(api))["dataset_id"]
+    second = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "ETH/EUR", "source_format": "kraken-ohlcvt"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=DATA.read_bytes().replace(b"95,102", b"96,102"),
+    )
+    assert second.status_code == 201
+    options = {"horizons": [1], "additional": [second.json()["id"]]}
+    response = await api.post(
+        path, json={"dataset_id": key, "robustness": options, "cost_bps": "8"}
+    )
+    assert response.status_code == 200
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
+    assert [a["instrument"] for a in report["assets"]] == ["BTC/EUR", "ETH/EUR"]

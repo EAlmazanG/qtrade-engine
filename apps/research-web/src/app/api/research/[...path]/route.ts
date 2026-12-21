@@ -15,10 +15,13 @@ async function forward(request: NextRequest): Promise<Response> {
     return error(403, 'Use the local workspace origin');
   const allowed = write
     ? edit ||
+      /^patterns(\/[a-f0-9]{64}\/cancel)?$/.test(resource) ||
       /^(datasets(?:\/import-daily)?|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
         resource,
       )
-    : /^(strategies|datasets(?:\/[a-f0-9]{64})?|runs(?:\/summaries)?|experiments|runs\/[a-f0-9]{64}(\/(report|summary|candles))?|experiments\/[a-f0-9]{64}(\/report(\/uncertainty)?)?)$/.test(
+    : resource === 'patterns/catalog' ||
+      /^patterns(\/[a-f0-9]{64}(\/report)?)?$/.test(resource) ||
+      /^(strategies|datasets(?:\/[a-f0-9]{64})?|runs(?:\/summaries)?|experiments|runs\/[a-f0-9]{64}(\/(report|summary|candles))?|experiments\/[a-f0-9]{64}(\/report(\/uncertainty)?)?)$/.test(
         resource,
       );
   if (!allowed) return error(404, 'Research endpoint not found');

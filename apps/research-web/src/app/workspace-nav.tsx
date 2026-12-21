@@ -8,6 +8,7 @@ const groups = [
   {
     name: 'Research',
     links: [
+      ['/patterns', 'Patterns', '∿'],
       ['/', 'Backtesting', '↗'],
       ['/experiments', 'Experiments', '≋'],
       ['/compare', 'Compare', '⇄'],

@@ -23,3 +23,9 @@ The local capture application uses the existing historical market-data adapters.
 Backtest submissions use the same manifest identity and parameter rules as the CLI. SQLite persists the queue and the report. The worker processes a single job outside the request and outside a database write transaction. It atomically writes a terminal state and requeues interrupted work when it owns the local lock. See [ADR 0007](../adr/0007-durable-local-research-runs.md).
 
 Walk-forward experiments use the same dataset registry, local worker and reference engine. Their separate persisted resource tracks budgets, progress, cancellation and reports. The final evaluator is an operator-only command outside the API and research volume. See [ADR 0008](../adr/0008-walk-forward-and-final-evaluation.md).
+
+The [pattern laboratory](../runbooks/pattern-lab.md) uses a separate research_pattern_jobs queue. POST /api/v1/patterns accepts dataset_id, cost_bps and studies. The worker polls cancellation during scanning and matching, recovers interrupted studies at startup and publishes results only for a running job. GET /api/v1/patterns/{id}/report returns the versioned report.
+
+Report v2 supports canonical same-close combinations and a completed parent ID without schema changes. Report v3 adds [closed timeframe conditions](../runbooks/pattern-lab.md#timeframes-and-prior-context), the decision clock and matched close timestamps. The [pattern workflow](../runbooks/pattern-lab.md#agent-workflow) documents discovery, polling and comparison semantics.
+
+The optional [robustness plan](../runbooks/pattern-lab.md#robustness-studies) uses the existing pattern queue and report column. Version 4 processes histories sequentially, includes all input digests and keeps the original job identity for requests without the plan.

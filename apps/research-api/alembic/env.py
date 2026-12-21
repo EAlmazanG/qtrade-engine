@@ -3,12 +3,12 @@ from __future__ import annotations
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
-
 from app.core.settings import get_settings
 from app.modules.datasets.model import DatasetRecord
 from app.modules.experiments.model import ExperimentRecord
+from app.modules.pattern_model import PatternJob
 from app.modules.runs.model import RunRecord
+from sqlalchemy import engine_from_config, pool
 
 config = context.config
 settings = get_settings()
@@ -18,7 +18,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = RunRecord.metadata
-assert DatasetRecord.metadata is ExperimentRecord.metadata is target_metadata
+assert DatasetRecord.metadata is ExperimentRecord.metadata is PatternJob.metadata is target_metadata
 
 
 def run_migrations_offline() -> None:

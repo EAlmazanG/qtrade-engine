@@ -13,6 +13,8 @@ La lógica de estrategia se escribe en Python versionado. El frontend local perm
 
 Replay, paper y live comparten el contrato de estrategia. Cada entorno elige su fuente de eventos, reloj, modelo de ejecución y persistencia. Una configuración incompatible con los datos o con las capacidades de la plataforma se rechaza antes de arrancar.
 
+See the [technical analysis toolkit](technical-analysis.md) for indicator definitions, confirmation delays and multi-timeframe replay.
+
 ## Contrato de estrategia e hiperparámetros
 
 Cada estrategia declara un identificador, una versión, las entradas requeridas y un esquema de hiperparámetros. El esquema incluye tipos, valores predeterminados, unidades, rangos permitidos, opciones discretas y restricciones entre campos cuando sean necesarias. El frontend genera los controles a partir del esquema. El backend es la autoridad de validación para frontend, CLI y lotes. Las opciones de búsqueda se limitan a los hiperparámetros que la estrategia declara como ajustables.

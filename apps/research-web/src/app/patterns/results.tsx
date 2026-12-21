@@ -1,0 +1,323 @@
+import { useState } from 'react';
+import { useLocale } from '../locale';
+import {
+  costPercent,
+  baseUnit,
+  candidate,
+  type Row,
+  type Report,
+} from './contract';
+import { useLabel } from './picker';
+
+export function Results({
+  data,
+  id,
+  reuse,
+}: {
+  data: Report;
+  id: string;
+  reuse: (v: string[]) => void;
+}) {
+  const { t, language } = useLocale(),
+    label = useLabel();
+  const [filter, setFilter] = useState('');
+  const [short, setShort] = useState(false);
+  const [selected, setSelected] = useState<Row>();
+  const c = data.config;
+  const names = c.combination ?? [];
+  const combo = names.length > 0;
+  const heading = (r: Row) =>
+    !combo
+      ? label(r.pattern)
+      : r.comparator === 'none'
+        ? t('No conditions met')
+        : label(r.comparator ?? '', baseUnit(c.source));
+  const groups = new Map<string, Row[]>();
+  const tests = new Map<string, Row[]>();
+  for (const x of data.results) {
+    const key = combo ? (x.comparator ?? 'none') : x.pattern;
+    const test = x.pattern + ':' + x.horizon;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)?.push(x);
+    if (!tests.has(test)) tests.set(test, []);
+    tests.get(test)?.push(x);
+  }
+  const candidates = [...tests.values()].filter(candidate);
+  const horizons = [1, 5, 10, 20];
+  const accepted = new Set(candidates.flat());
+  const groupsShown = [...groups.values()]
+    .map((rows) => (short ? rows.filter((x) => accepted.has(x)) : rows))
+    .filter(
+      (rows) =>
+        rows.length > 0 &&
+        heading(rows[0]).toLowerCase().includes(filter.toLowerCase()),
+    );
+  const scale = Math.max(
+    1,
+    ...groupsShown.flat().map((x) => Math.abs(x.excess_bps ?? 0)),
+  );
+  const fmt = (x: number | null) =>
+    x === null ? '—' : x.toLocaleString(language, { maximumFractionDigits: 2 });
+  const signed = (x: number | null) =>
+    (x !== null && x > 0 ? '+' : '') + fmt(x);
+  const row = selected ?? groupsShown[0]?.[0];
+  const comparable = row
+    ? (tests.get(row.pattern + ':' + row.horizon) ?? [])
+    : [];
+  const qualified = candidate(comparable);
+  return (
+    <section>
+      <div className="lab-tools">
+        <h2>
+          {c.instrument} ·{' '}
+          {combo ? t('Combined signal') : t('Scan all patterns')}
+        </h2>
+        <a
+          href={'/api/research/patterns/' + id + '/report'}
+          download={'patterns-' + id + '.json'}
+        >
+          {t('Download JSON')} ↓
+        </a>
+      </div>
+      {combo && (
+        <div className="study-conditions">
+          {names.map((name, i) => (
+            <span key={name}>
+              {i > 0 && <b>{t('AND')} </b>}
+              {label(name, baseUnit(c.source))}
+            </span>
+          ))}
+        </div>
+      )}
+      <p>
+        {c.first.slice(0, 10)} – {c.last.slice(0, 10)} · {c.bars} {t('bars')} ·{' '}
+        {t('Cost')} {costPercent(c.cost_bps, language)} % ·{' '}
+        {t('Total attempts')} {c.studies} · {data.family_size}{' '}
+        {t('comparisons')}
+      </p>
+      {c.clock && names.some((x) => x.includes('@')) && (
+        <p>
+          {t('Decision close')} ·{' '}
+          {c.clock === 'base' ? baseUnit(c.source) : c.clock} ·{' '}
+          {t('Horizon unit')} · {baseUnit(c.source)} · {t('Separation')} ·{' '}
+          {c.embargo_bars} {t('bars')}
+        </p>
+      )}
+      <div className="pattern-tabs">
+        <button
+          aria-pressed={!short}
+          onClick={() => {
+            setShort(false);
+            setSelected(undefined);
+            setFilter('');
+          }}
+        >
+          {t(combo ? 'All horizons' : 'All results')} · {tests.size}
+        </button>
+        <button
+          aria-pressed={short}
+          onClick={() => {
+            setShort(true);
+            setSelected(undefined);
+            setFilter('');
+          }}
+        >
+          {t('Candidates')} · {candidates.length}
+        </button>
+        <input
+          type="search"
+          aria-label={t(combo ? 'Find comparison' : 'Find pattern')}
+          placeholder={t(combo ? 'Find comparison' : 'Find pattern')}
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            setSelected(undefined);
+          }}
+        />
+      </div>
+      <p>
+        {short
+          ? t(
+              'Positive net return and adjusted evidence against every control. Validate in backtests.',
+            )
+          : combo
+            ? t(
+                'Each row is a comparison group. Positive values mean the full signal earned more, in bps.',
+              )
+            : t(
+                'Excess vs. control in bps by horizon. Select a value for details.',
+              )}
+      </p>
+      {!data.results.some((x) => x.adjusted_p !== null) && (
+        <p role="status">
+          {t(
+            'Too few matched observations to test any pattern. Try a longer history.',
+          )}
+        </p>
+      )}
+      {!groupsShown.length ? (
+        <p>
+          {t(
+            short ? 'No candidates meet the criteria.' : 'No matching patterns',
+          )}
+        </p>
+      ) : (
+        <div className="signal-review">
+          <div className="signal-grid">
+            <div className="signal-line signal-head">
+              <span>{t(combo ? 'Against' : 'Pattern')}</span>
+              {horizons.map((h) => (
+                <span key={h}>
+                  {h} {t(h === 1 ? 'bar' : 'bars')}
+                </span>
+              ))}
+            </div>
+            {groupsShown.map((rows) => (
+              <div
+                className="signal-line"
+                key={rows[0].pattern + rows[0].comparator}
+              >
+                <button onClick={() => setSelected(rows[0])}>
+                  {heading(rows[0])}
+                </button>
+                {horizons.map((h) => {
+                  const x = rows.find((y) => y.horizon === h);
+                  return x ? (
+                    <button
+                      key={h}
+                      className={'heat ' + x.status}
+                      style={{
+                        backgroundImage:
+                          'linear-gradient(to right, transparent ' +
+                          Math.min(
+                            50,
+                            50 + (50 * (x.excess_bps ?? 0)) / scale,
+                          ) +
+                          '%, #71968d 0%, #71968d ' +
+                          Math.max(
+                            50,
+                            50 + (50 * (x.excess_bps ?? 0)) / scale,
+                          ) +
+                          '%, transparent 0%)',
+                        backgroundRepeat: 'no-repeat',
+                        backgroundSize: '100% 3px',
+                        backgroundPosition: 'bottom',
+                      }}
+                      aria-pressed={x === row}
+                      aria-label={
+                        heading(x) +
+                        ' · ' +
+                        h +
+                        ' · ' +
+                        signed(x.excess_bps) +
+                        ' · ' +
+                        t(x.status)
+                      }
+                      onClick={() => setSelected(x)}
+                    >
+                      {signed(x.excess_bps)}
+                      {['positive', 'negative'].includes(x.status) ? ' ●' : ''}
+                    </button>
+                  ) : (
+                    <span key={h}>—</span>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          {row && (
+            <aside>
+              <small>
+                {t('Horizon')} · {row.horizon}{' '}
+                {t(row.horizon === 1 ? 'bar' : 'bars')}
+              </small>
+              <h3>
+                {combo ? t('Comparison group') + ' · ' : ''}
+                {heading(row)}
+              </h3>
+              <strong className={'verdict ' + row.status}>
+                {t(row.status)}
+              </strong>
+              <p className="study-outcome">
+                {t(
+                  qualified
+                    ? 'Candidate for independent validation'
+                    : row.status === 'insufficient'
+                      ? 'Minimum 30 pairs and 12 non-tied blocks.'
+                      : combo
+                        ? 'The combination does not clear all controls.'
+                        : 'No positive net result with adjusted evidence.',
+                )}
+              </p>
+              <dl>
+                {[
+                  ['Excess (bps)', signed(row.excess_bps)],
+                  ['Net (bps)', signed(row.mean_net_bps)],
+                  ['Control', signed(row.control_bps)],
+                  [
+                    'Net hit rate',
+                    row.hit_rate === null ? '—' : fmt(row.hit_rate * 100) + '%',
+                  ],
+                  [
+                    'Adjusted p-value',
+                    row.adjusted_p === null
+                      ? '—'
+                      : row.adjusted_p.toLocaleString(language, {
+                          maximumSignificantDigits: 3,
+                        }),
+                  ],
+                  ['events', row.occurrences],
+                  ['censored', row.censored],
+                  ...(combo
+                    ? [['Eligible controls', row.eligible_controls]]
+                    : []),
+                  ['Pairs', row.pairs],
+                  ['positive blocks', row.positive_blocks + '/' + row.blocks],
+                  ['Median', fmt(row.median_net_bps)],
+                  [
+                    'Favorable / adverse',
+                    fmt(row.favorable_bps) + ' / ' + fmt(row.adverse_bps),
+                  ],
+                ].map(([key, value]) => (
+                  <div key={key}>
+                    <dt>{t(String(key))}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <button onClick={() => reuse(row.pattern.split('+'))}>
+                {t(combo ? 'Refine combination' : 'Combine this pattern')} →
+              </button>
+              {row.examples?.some((x) => x.matched_closes) && (
+                <details>
+                  <summary>{t('Matched closes')} · UTC</summary>
+                  {row.examples.map((x) => (
+                    <section key={x.signal}>
+                      <strong>{x.signal.slice(0, 16).replace('T', ' ')}</strong>
+                      {Object.entries(x.matched_closes ?? {}).map(([k, v]) => (
+                        <small key={k}>
+                          {label(k)} · {v.slice(0, 16).replace('T', ' ')}
+                        </small>
+                      ))}
+                    </section>
+                  ))}
+                </details>
+              )}
+              <details>
+                <summary>{t('Python identifiers')}</summary>
+                <code>{row.pattern.split('+').join(', ')}</code>
+              </details>
+            </aside>
+          )}
+        </div>
+      )}
+      <p className="lab-key">
+        <span className="positive">● {t('positive')}</span>{' '}
+        <span className="negative">● {t('negative')}</span>{' '}
+        {t(
+          'Neutral cells lack adjusted evidence. A dash means no matched pairs.',
+        )}
+      </p>
+    </section>
+  );
+}

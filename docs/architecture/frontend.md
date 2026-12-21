@@ -20,3 +20,11 @@ The experiments page configures development batches, follows progress and cancel
 Connections lets the operator save or clear Alpaca Paper and Massive API credentials for the current capture-service session. It downloads completed regular equity sessions as a ZIP with Parquet and a manifest. Upload a downloaded ZIP through Backtesting to register it in the separate research volume. The operator can still use the [Keychain launcher](../runbooks/market-data-credentials.md) when onboarding provider credentials outside the web workspace.
 
 The Bots page shows confirmed runner mode, freshness, net account balances, granular commands and paginated audit events. A command retry after an uncertain response reuses the same command identifier. Live status uses bounded polling that pauses when the document is hidden. See the [local launch guide](../runbooks/local-development.md) and [independent deployment guide](../runbooks/docker-deployment.md).
+
+The [pattern laboratory](../runbooks/pattern-lab.md) at /patterns runs independent development studies on registered histories. Users can inspect matched results and export JSON for Python strategy development.
+
+New study starts with a history and offers a full scan or a combination of two to four conditions. Switching modes retains the draft and only submits conditions in combination mode. Study history lists queued and completed jobs separately from the editor. The detail view shows the tested signal above its comparison groups.
+
+Patterns lets users combine [events and prior states](../runbooks/pattern-lab.md#timeframes-and-prior-context) across supported timeframes. It displays a horizon matrix, current queue, paginated history, parent links and a candidate filter. See the [agent workflow](../runbooks/pattern-lab.md#agent-workflow).
+
+The optional [robustness view](../runbooks/pattern-lab.md#robustness-studies) groups results by asset, clock, horizon and direction. Refinements carry the selected history and study count into the manual editor.

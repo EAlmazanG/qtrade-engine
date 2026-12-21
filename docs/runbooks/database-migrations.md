@@ -33,3 +33,7 @@ PYTHONPATH=../../packages/adapters:../../packages/engine uv run --locked \
 ## Paper operations
 
 Back up the operations SQLite file and the runner's private paper ledger with both writer services stopped. Startup projects the existing filled journal events into `executions`. Subsequent events and their executions commit or roll back together. The established CSV route reads this table in journal order. Reconcile journal, fills and balances after restoring, before resuming bot decisions. See the [deployment runbook](docker-deployment.md).
+
+## Local pattern studies
+
+Revision `20261220_07` adds the isolated study queue and report table. No existing records change. Downgrade drops pattern reports. Export them first.
