@@ -5,6 +5,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
+from qtrade_engine.pattern_context import (
+    DAILY,
+    HOURS,
+    MINUTES,
+    SESSION_EVENTS,
+    STATES,
+    validate_conditions,
+)
 from qtrade_engine.scanner import EVENTS
 from qtrade_research.pattern_lab import canonical_combination
 from sqlalchemy import select, update
@@ -51,11 +59,13 @@ def submit(body: Submission, db: Database) -> dict[str, str]:
             raise HTTPException(422, "Include the parent in the search count")
     try:
         body.combination = canonical_combination(body.combination)
+        validate_conditions(body.combination, dataset.source_format)
     except ValueError as exc:
         raise HTTPException(422, detail={"message": str(exc)}) from exc
     body.cost_bps = Decimal(format(body.cost_bps.normalize(), "f")) if body.cost_bps else Decimal(0)
     config = body.model_dump_json()
-    key = sha256(("pattern-study-v2:" + config).encode()).hexdigest()
+    version = "v3" if any("@" in key for key in body.combination) else "v2"
+    key = sha256((f"pattern-study-{version}:" + config).encode()).hexdigest()
     db.execute(
         insert(PatternJob)
         .values(
@@ -93,9 +103,13 @@ def recent(db: Database, offset: Annotated[int, Query(ge=0)] = 0) -> list[dict[s
 def catalog() -> dict[str, object]:
     return {
         "events": EVENTS,
-        "version": 2,
+        "version": 3,
+        "states": STATES,
+        "frames": {"minute": MINUTES, "hourly": HOURS, "daily": DAILY},
+        "native_only": sorted(SESSION_EVENTS),
+        "condition_format": "event@frame:window:lag",
         "horizons": [1, 5, 10, 20],
-        "matching": "same_closed_bar",
+        "matching": "latest_closed_at_shortest_close",
         "max_components": 4,
     }
 

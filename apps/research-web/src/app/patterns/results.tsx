@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLocale } from '../locale';
-import { candidate, type Row, type Report } from './contract';
+import { baseUnit, candidate, type Row, type Report } from './contract';
 import { useLabel } from './picker';
 
 export function Results({
@@ -76,6 +76,14 @@ export function Results({
         {c.first.slice(0, 10)} – {c.last.slice(0, 10)} · {c.bars} {t('bars')} ·{' '}
         {c.cost_bps} {t('bps')} · {data.family_size} {t('comparisons')}
       </p>
+      {c.clock && names.some((x) => x.includes('@')) && (
+        <p>
+          {t('Decision close')} ·{' '}
+          {c.clock === 'base' ? baseUnit(c.source) : c.clock} ·{' '}
+          {t('Horizon unit')} · {baseUnit(c.source)} · {t('Separation')} ·{' '}
+          {c.embargo_bars} {t('bars')}
+        </p>
+      )}
       <div className="pattern-tabs">
         <button
           aria-pressed={!short}
@@ -261,6 +269,21 @@ export function Results({
               <button onClick={() => reuse(row.pattern.split('+'))}>
                 {t('Refine combination')} →
               </button>
+              {row.examples?.some((x) => x.matched_closes) && (
+                <details>
+                  <summary>{t('Matched closes')} · UTC</summary>
+                  {row.examples.map((x) => (
+                    <section key={x.signal}>
+                      <strong>{x.signal.slice(0, 16).replace('T', ' ')}</strong>
+                      {Object.entries(x.matched_closes ?? {}).map(([k, v]) => (
+                        <small key={k}>
+                          {label(k)} · {v.slice(0, 16).replace('T', ' ')}
+                        </small>
+                      ))}
+                    </section>
+                  ))}
+                </details>
+              )}
               <details>
                 <summary>{t('Python identifiers')}</summary>
                 <code>{row.pattern.split('+').join(', ')}</code>

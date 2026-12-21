@@ -37,6 +37,7 @@ def analyze(db: Session, body: Submission, poll: Callable[[], None]) -> str:
                         None if fmt == EQUITY_DAILY_FORMAT else i,
                         i == 0,
                         i == 0 and bool(session.split or session.dividends),
+                        session_end=i == len(session.candles) - 1,
                     )
                 )
     else:

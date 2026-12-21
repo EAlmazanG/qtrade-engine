@@ -6,6 +6,7 @@ export type Job = {
   created_at: string;
 };
 export type Row = {
+  examples?: { signal: string; matched_closes?: Record<string, string> }[];
   comparator?: string;
   eligible_controls?: number;
   pattern: string;
@@ -29,6 +30,9 @@ export type Report = {
   id: string;
   config: {
     combination?: string[];
+    source?: string;
+    clock?: string;
+    embargo_bars?: number;
     instrument: string;
     bars: number;
     first: string;
@@ -65,6 +69,16 @@ export function jobs(v: unknown) {
 function row(v: unknown): v is Row {
   return (
     obj(v) &&
+    (v.examples === undefined ||
+      (Array.isArray(v.examples) &&
+        v.examples.every(
+          (x: unknown) =>
+            obj(x) &&
+            typeof x.signal === 'string' &&
+            (x.matched_closes === undefined ||
+              (obj(x.matched_closes) &&
+                strings(Object.values(x.matched_closes)))),
+        ))) &&
     (v.comparator === undefined || typeof v.comparator === 'string') &&
     (v.eligible_controls === undefined ||
       Number.isSafeInteger(v.eligible_controls)) &&
@@ -101,6 +115,9 @@ export function report(v: unknown): Report {
     const c = v.config;
     if (
       obj(c) &&
+      (c.source === undefined || typeof c.source === 'string') &&
+      (c.clock === undefined || typeof c.clock === 'string') &&
+      (c.embargo_bars === undefined || Number.isSafeInteger(c.embargo_bars)) &&
       (c.combination === undefined || strings(c.combination)) &&
       ['instrument', 'first', 'last', 'cost_bps'].every(
         (k) => typeof c[k] === 'string',
@@ -115,9 +132,86 @@ export function report(v: unknown): Report {
 function strings(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === 'string');
 }
-export function catalog(v: unknown) {
-  if (obj(v) && strings(v.events)) return v.events;
-  throw Error('Invalid catalog');
+export type Catalog = {
+  events: string[];
+  states: string[];
+  frames: Record<string, string[]>;
+  nativeOnly: string[];
+};
+export function catalog(v: unknown): Catalog {
+  if (!obj(v) || !strings(v.events)) throw Error('Invalid catalog');
+  const frames: Record<string, string[]> = {};
+  if (obj(v.frames))
+    for (const [key, items] of Object.entries(v.frames)) {
+      if (obj(items)) frames[key] = Object.keys(items);
+    }
+  return {
+    events: v.events,
+    states: strings(v.states) ? v.states : [],
+    nativeOnly: strings(v.native_only) ? v.native_only : [],
+    frames,
+  };
+}
+export function resolution(source?: string) {
+  if (source === 'us-equity-daily') return 'daily';
+  return source?.startsWith('us-equity-') ? 'minute' : 'hourly';
+}
+export function baseUnit(source?: string) {
+  return { minute: '1m', hourly: '1h', daily: '1d' }[resolution(source)];
+}
+export function decode(key: string) {
+  const [event, spec] = key.split('@');
+  const [frame, n, lag] = (spec ?? 'base:1:0').split(':');
+  return { event, frame, n: Number(n), lag: Number(lag) };
+}
+export function encode(rule: ReturnType<typeof decode>, catalog: Catalog) {
+  const { event, frame, n, lag } = rule;
+  return frame === 'base' &&
+    n === 1 &&
+    lag === 0 &&
+    !catalog.states.includes(event)
+    ? event
+    : event + '@' + frame + ':' + n + ':' + lag;
+}
+export function checkSelection(
+  selection: string[],
+  catalog: Catalog,
+  frames: string[],
+) {
+  const rules = selection.map(decode);
+  if (
+    rules.some(
+      (x) =>
+        !frames.includes(x.frame) ||
+        (x.frame !== 'base' && catalog.nativeOnly.includes(x.event)),
+    )
+  )
+    return 'Check the timeframe for this history.';
+  if (
+    rules.some((x, i) =>
+      rules.some(
+        (y, j) =>
+          i !== j &&
+          x.frame === y.frame &&
+          x.event === y.event &&
+          Math.max(x.lag, y.lag) < Math.min(x.lag + x.n, y.lag + y.n),
+      ),
+    )
+  )
+    return 'Choose distinct timeframes or non-overlapping windows.';
+  const first = frames.find((f) => rules.some((x) => x.frame === f));
+  if (
+    rules.length &&
+    !rules.some(
+      (x) =>
+        x.frame === first &&
+        x.n === 1 &&
+        !x.lag &&
+        !catalog.states.includes(x.event),
+    )
+  )
+    return 'Keep one current event on the shortest timeframe.';
+  return '';
 }
 export function settings(item: Job) {
   const value: unknown = JSON.parse(item.configuration ?? '{}');

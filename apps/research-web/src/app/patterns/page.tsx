@@ -7,6 +7,10 @@ import {
   job,
   report,
   catalog,
+  type Catalog,
+  baseUnit,
+  resolution,
+  checkSelection,
   settings,
   type Report,
   type Job,
@@ -18,7 +22,13 @@ export default function Patterns() {
   const { t } = useLocale(),
     label = useLabel();
   const [library, setLibrary] = useState<Dataset[]>([]);
-  const [events, setEvents] = useState<string[]>([]);
+  const [events, setEvents] = useState<Catalog>({
+    events: [],
+    states: [],
+    frames: {},
+    nativeOnly: [],
+  });
+  const [asset, setAsset] = useState('');
   const [history, setHistory] = useState<Job[]>([]);
   const [active, setActive] = useState<Job>();
   const [data, setData] = useState<Report>();
@@ -134,7 +144,7 @@ export default function Patterns() {
     };
   }, [active, busy]);
   async function send(form?: FormData) {
-    if (form && combining && selection.length < 2) return;
+    if (form && combining && (issue || selection.length < 2)) return;
     setSending(true);
     setError(false);
     try {
@@ -169,10 +179,15 @@ export default function Patterns() {
     );
     change(names);
     setCombining(names.length > 0);
+    setAsset(active?.dataset_id ?? '');
     setEditing(true);
     setExpanded(false);
     window.scrollTo(0, 0);
   }
+  const source = (library.find((x) => x.id === asset) ?? library[0])
+    ?.source_format;
+  const frames = events.frames[resolution(source)] ?? ['base'];
+  const issue = checkSelection(selection, events, frames);
   const previous = active ? settings(active) : undefined;
   const pending = history.filter((s) =>
     ['queued', 'running'].includes(s.status),
@@ -203,7 +218,10 @@ export default function Patterns() {
             </p>
           )}
           <Picker
-            events={events}
+            catalog={events}
+            frames={frames}
+            unit={baseUnit(source)}
+            issue={issue}
             selection={selection}
             change={change}
             combine={combining}
@@ -218,7 +236,13 @@ export default function Patterns() {
             >
               <label>
                 {t('History')}
-                <select name="asset" defaultValue={active?.dataset_id}>
+                <select
+                  name="asset"
+                  value={
+                    library.some((x) => x.id === asset) ? asset : library[0]?.id
+                  }
+                  onChange={(e) => setAsset(e.target.value)}
+                >
                   {library.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.instrument} · {x.first_opened_at.slice(0, 10)} –{' '}
@@ -255,7 +279,10 @@ export default function Patterns() {
               <button
                 className="primary"
                 type="submit"
-                disabled={sending || (combining && selection.length < 2)}
+                disabled={
+                  sending ||
+                  (combining && (Boolean(issue) || selection.length < 2))
+                }
               >
                 {t('Analyze patterns')}
               </button>

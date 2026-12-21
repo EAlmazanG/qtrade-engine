@@ -2194,3 +2194,58 @@ body:has(.fill-dialog[open]) {
 .lab .signal-line .heat {
   font-variant-numeric: tabular-nums;
 }
+.context-row {
+  display: grid;
+  grid-template-columns:
+    minmax(140px, 2fr) repeat(3, minmax(110px, 1fr))
+    32px 32px;
+  align-items: end;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.context-row strong,
+.context-row small {
+  display: block;
+  margin: 0;
+}
+.context-row strong:first-letter {
+  text-transform: uppercase;
+}
+.context-row button {
+  font-size: 20px;
+}
+.context-row select {
+  width: 100%;
+}
+.lab-picker [role='alert'] {
+  color: #a03921;
+}
+@media (max-width: 980px) {
+  .context-row {
+    grid-template-columns: 27% 39% minmax(0, 1fr) 30px 30px;
+    gap: 6px;
+  }
+  .context-row > div {
+    grid-column: 1/4;
+    grid-row: 1;
+  }
+  .context-row button {
+    grid-row: 1;
+  }
+  .context-row label {
+    min-width: 0;
+    grid-row: 2;
+  }
+  .context-row label:nth-child(4) {
+    grid-column: 3/6;
+  }
+}
+.signal-review details section {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.signal-review details small {
+  display: block;
+  margin: 0.2rem 0;
+}

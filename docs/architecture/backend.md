@@ -26,4 +26,4 @@ Walk-forward experiments use the same dataset registry, local worker and referen
 
 The [pattern laboratory](../runbooks/pattern-lab.md) uses a separate research_pattern_jobs queue. POST /api/v1/patterns accepts dataset_id, cost_bps and studies. The worker polls cancellation during scanning and matching, recovers interrupted studies at startup and publishes results only for a running job. GET /api/v1/patterns/{id}/report returns the versioned report.
 
-Report v2 supports canonical same-close combinations and a completed parent ID without schema changes. The [pattern workflow](../runbooks/pattern-lab.md#agent-workflow) documents discovery, polling and comparison semantics.
+Report v2 supports canonical same-close combinations and a completed parent ID without schema changes. Report v3 adds [closed timeframe conditions](../runbooks/pattern-lab.md#timeframes-and-prior-context), the decision clock and matched close timestamps. The [pattern workflow](../runbooks/pattern-lab.md#agent-workflow) documents discovery, polling and comparison semantics.

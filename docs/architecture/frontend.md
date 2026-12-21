@@ -23,4 +23,4 @@ The Bots page shows confirmed runner mode, freshness, net account balances, gran
 
 The [pattern laboratory](../runbooks/pattern-lab.md) at /patterns runs independent development studies on registered histories. Users can inspect matched results and export JSON for Python strategy development.
 
-Patterns displays a horizon matrix, current queue, paginated history, parent links and a candidate filter. See the [agent workflow](../runbooks/pattern-lab.md#agent-workflow).
+Patterns lets users combine [events and prior states](../runbooks/pattern-lab.md#timeframes-and-prior-context) across supported timeframes. It displays a horizon matrix, current queue, paginated history, parent links and a candidate filter. See the [agent workflow](../runbooks/pattern-lab.md#agent-workflow).

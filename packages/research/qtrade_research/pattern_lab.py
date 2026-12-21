@@ -3,12 +3,20 @@
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 from math import exp, lgamma, log
 from statistics import median
 
 from qtrade_engine.backtest import Candle
+from qtrade_engine.pattern_context import (
+    Condition,
+    ContextScanner,
+    frames,
+    validate_conditions,
+    warmup,
+)
 from qtrade_engine.scanner import EVENTS, PatternScanner
 
 from qtrade_research.backtest import encode_json
@@ -20,6 +28,7 @@ class Sample:
     slot: int | None = None
     session_open: bool = False
     reset: bool = False
+    session_end: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,10 +36,14 @@ class Event:
     names: frozenset[str]
     context: tuple[int | None, str]
     segment: int
+    evidence: tuple[tuple[str, datetime], ...] = ()
 
 
 def detect(
-    samples: Sequence[Sample], minute: bool, poll: Callable[[], None] | None = None
+    samples: Sequence[Sample],
+    minute: bool,
+    poll: Callable[[], None] | None = None,
+    context: ContextScanner | None = None,
 ) -> list[Event]:
     scanner = PatternScanner()
     events = []
@@ -42,13 +55,28 @@ def detect(
         if i and samples[i - 1].bar.closed_at > x.bar.opened_at:
             raise ValueError("Overlapping samples")
         if x.reset:
+            if context:
+                context.reset()
             segment += 1
             scanner = PatternScanner()
             regime = "unknown"
         obs = scanner.update(
-            x.bar, slot=x.slot, session_open=x.session_open, session_minutes=minute
+            x.bar,
+            slot=0 if context and context.source == "us-equity-daily" else x.slot,
+            session_open=x.session_open,
+            session_minutes=minute,
         )
-        events.append(Event(obs.events, (x.slot, regime), segment))
+        if context:
+            match = context.update(obs, x.slot, x.session_end)
+            previous = regime if match.ready else "unknown"
+            if match.ready and any(
+                rule.frame == "base" and rule.event in ("trend_up", "trend_down", "sideways")
+                for rule in context.rules
+            ):
+                previous = "all"
+            events.append(Event(match.names, (x.slot, previous), segment, match.observed_at))
+        else:
+            events.append(Event(obs.events, (x.slot, regime), segment))
         regime = obs.regime
     return events
 
@@ -208,7 +236,8 @@ def compare(
 def canonical_combination(names: Sequence[str]) -> tuple[str, ...]:
     if not names:
         return ()
-    if not 2 <= len(names) <= 4 or len(set(names)) != len(names) or not set(names).issubset(EVENTS):
+    names = tuple(Condition.parse(key).key for key in names)
+    if not 2 <= len(names) <= 4 or len(set(names)) != len(names):
         raise ValueError("Select two to four distinct catalog events")
     return tuple(sorted(names))
 
@@ -265,6 +294,8 @@ def compare_joint(
             continue
         for mask, row in rows.items():
             row.add(data, i, matches[mask], horizon, cost, i // block_size)
+            if event.evidence and len(row.returns) <= 5:
+                row.examples[-1]["matched_closes"] = dict(event.evidence)
         last_exit = end
         controls.clear()
     return [
@@ -320,8 +351,40 @@ def study(
     ):
         raise ValueError("Invalid study settings")
     names = canonical_combination(combination)
+    rules = validate_conditions(names, source)
+    context = ContextScanner(source, names) if any("@" in key for key in names) else None
+    embargo = 140
+    if context:
+        embargo = max(
+            140,
+            max(
+                (max(140, warmup(r.event)) + r.window + r.lag) * frames(source)[r.frame]
+                for r in rules
+            ),
+        )
+        if any(r.event == "high_volume" and r.frame not in ("1d", "1w", "1mo") for r in rules):
+            session = (
+                390
+                if source in ("us-equity-session", "us-equity-series")
+                else 1
+                if source == "us-equity-daily"
+                else 24
+            )
+            embargo = max(
+                embargo,
+                20 * session
+                + max(
+                    (r.window + r.lag) * frames(source)[r.frame]
+                    for r in rules
+                    if r.event == "high_volume"
+                ),
+            )
+        block_size = max(block_size, 4 * embargo)
     config = {
-        "version": 2,
+        "version": 3 if context else 2,
+        "clock": context.clock if context else "base",
+        "horizon_unit": "native_bars",
+        "conditions": rules,
         "combination": names,
         "parent_id": parent_id,
         "instrument": instrument,
@@ -334,16 +397,18 @@ def study(
         "horizons": horizons,
         "studies": studies,
         "block_size": block_size,
-        "embargo_bars": 140,
+        "embargo_bars": embargo,
         "method": "paired-block-sign-embargo-v1",
     }
     family = (len(EVENTS) + (len(contrasts(names)) if names else 0)) * len(horizons) * studies
-    events = detect(samples, source in ("us-equity-session", "us-equity-series"), poll)
+    events = detect(samples, source in ("us-equity-session", "us-equity-series"), poll, context)
     results = [
         row
         for h in horizons
         for row in (
-            compare_joint(samples, events, h, float(cost_bps), block_size, family, names, poll)
+            compare_joint(
+                samples, events, h, float(cost_bps), block_size, family, names, poll, embargo
+            )
             if names
             else compare(samples, events, h, float(cost_bps), block_size, family, poll)
         )

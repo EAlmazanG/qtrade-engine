@@ -964,3 +964,31 @@ async def test_pattern_combination_lineage_and_replay(environment: Environment) 
     assert report["family_size"] == 656
     assert len(report["results"]) == 12
     assert report["candidates"] == []
+
+
+@pytest.mark.asyncio
+async def test_context_job_preserves_time_and_validates_frames(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    body = {"dataset_id": (await submission(api))["dataset_id"], "cost_bps": "8"}
+    meta = (await api.get(path + "/catalog")).json()
+    assert "trend_up" in meta["states"]
+    assert meta["frames"]["hourly"]["4h"] == 4
+    invalid = await api.post(path, json={**body, "combination": ["doji", "doji@5m:3:0"]})
+    assert invalid.status_code == 422
+    names = ["doji", "doji@4h:3:1", "trend_up@1d:1:0"]
+    item = (await api.post(path, json={**body, "combination": names})).json()
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + item["id"] + "/report")).json()
+    assert report["config"]["version"] == 3
+    assert report["config"]["combination"] == names
+    assert report["config"]["conditions"][1] == {
+        "event": "doji",
+        "frame": "4h",
+        "window": 3,
+        "lag": 1,
+    }
+    assert len(report["results"]) == 28
+    assert not report["candidates"]

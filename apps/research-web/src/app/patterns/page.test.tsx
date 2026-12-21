@@ -123,3 +123,57 @@ test('requires every control and positive net return before showing a candidate'
   fireEvent.click(screen.getByText(/Refine combination/));
   expect(reuse).toHaveBeenCalledWith(['doji', 'high_volume']);
 });
+
+test('repeats an event on a higher frame and adds a persistent state', async () => {
+  const fetchMock = jest
+    .fn()
+    .mockImplementation(async (url: string, opts?: RequestInit) => ({
+      ok: true,
+      json: async () =>
+        url.endsWith('catalog')
+          ? {
+              events: ['doji'],
+              states: ['trend_up'],
+              frames: { hourly: { base: 1, '4h': 4 } },
+            }
+          : url.includes('datasets')
+            ? { items: [dataset], next_cursor: null }
+            : opts?.method === 'POST'
+              ? {
+                  id,
+                  dataset_id: id,
+                  status: 'cancelled',
+                  created_at: '2022-01-01',
+                }
+              : [],
+    }));
+  global.fetch = fetchMock;
+  render(<Patterns />);
+  fireEvent.click(await screen.findByText('Combine'));
+  fireEvent.click(screen.getByText('doji'));
+  fireEvent.click(screen.getByLabelText('Repeat doji'));
+  const frames = screen.getAllByLabelText('Timeframe');
+  expect((frames[1] as HTMLSelectElement).value).toBe('4h');
+  fireEvent.change(screen.getAllByLabelText('Window')[1], {
+    target: { value: '3' },
+  });
+  fireEvent.change(screen.getAllByLabelText('Skip recent bars')[1], {
+    target: { value: '1' },
+  });
+  fireEvent.click(screen.getByText('Trend and context'));
+  fireEvent.click(screen.getByText('trend up'));
+  fireEvent.change(screen.getAllByLabelText('Timeframe')[2], {
+    target: { value: '4h' },
+  });
+  fireEvent.change(screen.getByLabelText('Round trip (bps)'), {
+    target: { value: '5' },
+  });
+  fireEvent.click(screen.getByText('Analyze patterns'));
+  const post = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'POST');
+  expect(JSON.parse(post![1].body).combination).toEqual([
+    'doji',
+    'doji@4h:3:1',
+    'trend_up@4h:1:0',
+  ]);
+  await screen.findByText('Review settings');
+});
