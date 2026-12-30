@@ -1,6 +1,9 @@
+import re
 from typing import Literal
 
 from qtrade_research.backtest import ResearchSourceFormat
+from qtrade_research.pattern_archive import PATTERN_FORMATS as PATTERN_FORMATS
+from qtrade_research.pattern_archive import PatternFormat as PatternFormat
 from sqlalchemy import ForeignKey, LargeBinary, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -46,8 +49,7 @@ class TradingRulesRecord(Base):
     source_sha256: Mapped[str] = mapped_column(String(64))
 
 
-PatternFormat = Literal["pattern-daily", "pattern-hourly"]
-PATTERN_FORMATS = ("pattern-daily", "pattern-hourly")
+FeeMarket = Literal["us", "spot-EUR", "spot-USD"]
 
 
 class DatasetRecord(Base):
@@ -64,8 +66,30 @@ class DatasetRecord(Base):
     payload: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
 
     @property
+    def spot(self) -> bool:
+        return self.source_format in (
+            "pattern-spot-daily",
+            "pattern-hourly",
+            "kraken-ohlcvt",
+            "kraken-ohlc-rest",
+        )
+
+    @property
+    def fee_market(self) -> FeeMarket | None:
+        if not self.spot:
+            return "us" if "/" not in self.instrument else None
+        if not re.fullmatch(r"[A-Z0-9]+/(USD|EUR)", self.instrument):
+            return None
+        return "spot-USD" if self.instrument.endswith("/USD") else "spot-EUR"
+
+    @property
     def replay_format(self) -> ResearchSourceFormat:
-        if self.source_format == "pattern-daily" or self.source_format == "pattern-hourly":
+        if (
+            self.source_format == "pattern-daily"
+            or self.source_format == "pattern-hourly"
+            or self.source_format == "pattern-minute"
+            or self.source_format == "pattern-spot-daily"
+        ):
             raise ValueError("Pattern histories cannot be replayed")
         return self.source_format
 

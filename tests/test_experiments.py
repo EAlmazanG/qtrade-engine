@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from qtrade_engine.backtest import ShareExecutionCosts
 from qtrade_research.backtest import encode_json
 from qtrade_research.block_bootstrap import DRAWS, grid_excess_test
 from qtrade_research.evaluation_ledger import record_evaluation, reserve_final
@@ -19,7 +20,12 @@ from qtrade_research.experiment import (
     plan_folds,
     run_experiment,
 )
-from qtrade_research.experiment_spec import WindowPlan, parse_experiment
+from qtrade_research.experiment_spec import (
+    WindowPlan,
+    parse_experiment,
+    parse_scenario,
+    stress_duplicates,
+)
 from qtrade_research.fixed_grid import compare_fixed_grid
 from qtrade_research.fold_uncertainty import diagnose_folds
 from qtrade_research.holdout import evaluate_final, freeze_candidate
@@ -36,6 +42,41 @@ class ExperimentTest(TestCase):
         return run_experiment(
             raw, "BTC/EUR", "kraken-ohlcvt", parse_experiment(json.loads(CONFIG.read_bytes()))
         )
+
+    def test_execution_shocks_keep_caps_and_detect_equivalent_friction(self) -> None:
+        spread = {"name": "wide", "component": "spread", "add_bps": "10"}
+        slip = {"name": "slower", "component": "slippage", "add_bps": "5"}
+        base = ShareExecutionCosts(*map(Decimal, ("0", "1", "2", "3", "0.1", "50")))
+        self.assertEqual(parse_scenario(spread).apply(base), replace(base, spread_bps=Decimal(12)))
+        self.assertEqual(parse_scenario(slip).apply(base), replace(base, slippage_bps=Decimal(8)))
+        config = json.loads(CONFIG.read_bytes())
+        config["stress"] = [spread, slip, {"name": "same", "multiplier": "1"}]
+        spec = parse_experiment(config)
+        self.assertEqual(stress_duplicates(spec), {"same": "base", "wide": "slower"})
+        report = run_experiment(DATA.read_bytes(), "BTC/EUR", "kraken-ohlcvt", spec)
+        self.assertEqual(asdict(report.decision)["duplicate_scenarios"], stress_duplicates(spec))
+        config["parameters"]["costs"] = dict.fromkeys(config["parameters"]["costs"], "0")
+        config["stress"] = [{"name": "double", "multiplier": "2"}]
+        self.assertEqual(stress_duplicates(parse_experiment(config)), {"double": "base"})
+        for bad in [
+            {**spread, "component": "fees"},
+            {**slip, "add_bps": "0"},
+            {**spread, "multiplier": "1"},
+        ]:
+            with self.assertRaises(ValueError):
+                parse_scenario(bad)
+
+    def test_freeze_and_replay_preserve_execution_shock(self) -> None:
+        config = json.loads(CONFIG.read_bytes())
+        config["stress"] = [{"name": "slow", "component": "slippage", "add_bps": "5"}]
+        spec = parse_experiment(config)
+        raw = DATA.read_bytes()
+        report = run_experiment(raw, "BTC/EUR", "kraken-ohlcvt", spec)
+        saved = json.loads(encode_json(asdict(report)))
+        frozen = freeze_candidate(saved, research_data=raw, research_spec=spec)
+        self.assertEqual(frozen["candidate"]["stress"], config["stress"])
+        evaluated = evaluate_final(HOLDOUT.read_bytes(), "kraken-ohlcvt", frozen)
+        self.assertEqual(evaluated["stress"][0]["scenario"], "slow")
 
     def test_uncertainty_gate_rejects_unstable_excess_under_cost_stress(self) -> None:
         config = json.loads(CONFIG.read_bytes())
@@ -79,11 +120,113 @@ class ExperimentTest(TestCase):
         unstable = folds([Decimal("0.02")] * 8 + [Decimal("-0.02")] * 4)
         self.assertEqual(_aggregate(stable, gated)[2], Decimal(100))
         self.assertEqual(_aggregate(unstable, aggregate)[2], Decimal(100))
-        self.assertIsNone(_aggregate(unstable, gated)[2])
+        _, _, candidate, decision = _aggregate(unstable, gated)
+        self.assertIsNone(candidate)
+        self.assertEqual({issue.scenario for issue in decision.failures}, {"double_costs"})
+        self.assertEqual({issue.block_length for issue in decision.failures}, {2, 3})
+        self.assertTrue(
+            all(issue.code == "lower" and issue.upper_95 is not None for issue in decision.failures)
+        )
+        boundary = replace(
+            gated, rules=replace(gated.rules, validation_minimum_excess_lower_95=Decimal("0.02"))
+        )
+        _, _, candidate, decision = _aggregate(stable, boundary)
+        self.assertIsNone(candidate)
+        self.assertEqual([issue.actual for issue in decision.failures], [Decimal("0.02")] * 2)
         self.assertIsNone(_aggregate(stable[:-1], gated)[2])
         config["rules"]["validation_minimum_folds"] = 11
         with self.assertRaisesRegex(ValueError, "validation_minimum_folds"):
             parse_experiment(config)
+
+    def test_decision_preserves_decimal_boundaries_and_missing_windows(self) -> None:
+        report = self.run_model()
+        original = report.identity.specification
+        spec = replace(original, rules=replace(original.rules, maximum_drawdown=Decimal("0.1")))
+        fold = report.folds[0]
+        base, stress = fold.validation
+        assert base.strategy.metrics and base.benchmark.metrics
+        metrics = replace(base.strategy.metrics, max_drawdown=Decimal("0.10000000000000001"))
+        high = replace(base, strategy=replace(base.strategy, metrics=metrics))
+        _, _, candidate, decision = _aggregate([replace(fold, validation=(high, stress))], spec)
+        self.assertIsNone(candidate)
+        (issue,) = decision.windows[0].validation["base"]
+        self.assertEqual(
+            (issue.code, issue.actual, issue.limit),
+            ("drawdown", metrics.max_drawdown, Decimal("0.1")),
+        )
+        tied = replace(base, benchmark=replace(base.benchmark, metrics=base.strategy.metrics))
+        _, _, candidate, decision = _aggregate([replace(fold, validation=(tied, stress))], spec)
+        self.assertIsNone(candidate)
+        self.assertEqual(decision.failures[0].code, "excess")
+        self.assertEqual(decision.failures[0].actual, decision.failures[0].limit)
+        _, _, candidate, decision = _aggregate([replace(fold, validation=(), selected=None)], spec)
+        self.assertIsNone(candidate)
+        self.assertEqual(decision.failures[0].code, "missing")
+
+    def test_exit_estimates_follow_each_window_and_cost_scenario(self) -> None:
+        report = self.run_model()
+        base, stress = report.folds[0].validation
+        assert base.strategy.metrics and base.benchmark.metrics and stress.benchmark.metrics
+        flat = base.strategy.metrics
+        self.assertEqual(flat.terminal.closed_trades, 1)
+        self.assertEqual(flat.terminal.exit_cost, 0)
+        self.assertEqual(flat.terminal.liquidation_return, flat.net_return)
+        held = base.benchmark.metrics
+        self.assertEqual(held.fills, 1)
+        self.assertEqual(held.terminal.closed_trades, 0)
+        self.assertEqual(held.terminal.quantity, 2)
+        self.assertEqual(held.terminal.mark, 90)
+        self.assertEqual(held.terminal.exit_cost, Decimal("1.18"))
+        self.assertEqual(held.terminal.liquidation_return, Decimal("-0.0425011"))
+        self.assertEqual(stress.benchmark.metrics.terminal.exit_cost, Decimal("2.36"))
+        self.assertIsNone(held.pending_side)
+
+    def test_pending_sale_does_not_cross_the_validation_boundary(self) -> None:
+        raw = DATA.read_bytes().replace(b"1767283200,116,116,95,95,", b"1767283200,116,116,95,105,")
+        original = self.run_model(raw)
+        changed = self.run_model(
+            raw.replace(b"1767290400,90,90,90,90,", b"1767290400,50,50,50,50,")
+        )
+        first = original.folds[0].validation[0].strategy
+        self.assertEqual(first, changed.folds[0].validation[0].strategy)
+        assert first.metrics
+        self.assertEqual(first.metrics.pending_side, "sell")
+        self.assertEqual(first.metrics.fills, 1)
+        self.assertEqual(first.metrics.terminal.closed_trades, 0)
+        self.assertEqual(first.metrics.terminal.quantity, 2)
+        self.assertEqual(first.metrics.terminal.exit_cost, Decimal("1.18"))
+
+    def test_verified_freeze_accepts_only_complete_current_or_legacy_metrics(self) -> None:
+        report = json.loads(encode_json(self.run_model()))
+        spec = parse_experiment(json.loads(CONFIG.read_bytes()))
+        raw = DATA.read_bytes()
+        previous = {key: value for key, value in report.items() if key != "decision"}
+        self.assertEqual(
+            freeze_candidate(previous, research_data=raw, research_spec=spec),
+            freeze_candidate(previous),
+        )
+        with self.assertRaisesRegex(ValueError, "does not reproduce"):
+            freeze_candidate({**report, "decision": {}}, research_data=raw, research_spec=spec)
+        first = report["folds"][0]["validation"][0]["benchmark"]["metrics"]
+        first["terminal"]["exit_cost"] = "0"
+        with self.assertRaisesRegex(ValueError, "does not reproduce"):
+            freeze_candidate(report, research_data=raw, research_spec=spec)
+        del first["terminal"]
+        with self.assertRaisesRegex(ValueError, "does not reproduce"):
+            freeze_candidate(report, research_data=raw, research_spec=spec)
+        del report["decision"]
+        for fold in report["folds"]:
+            trials = list(fold["trials"])
+            for pair in fold["validation"]:
+                trials.extend([pair["strategy"], pair["benchmark"]])
+            for trial in trials:
+                trial["metrics"].pop("terminal", None)
+                del trial["metrics"]["pending_side"]
+        expected = freeze_candidate(report)
+        self.assertEqual(freeze_candidate(report, research_data=raw, research_spec=spec), expected)
+        first["net_return"] = "0"
+        with self.assertRaisesRegex(ValueError, "does not reproduce"):
+            freeze_candidate(report, research_data=raw, research_spec=spec)
 
     def test_selection_returns_benchmark_and_attempts_are_reproducible(self) -> None:
         report = self.run_model()
@@ -445,6 +588,9 @@ class ExperimentTest(TestCase):
 
         evaluated = evaluate_final(HOLDOUT.read_bytes(), "kraken-ohlcvt", candidate)
         self.assertTrue(evaluated["accepted"])
+        for comparison in [evaluated, *evaluated["stress"]]:
+            for side in ("strategy", "benchmark"):
+                self.assertIn("terminal", comparison[side]["metrics"])
         self.assertEqual(evaluated["candidate_id"], candidate["candidate_id"])
         edited = json.loads(encode_json(candidate))
         edited["candidate"]["parameters"]["threshold"] = "101"
@@ -513,6 +659,10 @@ class ExperimentTest(TestCase):
         config = parse_experiment(json.loads(CONFIG.read_bytes()))
         data = DATA.read_bytes()
         expected = freeze_candidate(report)
+        with self.assertRaisesRegex(ValueError, "final training winner"):
+            freeze_candidate({**report, "proposed_threshold": "120"})
+        with self.assertRaisesRegex(ValueError, "original development data"):
+            freeze_candidate(report, research_data=HOLDOUT.read_bytes())
         self.assertEqual(
             freeze_candidate(report, research_data=data, research_spec=config), expected
         )

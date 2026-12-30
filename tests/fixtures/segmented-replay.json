@@ -1,0 +1,20 @@
+{
+  "parameters": {
+    "initial_cash": "10000",
+    "order_quantity": "1",
+    "costs": {
+      "commission_bps": "50",
+      "minimum_fee": "1",
+      "spread_bps": "10",
+      "slippage_bps": "5"
+    }
+  },
+  "period_grid": [{"fast_period": 12, "slow_period": 48}],
+  "windows": {"training_bars": 336, "test_bars": 168, "gap_bars": 1, "warmup_bars": 47},
+  "rules": {"minimum_fills": 2, "maximum_drawdown": "0.20"},
+  "budget": {"max_replays": 4000, "max_bar_work": 2000000},
+  "stress": [
+    {"name": "wider", "component": "spread", "add_bps": "10"},
+    {"name": "slower", "component": "slippage", "add_bps": "10"}
+  ]
+}

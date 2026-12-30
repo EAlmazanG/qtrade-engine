@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS bot (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     mode TEXT NOT NULL,
     config_id TEXT NOT NULL,
+    instrument TEXT,
     cash TEXT NOT NULL,
     quantity TEXT NOT NULL,
     last_close TEXT,
@@ -76,7 +77,6 @@ SELECT id, 'paper', payload ->> '$.venue', payload ->> '$.event_at',
        payload ->> '$.fee', payload ->> '$.fee_currency'
 FROM journal
 WHERE kind = 'order_filled' AND id > COALESCE((SELECT MAX(journal_id) FROM executions), 0);
-COMMIT;
 """
 
 
@@ -94,6 +94,11 @@ def migrate(path: Path) -> None:
     with connect(path) as database:
         database.execute("PRAGMA journal_mode=WAL")
         database.executescript(SCHEMA)
+        if not any(
+            row["name"] == "instrument" for row in database.execute("PRAGMA table_info(bot)")
+        ):
+            database.execute("ALTER TABLE bot ADD COLUMN instrument TEXT")
+        database.commit()
 
 
 def audit(

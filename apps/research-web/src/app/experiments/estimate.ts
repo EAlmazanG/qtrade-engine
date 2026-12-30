@@ -30,6 +30,23 @@ function parse(text: string) {
   }
 }
 
+export function fitWindows(
+  bars: number,
+  warm: number,
+  gap: number,
+  windows: number,
+) {
+  const available = bars - warm - gap;
+  if (
+    !Number.isSafeInteger(windows) ||
+    windows < 2 ||
+    available < 2 * windows + 2
+  )
+    return;
+  const test = Math.max(2, Math.floor(available / (windows + 2)));
+  return { training_bars: available - windows * test, test_bars: test };
+}
+
 export function estimate(text: string, bars: number) {
   const parsed = parse(text);
   if (!parsed) return;
@@ -100,6 +117,19 @@ export function estimate(text: string, bars: number) {
           max_replays: budget.max_replays,
         }
       : undefined;
+  const rules =
+    'rules' in value && value.rules && typeof value.rules === 'object'
+      ? value.rules
+      : {};
+  const requiredFolds = Math.max(
+    'validation_minimum_excess_lower_95' in rules ? 12 : 2,
+    'validation_minimum_folds' in rules
+      ? Number(rules.validation_minimum_folds)
+      : 0,
+    'validation_minimum_excess_folds' in rules
+      ? Number(rules.validation_minimum_excess_folds)
+      : 0,
+  );
   const exceeded =
     !!limits && (replays > limits.max_replays || work > limits.max_bar_work);
   return {
@@ -107,6 +137,7 @@ export function estimate(text: string, bars: number) {
     plan,
     count,
     requiredWarmup,
+    requiredFolds,
     replays,
     work,
     limits,

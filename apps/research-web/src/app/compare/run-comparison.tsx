@@ -1,4 +1,5 @@
 'use client';
+import { marketLabel } from '../market-name';
 import { useLocale } from '../locale';
 import { Metric } from '../metric';
 import { Bar, Guide } from '../visual';
@@ -7,21 +8,42 @@ import { SavedRuns } from '../saved-runs';
 import Link from 'next/link';
 import { type FormEvent, useEffect, useState } from 'react';
 import { request } from '../research-contract';
-import { readSummary, runId, sameSample, type RunSummary } from './run-summary';
+import {
+  changedAssumptions,
+  readSummary,
+  runId,
+  sameSample,
+  type RunSummary,
+} from './run-summary';
 
-const percent = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 4,
-});
+type Choice = RunSummary | string;
+function identifier(choice: Choice) {
+  return typeof choice === 'string' ? choice.trim() : choice.id;
+}
+
+function utc(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toISOString().slice(0, 19).replace('T', ' ').replace(/:00$/, '');
+}
 
 const rows = [
-  ['Net return', (run: RunSummary) => percent.format(Number(run.netReturn))],
-  ['Max drawdown', (run: RunSummary) => percent.format(Number(run.drawdown))],
+  [
+    'Net return',
+    (run: RunSummary, percent: Intl.NumberFormat) =>
+      percent.format(Number(run.netReturn)),
+  ],
+  [
+    'Max drawdown',
+    (run: RunSummary, percent: Intl.NumberFormat) =>
+      percent.format(Number(run.drawdown)),
+  ],
   ['Net P&L', (run: RunSummary) => `${run.netPnl} ${run.currency}`],
   ['Total costs', (run: RunSummary) => `${run.totalCosts} ${run.currency}`],
   ['Executions', (run: RunSummary) => run.fills],
-  ['Opening time (UTC)', (run: RunSummary) => run.from],
-  ['Closing time (UTC)', (run: RunSummary) => run.until],
+  ['Opening time (UTC)', (run: RunSummary) => utc(run.from)],
+  ['Closing time (UTC)', (run: RunSummary) => utc(run.until)],
   [
     'Coverage',
     (run: RunSummary) =>
@@ -30,6 +52,11 @@ const rows = [
   ['Source format', (run: RunSummary) => run.source],
   ['Dataset SHA-256', (run: RunSummary) => run.dataset],
   ['Execution model', (run: RunSummary) => run.model],
+  [
+    'Cost model',
+    (run: RunSummary) =>
+      run.costModel === undefined ? '—' : 'v' + run.costModel,
+  ],
   ['Strategy parameters', (run: RunSummary) => run.strategyParameters],
   [
     'Data availability',
@@ -51,9 +78,28 @@ export function RunComparison({
   initialLeft: string;
   initialRight: string;
 }) {
-  const { t } = useLocale();
-  const [left, setLeft] = useState(initialLeft);
-  const [right, setRight] = useState(initialRight);
+  const { t, language } = useLocale();
+  const percent = new Intl.NumberFormat(language, {
+    style: 'percent',
+    maximumFractionDigits: 4,
+  });
+  function display(label: string, value: string | number) {
+    const text = t(String(value));
+    if (
+      language !== 'es' ||
+      [
+        'Dataset SHA-256',
+        'Execution model',
+        'Source format',
+        'Net return',
+        'Max drawdown',
+      ].includes(label)
+    )
+      return text;
+    return text.replace(/(\d)\.(?=\d)/g, '$1,');
+  }
+  const [left, setLeft] = useState<Choice>(initialLeft);
+  const [right, setRight] = useState<Choice>(initialRight);
   const [submitted, setSubmitted] = useState([initialLeft, initialRight]);
   const [result, setResult] = useState<[RunSummary, RunSummary]>();
   const [error, setError] = useState('');
@@ -93,13 +139,19 @@ export function RunComparison({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const a = left.trim();
-    const b = right.trim();
+    const a = identifier(left);
+    const b = identifier(right);
     setResult(undefined);
     if (!runId.test(a) || !runId.test(b) || a === b) {
       setSubmitted([]);
       setLoading(false);
-      setError('Enter two different 64-character run IDs.');
+      setError(
+        !a || !b
+          ? 'Choose a backtest for A and B.'
+          : a === b
+            ? 'Choose two different backtests.'
+            : 'Enter two different 64-character run IDs.',
+      );
       return;
     }
     const url = new URL(window.location.href);
@@ -111,58 +163,122 @@ export function RunComparison({
     setSubmitted([a, b]);
   }
 
+  const paired = result && sameSample(...result);
+  const changed = result ? changedAssumptions(...result) : [];
   return (
     <div className="comparison">
-      <form className="panel comparison-form" onSubmit={submit}>
-        <label>
-          {t('A · First run ID')}{' '}
-          <input
-            aria-label={t('First run ID')}
-            placeholder={t('Choose A below or paste an ID')}
-            value={left}
-            onChange={(event) => setLeft(event.target.value)}
-          />
-        </label>
-        <label>
-          {t('B · Second run ID')}{' '}
-          <input
-            aria-label={t('Second run ID')}
-            placeholder={t('Choose B below or paste an ID')}
-            value={right}
-            onChange={(event) => setRight(event.target.value)}
-          />
-        </label>
-        <button className="primary" type="submit">
-          {t('Compare runs')}{' '}
-        </button>
-      </form>
       {!result && !loading && (
-        <SavedRuns
-          choose={(id, side) => {
-            setError('');
-            if (side === 'left') setLeft(id);
-            else setRight(id);
-          }}
-        />
+        <>
+          <form className="panel comparison-form" onSubmit={submit}>
+            {([left, right] as const).map((choice, i) => {
+              const set = i ? setRight : setLeft;
+              return (
+                <div key={i} className="comparison-choice">
+                  <label htmlFor={'run-' + i}>
+                    {i ? t('B · Alternative') : t('A · Reference')}
+                  </label>
+                  {typeof choice === 'string' ? (
+                    <input
+                      id={'run-' + i}
+                      aria-label={t(i ? 'Second run ID' : 'First run ID')}
+                      placeholder={t(
+                        i
+                          ? 'Choose B below or paste an ID'
+                          : 'Choose A below or paste an ID',
+                      )}
+                      value={choice}
+                      onChange={(event) => {
+                        setError('');
+                        set(event.target.value);
+                      }}
+                    />
+                  ) : (
+                    <button
+                      id={'run-' + i}
+                      type="button"
+                      onClick={() => {
+                        set('');
+                        setError('');
+                        requestAnimationFrame(() =>
+                          document.getElementById('run-' + i)?.focus(),
+                        );
+                      }}
+                    >
+                      <span>
+                        {choice.instrument} ·{' '}
+                        {t(choice.strategy.replaceAll('-', ' '))}
+                        <small>
+                          {choice.id.slice(0, 8)} ·{' '}
+                          {percent.format(Number(choice.netReturn))}
+                        </small>
+                      </span>
+                      <span>{t('Edit')}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button className="primary" type="submit">
+              {t('Compare runs')}
+            </button>
+          </form>
+          {error && (
+            <p className="error" role="alert">
+              {t(error)}
+            </p>
+          )}
+          <SavedRuns
+            selection={[identifier(left), identifier(right)]}
+            choose={(row, side) => {
+              setError('');
+              if (side === 'left') {
+                if (identifier(right) === row.id) setRight(left);
+                setLeft(row);
+              } else {
+                if (identifier(left) === row.id) setLeft(right);
+                setRight(row);
+              }
+            }}
+          />
+        </>
       )}
       {loading && <p role="status">{t('Loading saved runs…')}</p>}
-      {error && (
-        <p className="error" role="alert">
-          {t(error)}
-        </p>
-      )}
       {result && (
         <section className="report comparison-result">
           <div className="section-heading">
             <h2>{t('Run comparison')}</h2>
-            <button type="button" onClick={() => setResult(undefined)}>
+            <button
+              type="button"
+              onClick={() => {
+                setLeft(result[0]);
+                setRight(result[1]);
+                setResult(undefined);
+                setSubmitted([]);
+                const url = new URL(window.location.href);
+                url.searchParams.delete('left');
+                url.searchParams.delete('right');
+                window.history.replaceState(null, '', url);
+              }}
+            >
               {t('Choose other runs')}{' '}
             </button>
           </div>
           <p>
-            {sameSample(...result)
+            {paired
               ? t('Same historical sample.')
               : t('Historical samples differ.')}
+            {changed.length > 0 ? (
+              <>
+                {' '}
+                <strong>{t('Changed assumptions')}</strong> ·{' '}
+                {changed.map(t).join(' · ')}
+              </>
+            ) : (
+              paired &&
+              (result[0].costModel === undefined
+                ? ' ' + t('Cost model version unavailable.')
+                : ' ' + t('Same execution and sizing assumptions.'))
+            )}
           </p>
           <Guide
             title="Performance profile"
@@ -194,12 +310,17 @@ export function RunComparison({
                         value={value}
                         limit={limit}
                       />
-                      <span>{(value * 100).toFixed(2)}%</span>
+                      <span>{percent.format(value)}</span>
                     </div>
                   ))}
-                  {sameSample(...result) && (
+                  {paired && (
                     <small>
-                      B − A · {((values[1] - values[0]) * 100).toFixed(3)} pp
+                      B − A ·{' '}
+                      {((values[1] - values[0]) * 100).toLocaleString(
+                        language,
+                        { maximumFractionDigits: 3 },
+                      )}{' '}
+                      pp
                     </small>
                   )}
                 </div>
@@ -222,8 +343,9 @@ export function RunComparison({
                         href={`/?run=${item.id}`}
                         aria-label={`${t('Open run')} ${item.id}`}
                       >
-                        {index ? 'B' : 'A'} · {item.instrument} ·{' '}
-                        {t(item.strategy)} v{item.strategyVersion}
+                        {index ? 'B' : 'A'} · {marketLabel(item.instrument)} ·{' '}
+                        {t(item.strategy.replaceAll('-', ' '))} v
+                        {item.strategyVersion}
                       </Link>
                       <code title={item.id}>{item.id.slice(0, 12)}</code>
                     </th>
@@ -237,8 +359,11 @@ export function RunComparison({
                       <Metric name={label} />
                     </th>
                     {result.map((item) => (
-                      <td title={t(String(value(item)))} key={item.id}>
-                        {t(String(value(item)))}
+                      <td
+                        title={display(label, value(item, percent))}
+                        key={item.id}
+                      >
+                        {display(label, value(item, percent))}
                       </td>
                     ))}
                   </tr>

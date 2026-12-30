@@ -24,7 +24,7 @@ Synthetic local CI checks replay parity, timeouts after order acceptance, stale 
 
 ## Read-only audit and commands
 
-The browser uses `/api/ops/v1/` on the panel origin. An auditor can read `state`, `journal`, `commands/{id}` and `fills.csv`. Journal queries accept `after`, `limit`, `reference`, `kind`, `since` and `until`. Timestamp bounds use explicit offsets and the end is exclusive. Follow an order ID from its signal and intent to its fill or rejection. Filter `order_unknown` to locate a missing acknowledgement, then check later entries for the same reference.
+The browser uses `/api/ops/v1/` on the panel origin. An auditor can read `state`, `journal`, `commands/{id}` and `fills.csv`. Journal queries accept `order`, `after`, `limit`, `reference`, `kind`, `since` and `until`. The default `order=asc` returns increasing journal IDs. Use `order=desc` for the latest entries. Pass the previous page’s `next_cursor` as `after` with unchanged filters and order. The cursor is exclusive in either direction. Timestamp bounds use explicit offsets and the end is exclusive. Follow an order ID from its signal and intent to its fill or rejection. Filter `order_unknown` to locate a missing acknowledgement, then check later entries for the same reference.
 
 An operator submits JSON to `commands` with an opaque 64-character lowercase hexadecimal `id` and one of `pause`, `resume`, `cancel_pending` or `close_position`. Retry a lost HTTP response with the same ID and action. Poll the command resource for confirmation and keep commands separate. The fills CSV includes only paper executions.
 

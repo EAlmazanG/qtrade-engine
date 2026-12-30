@@ -10,17 +10,17 @@ def queue_request(port: int, action: str, identifier: str | None, payload: bytes
         raise ValueError("Expected a 64-character lowercase identifier")
 
     path = "/api/v1/experiments"
-    if action in ("status", "report", "cancel"):
+    if action in ("status", "report", "cancel", "retry"):
         if identifier is None:
             raise ValueError("The experiment ID is required")
         path += f"/{identifier}"
-    if action in ("report", "cancel"):
+    if action in ("report", "cancel", "retry"):
         path += f"/{action}"
 
     connection = HTTPConnection("127.0.0.1", port, timeout=15)
     try:
         connection.request(
-            "POST" if action in ("submit", "cancel") else "GET",
+            "POST" if action in ("submit", "cancel", "retry") else "GET",
             path,
             body=payload,
             headers={"Content-Type": "application/json"},

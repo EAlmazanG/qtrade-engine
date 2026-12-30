@@ -1,20 +1,25 @@
 'use client';
+import { schedulePoll } from '../poll';
+import { marketLabel } from '../market-name';
+import { MarketSelector, preferred } from '../market-selector';
+import { WorkspaceViews } from '../workspace-views';
 
 import { useLocale } from '../locale';
 import { type FormEvent, useEffect, useState } from 'react';
 
+import { selectedFee, feeMarket } from '../fee-profiles';
 import { FeeReference } from '../fee-reference';
-import { type Dataset, datasets, request } from '../research-contract';
+import { type Dataset, marketCatalog, request } from '../research-contract';
 import {
   type ExperimentReport,
   type Job,
-  readHistory,
   readJob,
   readReport,
 } from './contract';
+import { ExperimentHistory } from './history';
 import { Candidates } from './candidates';
 import { ExecutionSummary } from './execution-summary';
-import { estimate } from './estimate';
+import { estimate, fitWindows } from './estimate';
 import { WindowPlan } from './window-plan';
 import { ExperimentResults } from './results';
 
@@ -63,8 +68,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export function ExperimentWorkbench({ initialId }: { initialId: string }) {
   const { t } = useLocale();
   const [catalog, setCatalog] = useState<Dataset[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [history, setHistory] = useState<Job[]>([]);
+
   const [dataset, setDataset] = useState('');
   const [configuration, setConfiguration] = useState(template);
   const [browsing, setBrowsing] = useState(false);
@@ -78,29 +82,21 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const options = { signal: controller.signal };
-    void Promise.all([
-      request('datasets', options),
-      request('experiments', options),
-    ])
-      .then(([saved, previous]) => {
-        const catalogPage = datasets(saved);
-        setCatalog(catalogPage.items);
-        setCursor(catalogPage.next_cursor);
-        const first =
-          catalogPage.items.find((item) => item.candle_count >= 24) ??
-          catalogPage.items[0];
+    void marketCatalog(controller.signal)
+      .then((saved) => {
+        if (controller.signal.aborted) return;
+        setCatalog(saved);
+        const first = preferred(saved);
         setDataset(first?.id ?? '');
         if (first && first.candle_count > 100) {
-          const test = Math.floor(first.candle_count / 6);
+          const fit = fitWindows(first.candle_count, 0, 0, 4);
           setConfiguration(
             JSON.stringify(
               {
                 ...thresholdTemplate,
                 windows: {
                   ...thresholdTemplate.windows,
-                  training_bars: test * 2,
-                  test_bars: test,
+                  ...fit,
                 },
                 budget: {
                   ...common.budget,
@@ -112,7 +108,6 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
             ),
           );
         }
-        setHistory(readHistory(previous));
         setLoading(false);
       })
       .catch((cause: unknown) => {
@@ -128,20 +123,19 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     if (!id) return;
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
         const next = readJob(await request('experiments/' + id, options));
+        if (controller.signal.aborted) return;
         setJob(next);
-        setHistory((items) =>
-          items.map((item) => (item.id === next.id ? next : item)),
-        );
         if (next.status === 'completed') {
-          setReport(
-            readReport(await request('experiments/' + id + '/report', options)),
+          const payload = await request(
+            'experiments/' + id + '/report',
+            options,
           );
+          if (!controller.signal.aborted) setReport(readReport(payload));
         } else if (next.status === 'queued' || next.status === 'running') {
-          timer = setTimeout(() => void poll(), 650);
+          schedulePoll(controller.signal, 650, poll);
         }
       } catch (cause) {
         if (!controller.signal.aborted) setError(explain(cause));
@@ -150,7 +144,6 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     void poll();
     return () => {
       controller.abort();
-      clearTimeout(timer);
     };
   }, [generation, id]);
 
@@ -173,17 +166,20 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     setBusy(true);
     try {
       const config: unknown = JSON.parse(configuration);
+      const fee_profile = selectedFee(new FormData(event.currentTarget));
+      if (fee_profile && isObject(config) && isObject(config.parameters))
+        delete config.parameters.costs;
       const next = readJob(
         await request('experiments', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ dataset_id: dataset, configuration: config }),
+          body: JSON.stringify({
+            dataset_id: dataset,
+            configuration: config,
+            fee_profile,
+          }),
         }),
       );
-      setHistory((items) => [
-        next,
-        ...items.filter((item) => item.id !== next.id),
-      ]);
       open(next.id);
     } catch (cause) {
       setError(explain(cause));
@@ -225,47 +221,36 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     }
   }
 
-  function applyCommission(commissionBps: string) {
-    try {
-      const config: unknown = JSON.parse(configuration);
-      if (
-        !isObject(config) ||
-        !isObject(config.parameters) ||
-        !isObject(config.parameters.costs)
-      ) {
-        throw new Error('Add a parameters.costs object before applying a fee.');
+  function changeDataset(next: string) {
+    const target = catalog.find((x) => x.id === next);
+    if (
+      target &&
+      selectedMarket &&
+      feeMarket(target) !== feeMarket(selectedMarket)
+    ) {
+      try {
+        const config: unknown = JSON.parse(configuration);
+        if (!isObject(config) || !isObject(config.parameters)) throw Error();
+        config.parameters.costs = parameters.costs;
+        setConfiguration(JSON.stringify(config, null, 2));
+        setError('');
+      } catch {
+        setError('Invalid configuration');
+        return;
       }
-      config.parameters.costs.commission_bps = commissionBps;
-      setConfiguration(JSON.stringify(config, null, 2));
-      setError('');
-    } catch (cause) {
-      setError(explain(cause));
     }
+    setDataset(next);
   }
-
-  async function cancel() {
+  async function updateJob(action: 'cancel' | 'retry') {
     setBusy(true);
     setError('');
     try {
       setJob(
-        readJob(await request(`experiments/${id}/cancel`, { method: 'POST' })),
+        readJob(
+          await request(`experiments/${id}/${action}`, { method: 'POST' }),
+        ),
       );
       setGeneration((value) => value + 1);
-    } catch (cause) {
-      setError(explain(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function moreDatasets() {
-    setBusy(true);
-    try {
-      const page = datasets(
-        await request('datasets?after=' + encodeURIComponent(cursor ?? '')),
-      );
-      setCatalog((current) => [...current, ...page.items]);
-      setCursor(page.next_cursor);
     } catch (cause) {
       setError(explain(cause));
     } finally {
@@ -284,83 +269,46 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
   const active = job?.status === 'queued' || job?.status === 'running';
   return (
     <div className="study">
-      <div className="run-views">
-        <nav aria-label={t('Experiment views')}>
-          <button
-            type="button"
-            aria-current={!id && !browsing ? 'page' : undefined}
-            disabled={busy || active}
-            onClick={() => {
+      <WorkspaceViews
+        name={t('Experiment views')}
+        disabled={busy || active}
+        views={[
+          {
+            label: t('Experiment history'),
+            current: browsing,
+            open: () => setBrowsing(true),
+          },
+          {
+            label: t('+ New experiment'),
+            current: !id && !browsing,
+            open: () => {
               setId('');
               setReport(undefined);
               setJob(undefined);
               setError('');
               setBrowsing(false);
               window.history.replaceState(null, '', '/experiments');
-            }}
-          >
-            {t('+ New experiment')}{' '}
-          </button>
-          <button
-            type="button"
-            disabled={busy || active}
-            aria-current={browsing ? 'page' : undefined}
-            onClick={() => setBrowsing(true)}
-          >
-            {t('Experiment history')}{' '}
-          </button>
-          {id && !browsing && <span aria-current="page">{t('Report')}</span>}
-        </nav>
-      </div>
+            },
+          },
+          ...(id && !browsing ? [{ label: t('Report'), current: true }] : []),
+        ]}
+      />
       {browsing && (
-        <div className="study-history">
-          {history.length
-            ? history.map((item) => (
-                <button
-                  type="button"
-                  disabled={active}
-                  aria-pressed={id === item.id}
-                  key={item.id}
-                  onClick={() => open(item.id)}
-                >
-                  <code>{item.id.slice(0, 12)}</code>
-                  <span>
-                    {t(item.id === id && job ? job.status : item.status)}
-                  </span>
-                </button>
-              ))
-            : !loading && <p>{t('No saved experiments.')}</p>}
-        </div>
+        <ExperimentHistory catalog={catalog} current={job} open={open} />
       )}
       <div className="study-setup">
         {!id && !browsing && (
           <form className="study-form" onSubmit={(event) => void submit(event)}>
             <h2>{t('1 · Market and strategy')}</h2>
-            <label>
-              {t('Development dataset')}{' '}
-              <select
-                aria-label={t('Development dataset')}
-                required
-                value={dataset}
-                onChange={(event) => setDataset(event.target.value)}
-              >
-                <option value="">{t('Select a dataset')}</option>
-                {catalog.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.instrument} · {item.candle_count} {t('bars ·')}{' '}
-                    {item.id.slice(0, 8)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {cursor && (
-              <button
-                type="button"
+            {selectedMarket ? (
+              <MarketSelector
+                items={catalog}
+                selected={selectedMarket}
                 disabled={busy}
-                onClick={() => void moreDatasets()}
-              >
-                {t('Load more datasets')}{' '}
-              </button>
+                change={changeDataset}
+              />
+            ) : (
+              <p>{t('Select a dataset')}</p>
             )}
             <div className="preset-row switcher">
               <button
@@ -384,20 +332,14 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
             <Candidates text={configuration} update={setConfiguration} />
             {!loading && !id && dataset && preview && (
               <WindowPlan
-                currency={
-                  selectedMarket?.source_format?.startsWith('us-equity')
-                    ? 'USD'
-                    : 'EUR'
-                }
+                dataset={selectedMarket}
+                key={selectedMarket && feeMarket(selectedMarket)}
                 preview={preview}
                 bars={bars}
                 update={setConfiguration}
               >
                 {' '}
-                <FeeReference
-                  dataset={selectedMarket}
-                  apply={applyCommission}
-                />
+                <FeeReference />
               </WindowPlan>
             )}
             {dataset && (
@@ -412,7 +354,7 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
               {selectedMarket && (
                 <div>
                   <strong>
-                    {selectedMarket.instrument} ·{' '}
+                    {marketLabel(selectedMarket.instrument)} ·{' '}
                     {configuration.includes('"period_grid"')
                       ? t('Moving average')
                       : t('Threshold')}
@@ -467,13 +409,31 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
           />
         )}
         {active && (
-          <button type="button" disabled={busy} onClick={() => void cancel()}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void updateJob('cancel')}
+          >
             {t('Cancel experiment')}{' '}
+          </button>
+        )}
+        {(job?.status === 'failed' || job?.status === 'cancelled') && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void updateJob('retry')}
+          >
+            {t('Retry experiment')}
           </button>
         )}
         {(error || job?.error_code) && (
           <p className="error" role="alert">
             {t(error || job?.error_code || '')}
+            {error && id && !browsing && (
+              <button type="button" onClick={() => open(id)}>
+                {t('Retry')}
+              </button>
+            )}
           </p>
         )}
         {!loading && !dataset && (

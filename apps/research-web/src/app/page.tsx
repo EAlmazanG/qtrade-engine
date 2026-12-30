@@ -1,3 +1,4 @@
+import { Capabilities } from './capabilities';
 import { PageTitle } from './locale';
 import { ResearchWorkbench } from './research-workbench';
 
@@ -17,6 +18,7 @@ export default async function HomePage({
     <main className="research">
       <header className="research-header">
         <PageTitle name="Backtesting" />
+        <Capabilities />
       </header>
       <ResearchWorkbench
         key={initialRunId || dataset || view || 'history'}

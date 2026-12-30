@@ -1,3 +1,4 @@
+import { Capabilities } from '../capabilities';
 import { PageTitle } from '../locale';
 import type { Metadata } from 'next';
 import Script from 'next/script';
@@ -10,6 +11,7 @@ export default function BotsPage() {
     <main className="research operations-page">
       <header className="research-header">
         <PageTitle name="Paper bots" />
+        <Capabilities />
       </header>
       {/* eslint-disable-next-line @next/next/no-css-tags -- Shared with the standalone panel. */}
       <link rel="stylesheet" href="/ops/site.css" precedence="operations" />

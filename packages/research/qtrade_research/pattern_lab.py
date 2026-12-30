@@ -63,7 +63,8 @@ def detect(
         obs = scanner.update(
             x.bar,
             slot=0
-            if context and context.source in ("us-equity-daily", "pattern-daily")
+            if context
+            and context.source in ("us-equity-daily", "pattern-daily", "pattern-spot-daily")
             else x.slot,
             session_open=x.session_open,
             session_minutes=minute,
@@ -81,6 +82,31 @@ def detect(
             events.append(Event(obs.events, (x.slot, regime), segment))
         regime = obs.regime
     return events
+
+
+DEFAULT_HORIZONS = (1, 5, 10, 20)
+MIN_PAIRS = 30
+MIN_BLOCKS = 12
+
+
+def minimum_blocks(family: int) -> int:
+    # Two-sided probability with unanimous signs is 2 / 2**blocks.
+    return max(MIN_BLOCKS, (40 * family - 1).bit_length())
+
+
+def native_block(source: str) -> int:
+    if source in ("us-equity-daily", "pattern-daily"):
+        return 252
+    if source == "pattern-spot-daily":
+        return 365
+    if source in ("us-equity-session", "us-equity-series", "pattern-minute"):
+        return 7800
+    return 720
+
+
+def study_family(names: tuple[str, ...], horizons: tuple[int, ...], studies: int) -> int:
+    choices = len(EVENTS) + (len(contrasts(names)) if names else 0)
+    return choices * len(horizons) * studies
 
 
 def sign_probability(wins: int, total: int) -> float:
@@ -162,13 +188,13 @@ class Comparison:
         n = len(self.returns)
         wins = sum(x > 0 for x in self.differences.values())
         blocks = sum(x != 0 for x in self.differences.values())
-        p = sign_probability(wins, blocks) if blocks >= 12 and n >= 30 else None
+        p = sign_probability(wins, blocks) if blocks >= MIN_BLOCKS and n >= MIN_PAIRS else None
         adjusted = min(1.0, p * family) if p is not None else None
         mean = sum(self.returns) / n if n else None
         excess = sum(self.differences.values()) / n if n else None
         status = "insufficient"
         if adjusted is not None and excess is not None:
-            status = "inconclusive"
+            status = "limited" if blocks < minimum_blocks(family) else "inconclusive"
             if adjusted <= 0.05 and (2 * wins - blocks) * excess > 0:
                 status = "positive" if excess > 0 else "negative"
         return Result(
@@ -344,9 +370,11 @@ def study(
     source: str,
     digest: str,
     *,
-    horizons: tuple[int, ...] = (1, 5, 10, 20),
+    horizons: tuple[int, ...] = DEFAULT_HORIZONS,
     cost_bps: Decimal,
     studies: int = 1,
+    research_plan: dict[str, object] | None = None,
+    calendar_sha256: str | None = None,
     combination: tuple[str, ...] = (),
     parent_id: str | None = None,
     block_size: int = 1000,
@@ -370,8 +398,12 @@ def study(
     rules = validate_conditions(names, source)
     context = ContextScanner(source, names) if any("@" in key for key in names) else None
     block_size, embargo = matching_limits(source, rules, block_size)
+    needs_calendar = source in ("pattern-minute", "pattern-daily")
     config = {
         "version": 3 if context else 2,
+        "evidence_version": 4 if needs_calendar else 2,
+        **({"calendar_sha256": calendar_sha256} if needs_calendar else {}),
+        **({"research_plan": research_plan} if research_plan else {}),
         "clock": context.clock if context else "base",
         "horizon_unit": "native_bars",
         "conditions": rules,
@@ -390,8 +422,13 @@ def study(
         "embargo_bars": embargo,
         "method": "paired-block-sign-embargo-v1",
     }
-    family = (len(EVENTS) + (len(contrasts(names)) if names else 0)) * len(horizons) * studies
-    events = detect(samples, source in ("us-equity-session", "us-equity-series"), poll, context)
+    family = study_family(names, horizons, studies)
+    events = detect(
+        samples,
+        source in ("us-equity-session", "us-equity-series", "pattern-minute"),
+        poll,
+        context,
+    )
     results = [
         row
         for h in horizons
@@ -435,9 +472,9 @@ def matching_limits(source: str, rules: tuple[Condition, ...], block_size: int) 
         if any(r.event == "high_volume" and r.frame not in ("1d", "1w", "1mo") for r in rules):
             session = (
                 390
-                if source in ("us-equity-session", "us-equity-series")
+                if source in ("us-equity-session", "us-equity-series", "pattern-minute")
                 else 1
-                if source in ("us-equity-daily", "pattern-daily")
+                if source in ("us-equity-daily", "pattern-daily", "pattern-spot-daily")
                 else 24
             )
             embargo = max(

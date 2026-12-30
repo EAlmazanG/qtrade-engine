@@ -1,4 +1,5 @@
 'use client';
+import { marketLabel } from './market-name';
 import { useLocale } from './locale';
 import { Metric } from './metric';
 import { Bar } from './visual';
@@ -10,10 +11,18 @@ import { readSummary, runId, type RunSummary } from './compare/run-summary';
 
 export function SavedRuns({
   choose,
+  selection,
 }: {
-  choose?: (id: string, side: 'left' | 'right') => void;
+  selection?: readonly [string, string];
+  choose?: (row: RunSummary, side: 'left' | 'right') => void;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const percent = new Intl.NumberFormat(language, {
+    style: 'percent',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<RunSummary[]>([]);
   const [cursor, setCursor] = useState('');
   const [next, setNext] = useState('');
@@ -68,7 +77,7 @@ export function SavedRuns({
       if (!controller.signal.aborted) setMessage('Saved runs unavailable.');
     });
     return () => controller.abort();
-  }, [cursor]);
+  }, [cursor, attempt]);
   const scale = rows.reduce(
     (max, row) =>
       Math.max(
@@ -105,9 +114,14 @@ export function SavedRuns({
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id}>
+                <tr
+                  key={row.id}
+                  className={
+                    selection?.includes(row.id) ? 'selected-row' : undefined
+                  }
+                >
                   <td>
-                    <strong>{row.instrument}</strong>
+                    <strong>{marketLabel(row.instrument)}</strong>
                     <small>
                       {row.from.slice(0, 10)} – {row.until.slice(0, 10)}
                     </small>
@@ -117,14 +131,21 @@ export function SavedRuns({
                     <small>{row.id.slice(0, 8)}</small>
                   </td>
                   <td className={Number(row.netReturn) < 0 ? 'loss' : 'gain'}>
-                    {(Number(row.netReturn) * 100).toFixed(2)}%
+                    {percent.format(Number(row.netReturn))}
                     <Bar value={Number(row.netReturn)} limit={scale} />
                   </td>
                   <td>
-                    {(Number(row.drawdown) * 100).toFixed(2)}%
+                    <span className="run-caption">{t('Drawdown')} </span>
+                    {percent.format(Number(row.drawdown))}
                     <Bar loss value={Number(row.drawdown)} limit={scale} />
                   </td>
-                  <td>{row.fills}</td>
+                  <td>
+                    {row.fills}
+                    <span className="run-caption">
+                      {' '}
+                      {t(row.fills === 1 ? 'fill' : 'fills')}
+                    </span>
+                  </td>
                   <td>
                     {choose ? (
                       <>
@@ -141,16 +162,30 @@ export function SavedRuns({
                               ' ' +
                               t('as') +
                               ' ' +
-                              t(side)
+                              (side === 'left' ? 'A' : 'B')
                             }
-                            onClick={() => choose(row.id, side)}
+                            aria-pressed={
+                              selection?.[side === 'left' ? 0 : 1] === row.id
+                            }
+                            onClick={() => choose(row, side)}
                           >
                             {side === 'left' ? 'A' : 'B'}
                           </button>
                         ))}
                       </>
                     ) : (
-                      <Link href={'/?run=' + row.id}>{t('Open →')}</Link>
+                      <Link
+                        aria-label={
+                          t('Open run') +
+                          ' ' +
+                          row.instrument +
+                          ' ' +
+                          row.id.slice(0, 8)
+                        }
+                        href={'/?run=' + row.id}
+                      >
+                        {t('Open →')}
+                      </Link>
                     )}
                   </td>
                 </tr>
@@ -159,7 +194,22 @@ export function SavedRuns({
           </table>
         </div>
       )}
-      {message && <p className="dataset-period">{t(message)}</p>}
+      {message && (
+        <p className="dataset-period" role="status">
+          {t(message)}
+          {message === 'Saved runs unavailable.' && (
+            <button
+              type="button"
+              onClick={() => {
+                setMessage('Loading…');
+                setAttempt((n) => n + 1);
+              }}
+            >
+              {t('Retry')}
+            </button>
+          )}
+        </p>
+      )}
       {!message && !rows.length && (
         <p className="empty">{t('Run a backtest to save its results here.')}</p>
       )}

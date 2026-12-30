@@ -1,15 +1,28 @@
 'use client';
+import { Capabilities } from '../capabilities';
+import { FeeOrigins } from '../fee-origins';
+import { useStudyHistory } from './history';
+import { schedulePoll } from '../poll';
+import { PlanPicker, type DraftPlan } from './plan-picker';
+import { Capacity } from './capacity';
+import { PatternFees } from './pattern-fees';
+import { selectedFee, feeMarket } from '../fee-profiles';
+import { marketLabel } from '../market-name';
+import { byCoverage, MarketSelector } from '../market-selector';
+import { LinkedConditions, contextName } from './linked-conditions';
+import { WorkspaceViews } from '../workspace-views';
 import { useEffect, useState } from 'react';
-import { useLocale } from '../locale';
-import { type Dataset, datasets, request } from '../research-contract';
+import { PageTitle, useLocale } from '../locale';
+import { type Dataset, marketCatalog, request } from '../research-contract';
 import {
-  jobs,
   toBasisPoints,
   costPercent,
   job,
+  studyStatus,
   report,
   catalog,
   type Catalog,
+  type ContextRule,
   baseUnit,
   resolution,
   checkSelection,
@@ -32,191 +45,218 @@ export default function Patterns() {
     states: [],
     frames: {},
     nativeOnly: [],
+    horizons: [],
   });
-  const [symbolQuery, setSymbolQuery] = useState('');
+
   const [asset, setAsset] = useState('');
-  const [history, setHistory] = useState<Job[]>([]);
   const [active, setActive] = useState<Job>();
   const [data, setData] = useState<Report>();
+  const [links, setLinks] = useState<ContextRule[]>([]);
   const [selection, change] = useState<string[]>([]);
+  const [plan, setPlan] = useState<DraftPlan>();
+  const [planError, setPlanError] = useState('');
   const [parent, setParent] = useState<Job>();
   const [editing, setEditing] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'load' | 'action'>();
+  const [loadAttempt, reload] = useState(0);
+  const [reportAttempt, retryReport] = useState(0);
   const [sending, setSending] = useState(false);
   const [ready, setReady] = useState(false);
-  const [limit, setLimit] = useState(50);
-  const [more, setMore] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const busy = active?.status === 'running' || active?.status === 'queued';
   function open(study: Job) {
-    setError(false);
+    setError(undefined);
     setData(undefined);
     setActive(study);
     window.history.replaceState(null, '', '?study=' + study.id);
     setEditing(false);
-    setHistory((old) => [study, ...old.filter((x) => x.id !== study.id)]);
     setExpanded(false);
   }
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
-      const items: Dataset[] = [];
-      let cursor: string | null = null;
-      do {
-        const page: ReturnType<typeof datasets> = datasets(
-          await request(
-            'datasets?limit=100&include_patterns=true' +
-              (cursor ? '&after=' + encodeURIComponent(cursor) : ''),
-            { signal },
-          ),
-        );
-        items.push(...page.items);
-        cursor = page.next_cursor;
-      } while (cursor);
-      const ids = catalog(await request('patterns/catalog', { signal }));
-      const key = new URLSearchParams(window.location.search).get('study');
+      const [items, ids] = await Promise.all([
+        marketCatalog(signal, true),
+        request('patterns/catalog', { signal }).then(catalog),
+      ]);
+      const params = new URLSearchParams(window.location.search);
+      const key = params.get('study');
+      const pinned = params.get('dataset');
+      if (!key && pinned) {
+        if (!items.some((x) => x.id === pinned))
+          throw new Error('Missing history');
+        if (!signal.aborted) setAsset(pinned);
+      }
       if (key && /^[a-f0-9]{64}$/.test(key)) {
         const item = job(await request('patterns/' + key, { signal }));
         if (!signal.aborted) open(item);
       }
       if (!signal.aborted) {
         setEvents(ids);
+        setAdvanced(draft(undefined, ids.defaults));
         setLibrary(
           items.sort(
             (a, b) =>
-              a.instrument.localeCompare(b.instrument) ||
-              b.candle_count - a.candle_count,
+              a.instrument.localeCompare(b.instrument) || byCoverage(a, b),
           ),
         );
         setReady(true);
       }
     }
     void load().catch(() => {
-      if (!signal.aborted) setError(true);
+      if (!signal.aborted) setError('load');
     });
     return () => controller.abort();
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const items: Job[] = [];
-        let page: Job[] = [];
-        for (let offset = 0; offset < limit; offset += 50) {
-          page = jobs(
-            await request(offset ? 'patterns?offset=' + offset : 'patterns', {
-              signal,
-            }),
-          );
-          items.push(...page);
-          if (page.length < 50) break;
-        }
-        if (!signal.aborted) {
-          setHistory([...new Map(items.map((x) => [x.id, x])).values()]);
-          setMore(page.length === 50);
-        }
-      } catch {
-        if (!signal.aborted) setError(true);
-      }
-      if (!signal.aborted) timer = setTimeout(refresh, 5000);
-    }
-    void refresh();
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [limit, active?.status]);
+  }, [loadAttempt]);
+  const { history, historyFailed, retryHistory, more, loading, loadMore } =
+    useStudyHistory(active);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     const { signal } = controller;
     const path = 'patterns/' + active.id;
-    const timer = setTimeout(
-      async () => {
-        try {
-          if (busy) {
-            const next = job(await request(path, { signal }));
-            if (!signal.aborted) setActive(next);
-          } else if (active.status === 'completed') {
-            const result = report(await request(path + '/report', { signal }));
-            if (!signal.aborted) setData(result);
-          }
-        } catch {
-          if (!signal.aborted) setError(true);
+    async function readStudy() {
+      try {
+        if (busy) {
+          const next = job(await request(path, { signal }));
+          if (!signal.aborted) setActive(next);
+        } else if (active?.status === 'completed') {
+          const view = settings(active).robustness ? '?summary=true' : '';
+          const result = report(
+            await request(path + '/report' + view, { signal }),
+          );
+          if (!signal.aborted) setData(result);
         }
-      },
-      busy ? 900 : 0,
-    );
+      } catch {
+        if (!signal.aborted) setError('load');
+      }
+    }
+    if (busy) schedulePoll(signal, 900, readStudy);
+    else void readStudy();
     return () => {
-      clearTimeout(timer);
       controller.abort();
     };
-  }, [active, busy]);
-  async function send(form?: FormData) {
-    if (form && !histories.length) return;
-    if (form && (bps === null || !validCount || validation.issue)) return;
-    if (form && combining && (issue || selection.length < 2)) return;
+  }, [active, busy, reportAttempt]);
+  async function send(form?: FormData, action: 'cancel' | 'retry' = 'cancel') {
+    if (form && !current) return;
+    if (
+      form &&
+      (bps === null || invalidRates || !validCount || validation.issue)
+    )
+      return;
+    if (form && combining && (issue || totalConditions < 2)) return;
+    setPlanError('');
     setSending(true);
-    setError(false);
+    setError(undefined);
     try {
+      const profile = form && selectedFee(form);
+      const common = !separate && extras.length > 0;
+      const payload = form && {
+        ...design,
+        cost_bps: profile && !common ? undefined : bps,
+        fee_profile: common ? undefined : profile,
+        rate_reference: common ? profile : undefined,
+        additional_costs: separate
+          ? Object.fromEntries(
+              extras.map((id) => [id, selectedFee(form, id) ?? rates[id]]),
+            )
+          : undefined,
+      };
+      const freeze = form && plan?.freeze;
       const result = form
-        ? await request('patterns', {
+        ? await request(freeze ? 'patterns/preregister' : 'patterns', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              dataset_id: form.get('asset'),
-              cost_bps: bps,
-              robustness: advanced.enabled ? validation.options : undefined,
-              studies: total,
-              combination: combining ? selection : [],
-              parent_id: parent?.id,
-            }),
+            body: JSON.stringify(freeze ? [payload] : payload),
           })
-        : await request('patterns/' + active?.id + '/cancel', {
+        : await request('patterns/' + active?.id + '/' + action, {
             method: 'POST',
           });
-      open(job(result));
+      open(job(freeze && Array.isArray(result) ? result[0] : result));
       window.scrollTo(0, 0);
-    } catch {
-      setError(true);
+    } catch (reason) {
+      if (plan && reason instanceof Error) setPlanError(reason.message);
+      else setError('action');
     } finally {
       setSending(false);
     }
   }
   const [combining, setCombining] = useState(false);
-  function edit(names: string[], selectedAsset?: string) {
+  function edit(names: string[], selectedAsset?: string, retry = false) {
+    const reuse = retry || names.length > 0;
     window.history.replaceState(null, '', window.location.pathname);
     setParent(
       names.length && active?.status === 'completed' ? active : undefined,
     );
-    change(names);
+    setPlanError('');
+    setPlan(
+      reuse && !previous?.plan?.preregistration ? previous?.plan : undefined,
+    );
+    setLinks(reuse ? (previous?.contexts ?? []) : []);
+    change(names.filter((n) => !n.includes('|')));
     setCombining(names.length > 0);
-    setCost(costPercent(previous?.cost ?? '', language));
-    setCount(String(names.length && previous ? previous.studies : 0));
+    setManualRevision((x) => x + 1);
+    setCount(
+      String(
+        retry && previous
+          ? previous.studies - (previous.plan?.preregistration ? 0 : 1)
+          : names.length && previous
+            ? previous.studies
+            : 0,
+      ),
+    );
     const assetId = selectedAsset ?? active?.dataset_id ?? '';
-    const saved = draft(names.length ? previous?.robustness : undefined);
+    const saved = draft(
+      reuse ? previous?.robustness : undefined,
+      events.defaults,
+    );
     if (selectedAsset && active && selectedAsset !== active.dataset_id)
       saved.additional = saved.additional.map((x) =>
         x === selectedAsset ? active.dataset_id : x,
       );
+    const prices: Record<string, string> =
+      active && previous
+        ? {
+            [active.dataset_id]: previous.cost,
+            ...previous.additionalCosts,
+          }
+        : {};
+    setCost(costPercent(prices[assetId] ?? previous?.cost ?? '', language));
+    setIndividual(
+      Boolean(previous?.additionalCosts && saved.additional.length),
+    );
+    setAmounts(
+      Object.fromEntries(
+        saved.additional.map((key) => [
+          key,
+          costPercent(prices[key] ?? '', language),
+        ]),
+      ),
+    );
     setAdvanced(saved);
-    setSymbolQuery('');
+
     setAsset(assetId);
     setEditing(true);
     setExpanded(false);
     window.scrollTo(0, 0);
   }
-  const histories = library.filter((x) =>
-    x.instrument.toLowerCase().includes(symbolQuery.trim().toLowerCase()),
-  );
-  const current =
-    histories.find((x) => x.id === asset) ?? histories[0] ?? library[0];
+  const current = library.find((x) => x.id === asset) ?? library[0];
   const source = current?.source_format;
   const frames = events.frames[resolution(source)] ?? ['base'];
-  const issue = combining ? checkSelection(selection, events, frames) : '';
+  const linked = combining && links.length > 0;
+  const totalConditions = selection.length + (linked ? links.length : 0);
+  const issue = !combining
+    ? ''
+    : !selection.length && linked
+      ? 'Choose a first event.'
+      : linked &&
+          baseUnit(source) !== '1m' &&
+          selection.some((key) => events.nativeOnly.includes(key.split('@')[0]))
+        ? 'This event requires minute sessions'
+        : links.some((r) => !library.some((x) => x.id === r.dataset_id))
+          ? 'Missing history'
+          : checkSelection(selection, events, frames);
 
   const validation = prepare(
     advanced,
@@ -224,60 +264,138 @@ export default function Patterns() {
     library,
     current,
     frames.length,
+    linked ? links.map((r) => r.dataset_id) : [],
   );
+  const [manualRevision, setManualRevision] = useState(0);
   const [cost, setCost] = useState('');
   const [count, setCount] = useState('0');
   const minimum = parent ? settings(parent).studies : 0;
-  const total = Number(count) + 1;
-  const validCount =
-    count !== '' &&
-    Number.isInteger(total) &&
-    total > minimum &&
-    total <= 1000000;
+  const priorPlan = parent ? settings(parent).plan : undefined;
+  const parentPlan = priorPlan?.preregistration ? undefined : priorPlan;
+  const total = plan ? plan.budget : Number(count) + 1;
+  const validCount = plan
+    ? Boolean(
+        plan.question.trim() &&
+          Number.isSafeInteger(plan.external) &&
+          plan.external >= (parentPlan ? 0 : minimum) &&
+          Number.isSafeInteger(total) &&
+          total > plan.external &&
+          total <= 1000000,
+      )
+    : count !== '' &&
+      Number.isInteger(total) &&
+      total > minimum &&
+      total <= 1000000;
+  const design = current
+    ? {
+        dataset_id: current.id,
+        robustness: advanced.enabled ? validation.options : undefined,
+        studies: total,
+        research_plan: plan && {
+          question: plan.question,
+          budget: plan.budget,
+          external: plan.external,
+        },
+        contexts: linked ? links : undefined,
+        combination: combining ? selection : [],
+        parent_id: parent?.id,
+      }
+    : undefined;
+  const preview = JSON.stringify(design);
   const bps = toBasisPoints(cost);
+  const [individual, setIndividual] = useState(false);
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const extras = advanced.enabled ? advanced.additional : [];
+  const separate = individual && extras.length > 0;
+  const rates = Object.fromEntries(
+    extras.map((id) => [id, toBasisPoints(amounts[id] ?? '')]),
+  );
+  const invalidRates = separate && Object.values(rates).includes(null);
   const [query, setQuery] = useState('');
   const unit = baseUnit(source);
   const previous = active ? settings(active) : undefined;
   const pending = history.filter((s) =>
     ['queued', 'running'].includes(s.status),
   );
-  const visible = history.filter((s) => {
-    const item = library.find((x) => x.id === s.dataset_id);
-    const names = settings(s).names;
-    return [
-      item?.instrument,
-      s.id,
-      t(s.status),
-      names.length ? label(names.join('+')) : t('Scan all patterns'),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase());
-  });
+  const visible =
+    !expanded || !query.trim()
+      ? history
+      : history.filter((s) => {
+          const item = library.find((x) => x.id === s.dataset_id);
+          const { names, contexts, plan: registered } = settings(s);
+          return [
+            registered?.question,
+            marketLabel(item?.instrument),
+            s.id,
+            t(s.status),
+            ...contexts.map((r) => label(contextName(r, library))),
+            names.length ? label(names.join('+')) : t('Scan all patterns'),
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(query.trim().toLowerCase());
+        });
   return (
     <main className="research lab">
       <header className="research-header">
-        <h1>{t('Patterns')}</h1>
-        <div className="study-nav">
-          <button
-            aria-pressed={editing && !expanded}
-            onClick={() => (editing ? setExpanded(false) : edit([]))}
-          >
-            {t('New study')}
-          </button>
-          <button aria-pressed={expanded} onClick={() => setExpanded(true)}>
-            {t('Study history')}
-            {pending.length > 0 && ' · ' + pending.length + ' ' + t('active')}
-          </button>
-          {!editing && (
-            <button aria-pressed={!expanded} onClick={() => setExpanded(false)}>
-              {t('Study details')}
-            </button>
-          )}
-        </div>
+        <PageTitle name="Patterns" />
+        <Capabilities />
       </header>
-      {error && (
-        <p role="alert">{t('Unable to load the study. Retry or reload.')}</p>
+      <WorkspaceViews
+        name={t('Patterns')}
+        views={[
+          {
+            label:
+              t('Study history') +
+              (pending.length
+                ? ' · ' + pending.length + ' ' + t('active')
+                : ''),
+            current: expanded,
+            open: () => setExpanded(true),
+          },
+          {
+            label: t('+ New study'),
+            current: editing && !expanded,
+            open: () => (editing ? setExpanded(false) : edit([])),
+          },
+          ...(!editing
+            ? [
+                {
+                  label: t('Study details'),
+                  current: !expanded,
+                  open: () => setExpanded(false),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {historyFailed && (
+        <p role="alert">
+          {t('Study history could not be updated.')}{' '}
+          <button type="button" onClick={retryHistory}>
+            {t('Retry')}
+          </button>
+        </p>
+      )}
+      {error === 'action' && (
+        <p role="alert">
+          {t('Unable to confirm the action. Check study history.')}
+        </p>
+      )}
+      {error === 'load' && (
+        <p role="alert">
+          {t('Study unavailable.')}{' '}
+          <button
+            type="button"
+            onClick={() => {
+              setError(undefined);
+              if (ready) retryReport((n) => n + 1);
+              else reload((n) => n + 1);
+            }}
+          >
+            {t('Retry')}
+          </button>
+        </p>
       )}
       {!ready && !error && <p>{t('Loading…')}</p>}
       {ready &&
@@ -299,44 +417,23 @@ export default function Patterns() {
                 </p>
               )}
               <section>
-                <h2>
-                  <i>01</i>
-                  {t('Which market?')}
-                </h2>
-                {library.length > 8 && (
-                  <input
-                    type="search"
-                    aria-label={t('Find a symbol')}
-                    placeholder={t('Find a symbol')}
-                    value={symbolQuery}
-                    onChange={(e) => {
-                      setSymbolQuery(e.target.value);
-                      setAdvanced({ ...advanced, additional: [] });
-                    }}
-                  />
-                )}
-                {!histories.length && (
-                  <p role="alert">{t('No matching symbols')}</p>
-                )}
-                <select
-                  disabled={!histories.length}
-                  aria-label={t('History')}
-                  name="asset"
-                  value={current.id}
-                  onChange={(e) => {
-                    setAsset(e.target.value);
-                    setSymbolQuery('');
+                <h2>1 · {t('Which market?')}</h2>
+                <MarketSelector
+                  items={library}
+                  selected={current}
+                  disabled={sending}
+                  change={(id) => {
+                    if (id !== current.id) {
+                      setCost('');
+                      setAmounts({});
+                      setIndividual(false);
+                    }
+                    setAsset(id);
+                    setLinks([]);
+                    window.history.replaceState(null, '', '?dataset=' + id);
                     setAdvanced({ ...advanced, additional: [] });
                   }}
-                >
-                  {histories.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.instrument} · {baseUnit(x.source_format)} ·{' '}
-                      {x.id.slice(0, 6)} · {x.first_opened_at.slice(0, 10)} –{' '}
-                      {x.last_closed_at.slice(0, 10)}
-                    </option>
-                  ))}
-                </select>
+                />
                 {current.source_format?.startsWith('pattern-') && (
                   <small>
                     {t(
@@ -344,12 +441,9 @@ export default function Patterns() {
                     )}
                   </small>
                 )}
-                <small className="mobile-range">
-                  {current.first_opened_at.slice(0, 10)} –{' '}
-                  {current.last_closed_at.slice(0, 10)}
-                </small>
               </section>
               <Picker
+                limit={4 - links.length}
                 catalog={events}
                 frames={frames}
                 unit={unit}
@@ -357,13 +451,42 @@ export default function Patterns() {
                 selection={selection}
                 change={change}
                 combine={combining}
-                setCombine={setCombining}
+                setCombine={(value) => {
+                  setCombining(value);
+                  if (!value) setLinks([]);
+                }}
               />
+              {combining && (selection.length > 0 || linked) && (
+                <LinkedConditions
+                  library={library}
+                  current={current}
+                  rules={links}
+                  slots={4 - selection.length}
+                  catalog={events}
+                  change={(rules) => {
+                    setLinks(rules);
+                    if (rules.length)
+                      setAdvanced({
+                        ...advanced,
+                        enabled: true,
+                        additional: [],
+                      });
+                  }}
+                />
+              )}
               <section>
-                <h2>
-                  <i>03</i>
-                  {t('Costs and prior studies')}
-                </h2>
+                <h2>3 · {t('Costs and prior studies')}</h2>
+                {separate && <h3>{marketLabel(current.instrument)}</h3>}
+                <PatternFees
+                  key={current.id + manualRevision}
+                  market={feeMarket(current)}
+                  change={setCost}
+                  sharedTargets={
+                    !separate && extras.length
+                      ? [current.id, ...advanced.additional].join(':')
+                      : undefined
+                  }
+                />
                 <div className="study-costs">
                   <div>
                     <label>
@@ -374,7 +497,10 @@ export default function Patterns() {
                         name="cost"
                         required
                         value={cost}
-                        onChange={(e) => setCost(e.target.value)}
+                        onChange={(e) => {
+                          setManualRevision((x) => x + 1);
+                          setCost(e.target.value);
+                        }}
                         placeholder={t('e.g. 0.30')}
                         aria-describedby="cost-tip"
                         aria-invalid={Boolean(cost) && bps === null}
@@ -402,44 +528,57 @@ export default function Patterns() {
                       </strong>
                     )}
                   </div>
-                  <div>
-                    <label>
-                      {t('Previous attempts at this idea')}
-                      <input
-                        type="number"
-                        name="studies"
-                        required
-                        min={minimum}
-                        max="999999"
-                        value={count}
-                        onChange={(e) => setCount(e.target.value)}
-                        aria-describedby="attempt-tip"
-                      />
-                    </label>
-                    <small id="attempt-tip">
-                      {minimum
-                        ? t('Minimum from the previous study') + ' · ' + minimum
-                        : t(
-                            'First time? Leave 0. Count earlier variants, even discarded ones.',
+                  <PlanPicker
+                    value={plan}
+                    change={(next) => {
+                      setPlanError('');
+                      setPlan(next);
+                    }}
+                    parent={parentPlan}
+                    minimum={minimum}
+                  >
+                    <div>
+                      <label>
+                        {t('Previous attempts at this idea')}
+                        <input
+                          type="number"
+                          name="studies"
+                          required
+                          min={minimum}
+                          max="999999"
+                          value={count}
+                          onChange={(e) => setCount(e.target.value)}
+                          aria-describedby="attempt-tip"
+                        />
+                      </label>
+                      <small id="attempt-tip">
+                        {minimum
+                          ? t('Minimum from the previous study') +
+                            ' · ' +
+                            minimum
+                          : t(
+                              'First time? Leave 0. Count earlier variants, even discarded ones.',
+                            )}
+                      </small>
+                      {validCount && (
+                        <strong className="study-equivalent">
+                          {t('Total including this study')} · {total}
+                        </strong>
+                      )}
+                      <details className="study-list">
+                        <summary>{t('Why count attempts?')}</summary>
+                        <p>
+                          {t(
+                            'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
                           )}
-                    </small>
-                    {validCount && (
-                      <strong className="study-equivalent">
-                        {t('Total including this study')} · {total}
-                      </strong>
-                    )}
-                    <details className="study-list">
-                      <summary>{t('Why count attempts?')}</summary>
-                      <p>
-                        {t(
-                          'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
-                        )}
-                      </p>
-                    </details>
-                  </div>
+                        </p>
+                      </details>
+                    </div>
+                  </PlanPicker>
                 </div>
               </section>
               <RobustSetup
+                linked={linked}
                 value={advanced}
                 change={setAdvanced}
                 library={library}
@@ -448,11 +587,49 @@ export default function Patterns() {
                 work={validation.work}
                 issue={validation.issue}
               />
+              {extras.length > 0 && (
+                <section>
+                  <label className="rb-check">
+                    <input
+                      type="checkbox"
+                      checked={individual}
+                      onChange={(event) => setIndividual(event.target.checked)}
+                    />
+                    {t('Set costs per asset')}
+                  </label>
+                  {separate ? (
+                    extras.map((id) => {
+                      const target = library.find((item) => item.id === id);
+                      return (
+                        target && (
+                          <AssetCost
+                            key={id}
+                            target={target}
+                            value={amounts[id] ?? ''}
+                            change={(value) =>
+                              setAmounts((prev) => ({ ...prev, [id]: value }))
+                            }
+                          />
+                        )
+                      );
+                    })
+                  ) : (
+                    <small>{t('All assets use the same percentage.')}</small>
+                  )}
+                </section>
+              )}
+              {design &&
+                validCount &&
+                !validation.issue &&
+                !issue &&
+                (!combining || totalConditions >= 2) && (
+                  <Capacity key={preview} body={preview} unit={unit} />
+                )}
             </div>
             <aside className="study-preview">
               <strong>{t('Study preview')}</strong>
               <h2>
-                {current.instrument} · {unit}
+                {marketLabel(current.instrument)} · {unit}
               </h2>
               <small>
                 {current.candle_count.toLocaleString()} {t('bars')} ·{' '}
@@ -471,8 +648,14 @@ export default function Patterns() {
                     {selection.map((k, i) => (
                       <li key={i}>{label(k, unit)}</li>
                     ))}
+                    {links.map((r) => (
+                      <li key={r.dataset_id}>
+                        {label(contextName(r, library))} ·{' '}
+                        {r.max_age_minutes || 0} min
+                      </li>
+                    ))}
                   </ol>
-                  {selection.length < 2 && (
+                  {totalConditions < 2 && (
                     <p>
                       {selection.length === 0
                         ? t('Choose a first event.')
@@ -488,38 +671,48 @@ export default function Patterns() {
                   ? validation.issue
                     ? []
                     : validation.options.horizons
-                  : [1, 5, 10, 20]
+                  : events.horizons
                 ).map((n) => (
                   <span key={n}>{n}</span>
                 ))}
               </div>
               <small>
                 {t('Bars of')} {unit}
-                {advanced.enabled &&
-                  ' · ' +
-                    t('Robustness') +
+                {linked
+                  ? ' · ' + t('Context') + ' × ' + links.length
+                  : advanced.enabled &&
                     ' · ' +
-                    (advanced.additional.length + 1) +
-                    ' × ' +
-                    t('Asset')}
+                      t('Robustness') +
+                      ' · ' +
+                      (advanced.additional.length + 1) +
+                      ' × ' +
+                      t('Asset')}
               </small>
               <p>
                 {t(
                   'Compare net returns with similar periods without the signal.',
                 )}
               </p>
+              {planError && <p role="alert">{t(planError)}</p>}
               <button
                 className="primary"
                 type="submit"
                 disabled={
                   sending ||
-                  !histories.length ||
+                  !current ||
                   Boolean(validation.issue) ||
+                  invalidRates ||
                   (cost !== '' && bps === null) ||
-                  (combining && (Boolean(issue) || selection.length < 2))
+                  (combining && (Boolean(issue) || totalConditions < 2))
                 }
               >
-                {t(sending ? 'Sending…' : 'Analyze patterns')}
+                {t(
+                  sending
+                    ? 'Sending…'
+                    : plan?.freeze
+                      ? 'Lock and analyze'
+                      : 'Analyze patterns',
+                )}
               </button>
             </aside>
           </form>
@@ -528,32 +721,68 @@ export default function Patterns() {
         ))}
       {!expanded && (
         <>
+          {!editing && previous && (
+            <small>
+              {previous.plan?.preregistration &&
+                t('Locked design') +
+                  ' · ' +
+                  previous.plan.preregistration.slice(0, 8) +
+                  ' · '}
+              {previous.plan
+                ? previous.plan.question +
+                  ' · ' +
+                  t('Attempt limit') +
+                  ' ' +
+                  previous.plan.budget
+                : t('Exploratory study')}
+            </small>
+          )}
           {!editing && active?.status === 'completed' && !data && !error && (
             <p role="status">{t('Loading…')}</p>
           )}
-          {!editing && busy && (
+          {!editing && active && active.status !== 'completed' && (
             <p role="status">
-              {t(active.status)} ·{' '}
-              {library.find((x) => x.id === active.dataset_id)?.instrument} ·{' '}
+              {studyStatus(active, t)} ·{' '}
+              {marketLabel(
+                library.find((x) => x.id === active.dataset_id)?.instrument,
+              )}{' '}
+              ·{' '}
               {previous?.names.length
-                ? label(previous.names.join('+'))
+                ? label(
+                    [
+                      ...previous.names,
+                      ...previous.contexts.map((r) => contextName(r, library)),
+                    ].join('+'),
+                  )
                 : t('Scan all patterns')}{' '}
-              <button disabled={sending} onClick={() => void send()}>
-                {t('Cancel')}
-              </button>
+              {busy ? (
+                <button disabled={sending} onClick={() => void send()}>
+                  {t('Cancel')}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => void send(undefined, 'retry')}
+                  >
+                    {t('Retry study')}
+                  </button>
+                  <button
+                    onClick={() => edit(previous?.names ?? [], undefined, true)}
+                  >
+                    {t('Review settings')}
+                  </button>
+                </>
+              )}{' '}
             </p>
           )}
-          {!editing && active && !busy && active.status !== 'completed' && (
-            <p role="status">
-              {t(active.status)} ·{' '}
-              {library.find((x) => x.id === active.dataset_id)?.instrument} ·{' '}
-              {previous?.names.length
-                ? label(previous.names.join('+'))
-                : t('Scan all patterns')}{' '}
-              <button onClick={() => edit(previous?.names ?? [])}>
-                {t('Review settings')}
-              </button>
-            </p>
+          {!editing && active && data && (
+            <FeeOrigins
+              key={'fees-' + active.id}
+              kind="patterns"
+              id={active.id}
+            />
           )}
           {!editing && previous?.parent && (
             <p>
@@ -568,6 +797,7 @@ export default function Patterns() {
             data &&
             (data.assets && data.config.robustness ? (
               <RobustResults
+                key={active.id}
                 report={data}
                 assets={data.assets}
                 options={data.config.robustness}
@@ -575,7 +805,12 @@ export default function Patterns() {
                 reuse={edit}
               />
             ) : (
-              <Results data={data} id={active.id} reuse={edit} />
+              <Results
+                key={active.id}
+                data={data}
+                id={active.id}
+                reuse={edit}
+              />
             ))}
         </>
       )}
@@ -594,7 +829,9 @@ export default function Patterns() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          {!visible.length && <p>{t('No studies to display.')}</p>}
+          {!historyFailed && !visible.length && (
+            <p>{t('No studies to display.')}</p>
+          )}
           {visible.map((s) => {
             const config = settings(s);
             return (
@@ -608,8 +845,10 @@ export default function Patterns() {
                 }}
               >
                 <strong>
-                  {library.find((x) => x.id === s.dataset_id)?.instrument ??
-                    s.dataset_id.slice(0, 8)}
+                  {marketLabel(
+                    library.find((x) => x.id === s.dataset_id)?.instrument ??
+                      s.dataset_id.slice(0, 8),
+                  )}
                 </strong>
                 <span>
                   {config.names.length
@@ -622,9 +861,23 @@ export default function Patterns() {
                       )
                     : t('Scan all patterns')}
                   <small>
+                    {config.contexts.map(
+                      (r) => label(contextName(r, library)) + ' · ',
+                    )}
                     {config.robustness && t('Robustness') + ' · '}
-                    {costPercent(config.cost, language)} % ·{' '}
-                    {t('Total attempts')} {config.studies} · {s.id.slice(0, 8)}
+                    {config.additionalCosts
+                      ? t('Costs per asset')
+                      : costPercent(config.cost, language) + ' %'}{' '}
+                    ·{' '}
+                    {config.plan?.preregistration &&
+                      t('Locked design') +
+                        ' · ' +
+                        config.plan.preregistration.slice(0, 8) +
+                        ' · '}
+                    {config.plan
+                      ? config.plan.question + ' · ' + t('Attempt limit')
+                      : t('Total attempts')}{' '}
+                    {config.studies} · {s.id.slice(0, 8)}
                   </small>
                 </span>
                 <time>{s.created_at.slice(0, 16).replace('T', ' ')} UTC</time>
@@ -633,12 +886,59 @@ export default function Patterns() {
             );
           })}
           {expanded && more && (
-            <button onClick={() => setLimit(limit + 50)}>
-              {t('Load more')}
+            <button disabled={loading} onClick={loadMore}>
+              {t(loading ? 'Loading…' : 'Load more')}
             </button>
           )}
         </section>
       )}
     </main>
+  );
+}
+
+function AssetCost({
+  target,
+  value,
+  change,
+}: {
+  target: Dataset;
+  value: string;
+  change: (value: string) => void;
+}) {
+  const { t } = useLocale();
+  const [revision, reset] = useState(0);
+  const invalid = Boolean(value) && toBasisPoints(value) === null;
+  return (
+    <div>
+      <h3>{marketLabel(target.instrument)}</h3>
+      <PatternFees
+        key={revision}
+        market={feeMarket(target)}
+        dataset={target.id}
+        change={change}
+      />
+      <div className="study-costs">
+        <label>
+          {t('Total cost per trade (%)')} · {target.instrument}
+          <input
+            required
+            inputMode="decimal"
+            value={value}
+            aria-invalid={invalid}
+            onChange={(event) => {
+              reset((x) => x + 1);
+              change(event.target.value);
+            }}
+          />
+        </label>
+        {invalid && (
+          <small role="alert">
+            {t(
+              'Enter a percentage from 0 to less than 100, with up to 6 decimals.',
+            )}
+          </small>
+        )}
+      </div>
+    </div>
   );
 }

@@ -25,16 +25,14 @@ test('defaults to the previous New York weekday and shows unavailable feeds', as
     expect(screen.getByText('Choose up to five symbols.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Prepare ZIP' })).toBeDisabled();
     fireEvent.change(symbols, { target: { value: 'aapl, AAPL msft' } });
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          bundle: 'a'.repeat(32),
-          snapshot_id: 'b'.repeat(64),
-          observations: 780,
-        }),
-      });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        bundle: 'a'.repeat(32),
+        snapshot_id: 'b'.repeat(64),
+        observations: 780,
+      }),
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Prepare ZIP' }));
     expect(
       await screen.findByRole('link', { name: /Download ZIP/ }),
@@ -56,5 +54,35 @@ test('defaults to the previous New York weekday and shows unavailable feeds', as
     global.fetch = originalFetch;
     AbortSignal.timeout = originalTimeout;
     jest.useRealTimers();
+  }
+});
+
+test('only enables credential entry after the local service recovers', async () => {
+  const originalFetch = global.fetch;
+  const originalTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = () => new AbortController().signal;
+  global.fetch = jest
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ alpaca: false, massive: false }),
+    });
+  try {
+    render(<Connections />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach');
+    expect(
+      screen.getAllByRole('button', { name: 'Connect →' })[0],
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Connect →' })[0],
+      ).toBeEnabled(),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  } finally {
+    global.fetch = originalFetch;
+    AbortSignal.timeout = originalTimeout;
   }
 });

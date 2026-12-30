@@ -1,5 +1,7 @@
 'use client';
 
+import { marketLabel, equities, pairs } from './market-name';
+import { SymbolSearch } from './symbol-search';
 import { useLocale } from './locale';
 import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
@@ -31,6 +33,11 @@ export function HistoryDownload({
   const [source, setSource] = useState(
     defaultSymbol?.includes('/') ? 'kraken' : 'alpaca-iex',
   );
+  const [ticker, setTicker] = useState(
+    defaultSymbol?.includes('/') ? '' : (defaultSymbol ?? ''),
+  );
+  const unavailablePair =
+    defaultSymbol?.includes('/') && !pairs.includes(defaultSymbol);
   const [pending, setPending] = useState(false);
   const kraken = source === 'kraken';
   const unavailable = pending || busy;
@@ -124,29 +131,38 @@ export function HistoryDownload({
             <select
               aria-label={t('Market pair')}
               name="symbol"
+              required
               defaultValue={
-                defaultSymbol?.includes('/') ? defaultSymbol : 'BTC/EUR'
+                unavailablePair
+                  ? ''
+                  : defaultSymbol?.includes('/')
+                    ? defaultSymbol
+                    : 'BTC/EUR'
               }
               disabled={unavailable}
             >
-              <option>BTC/EUR</option>
-              <option>ETH/EUR</option>
-              <option>SOL/EUR</option>
+              {unavailablePair && (
+                <option value="" disabled>
+                  {marketLabel(defaultSymbol)} ·{' '}
+                  {t('Unavailable from this source')}
+                </option>
+              )}
+              {pairs.map((pair) => (
+                <option key={pair} value={pair}>
+                  {marketLabel(pair)}
+                </option>
+              ))}
             </select>
           </label>
         ) : (
-          <label>
-            {t('Market symbol')}{' '}
-            <input
-              key={defaultSymbol}
-              name="symbol"
-              defaultValue={defaultSymbol?.includes('/') ? '' : defaultSymbol}
-              placeholder={t('SPY')}
-              maxLength={15}
-              required
-              disabled={unavailable}
-            />
-          </label>
+          <SymbolSearch
+            label={t('Market symbol')}
+            symbol={ticker}
+            options={equities}
+            change={setTicker}
+            name="symbol"
+            disabled={unavailable}
+          />
         )}
       </div>
       {kraken ? (

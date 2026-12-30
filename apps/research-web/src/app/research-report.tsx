@@ -1,7 +1,9 @@
 'use client';
 
+import { FeeOrigins } from './fee-origins';
+import { marketLabel } from './market-name';
 import { TradeChart, tradeFor, barAt } from './trade-chart';
-import { useLocale } from './locale';
+import { exactDecimal, useLocale } from './locale';
 import { Metric } from './metric';
 import { EquityChart } from './equity-chart';
 import { useRef, useState, useMemo } from 'react';
@@ -9,20 +11,44 @@ import { Guide, Pager } from './visual';
 import Link from 'next/link';
 import type { Report } from './research-contract';
 
-const decimal = new Intl.NumberFormat('en', { maximumFractionDigits: 8 });
-const percentage = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 4,
-});
-
-function display(value: string, formatter = decimal): string {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? formatter.format(numeric) : value;
+function UtcTime({ stamp }: { stamp: string }) {
+  return (
+    <time dateTime={stamp}>
+      {stamp.replace('T', ' ').replace(/(Z|\+00:00)$/, '')}
+    </time>
+  );
 }
 
 export function ResearchReport({ report }: { report: Report }) {
-  const { t } = useLocale();
-  const { result } = report;
+  const { t, language } = useLocale();
+  const decimal = new Intl.NumberFormat(language, { maximumFractionDigits: 8 });
+  const percentage = new Intl.NumberFormat(language, {
+    style: 'percent',
+    maximumFractionDigits: 4,
+  });
+
+  function display(value: string, formatter = decimal): string {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? formatter.format(numeric) : value;
+  }
+
+  const exact = (value: string) => exactDecimal(value, language);
+  const { result, terminal } = report;
+  const closed = useMemo(
+    () =>
+      terminal?.closed_trades ??
+      result.fills.reduce(
+        (count, item) => count + Number(item.signal.side === 'sell'),
+        0,
+      ),
+    [result.fills, terminal],
+  );
+  const reasons = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { reason } of result.rejections ?? [])
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    return [...counts];
+  }, [result.rejections]);
   const { currency } = report.manifest;
   const [side, setSide] = useState('');
   const [date, setDate] = useState('');
@@ -85,7 +111,7 @@ export function ResearchReport({ report }: { report: Report }) {
         </div>
       </div>
       <p className="run-id">
-        <strong>{report.manifest.instrument}</strong>{' '}
+        <strong>{marketLabel(report.manifest.instrument)}</strong>{' '}
         {report.manifest.strategy && (
           <span>
             {t(report.manifest.strategy)} {report.manifest.settings}
@@ -93,6 +119,11 @@ export function ResearchReport({ report }: { report: Report }) {
         )}
         <code>{report.run_id}</code>
       </p>
+      <FeeOrigins
+        key={'fees-' + report.run_id}
+        kind="runs"
+        id={report.run_id}
+      />
 
       <dl className="metrics">
         <div>
@@ -134,6 +165,21 @@ export function ResearchReport({ report }: { report: Report }) {
           </dd>
         </div>
       </dl>
+      {terminal && Number(terminal.quantity) > 0 && (
+        <p className="reading-note">
+          <strong>
+            {t('Open at the end')} · {display(terminal.quantity)} ×{' '}
+            {display(terminal.mark)} {currency}
+          </strong>
+          {' · '}
+          {t('Estimated exit cost')} {display(terminal.exit_cost)} {currency}
+          {' · '}
+          {t('Return if sold at the last close')}{' '}
+          {terminal.liquidation_return === null
+            ? t('Insufficient cash')
+            : display(terminal.liquidation_return, percentage)}
+        </p>
+      )}
       <Guide
         title="Net equity"
         text="Select a fill to see the next closing balance."
@@ -147,8 +193,9 @@ export function ResearchReport({ report }: { report: Report }) {
       {outcomes > 0 && (
         <div className="outcomes">
           <span>
-            {t('Filled orders')} {result.fills.length} · {t('Rejected orders')}{' '}
-            {rejected.length} · {t('Pending orders')} {pending ? 1 : 0}
+            {t('Closed trades')} {closed} · {t('Filled orders')}{' '}
+            {result.fills.length} · {t('Rejected orders')} {rejected.length} ·{' '}
+            {t('Pending orders')} {pending ? 1 : 0}
           </span>
           <div aria-hidden="true">
             <i style={{ flex: result.fills.length }} />
@@ -232,7 +279,7 @@ export function ResearchReport({ report }: { report: Report }) {
                         </button>
                         <strong>
                           {selected + 1} {t('of')} {fills.length} ·{' '}
-                          {t(fill.signal.side)} {fill.quantity}{' '}
+                          {t(fill.signal.side)} {exact(fill.quantity)}{' '}
                           {report.manifest.instrument}
                         </strong>
                         <button
@@ -244,7 +291,8 @@ export function ResearchReport({ report }: { report: Report }) {
                       </div>
                       {trade && points.length > 0 && (
                         <TradeChart
-                          key={trade.entry.filled_at}
+                          key={fill.filled_at}
+                          side={fill.signal.side}
                           runId={report.run_id}
                           points={points}
                           trade={trade}
@@ -256,13 +304,17 @@ export function ResearchReport({ report }: { report: Report }) {
                           <dt>
                             <Metric name="Signal · UTC" />
                           </dt>
-                          <dd>{fill.signal.available_at}</dd>
+                          <dd>
+                            <UtcTime stamp={fill.signal.available_at} />
+                          </dd>
                         </div>
                         <div>
                           <dt>
                             <Metric name="Filled · UTC" />
                           </dt>
-                          <dd>{fill.filled_at}</dd>
+                          <dd>
+                            <UtcTime stamp={fill.filled_at} />
+                          </dd>
                         </div>
                         <div>
                           <dt>
@@ -272,7 +324,7 @@ export function ResearchReport({ report }: { report: Report }) {
                             />
                           </dt>
                           <dd>
-                            {fill.reference_price} → {fill.price}
+                            {exact(fill.reference_price)} → {exact(fill.price)}
                           </dd>
                         </div>
                         <div>
@@ -282,7 +334,7 @@ export function ResearchReport({ report }: { report: Report }) {
                               name={`Commission · ${currency}`}
                             />
                           </dt>
-                          <dd>{fill.commission}</dd>
+                          <dd>{exact(fill.commission)}</dd>
                         </div>
                         {fill.sell_assessments !== undefined && (
                           <div>
@@ -292,7 +344,7 @@ export function ResearchReport({ report }: { report: Report }) {
                                 name={`Sell assessments · ${currency}`}
                               />
                             </dt>
-                            <dd>{fill.sell_assessments}</dd>
+                            <dd>{exact(fill.sell_assessments)}</dd>
                           </div>
                         )}
                         <div>
@@ -302,13 +354,13 @@ export function ResearchReport({ report }: { report: Report }) {
                               name={`Cash after · ${currency}`}
                             />
                           </dt>
-                          <dd>{fill.cash_after}</dd>
+                          <dd>{exact(fill.cash_after)}</dd>
                         </div>
                         <div>
                           <dt>
                             <Metric name="Position after · units" />
                           </dt>
-                          <dd>{fill.quantity_after ?? '—'}</dd>
+                          <dd>{exact(fill.quantity_after ?? '—')}</dd>
                         </div>
                       </dl>
                     </>
@@ -359,10 +411,12 @@ export function ResearchReport({ report }: { report: Report }) {
                           </time>
                         </td>
                         <td>{t(fill.signal.side)}</td>
-                        <td>{fill.quantity}</td>
-                        <td>{fill.price}</td>
-                        <td>{fill.commission}</td>
-                        {assessed && <td>{fill.sell_assessments ?? '—'}</td>}
+                        <td>{exact(fill.quantity)}</td>
+                        <td>{exact(fill.price)}</td>
+                        <td>{exact(fill.commission)}</td>
+                        {assessed && (
+                          <td>{exact(fill.sell_assessments ?? '—')}</td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -388,7 +442,22 @@ export function ResearchReport({ report }: { report: Report }) {
             title={'Rejected orders · ' + rejected.length}
             text="Rejected orders leave cash and positions unchanged."
           />
-          <div className="table-scroll">
+          {rejected.length > 1 && (
+            <p className="reading-note">
+              {reasons
+                .map(
+                  ([reason, count]) =>
+                    t(reason.replaceAll('_', ' ')) + ' × ' + count,
+                )
+                .join(' · ')}
+            </p>
+          )}
+          <div
+            className="table-scroll rejected-ledger"
+            tabIndex={0}
+            role="region"
+            aria-label={t('Rejected orders')}
+          >
             <table>
               <thead>
                 <tr>
@@ -403,9 +472,13 @@ export function ResearchReport({ report }: { report: Report }) {
                   .slice(rejectedStart, rejectedStart + 25)
                   .map((item) => (
                     <tr key={item.rejected_at}>
-                      <td>{item.signal.available_at}</td>
+                      <td>
+                        <UtcTime stamp={item.signal.available_at} />
+                      </td>
                       <td>{t(item.signal.side)}</td>
-                      <td>{item.rejected_at}</td>
+                      <td>
+                        <UtcTime stamp={item.rejected_at} />
+                      </td>
                       <td>{t(item.reason.replaceAll('_', ' '))}</td>
                     </tr>
                   ))}
@@ -423,7 +496,7 @@ export function ResearchReport({ report }: { report: Report }) {
       {pending && (
         <p>
           {t('Pending signal ·')} {t(pending.side)} {t('at')}{' '}
-          {pending.available_at}{' '}
+          <UtcTime stamp={pending.available_at} />{' '}
           {t('· No eligible open before the run ended.')}{' '}
         </p>
       )}

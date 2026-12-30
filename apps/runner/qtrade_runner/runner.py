@@ -130,7 +130,10 @@ class Runner:
             )
             if self._state(db)["config_id"] != config.id:
                 raise ValueError("The saved account has a different configuration")
-            db.execute("UPDATE bot SET status='starting',heartbeat=NULL WHERE id=1")
+            db.execute(
+                "UPDATE bot SET status='starting',heartbeat=NULL,instrument=? WHERE id=1",
+                (config.instrument,),
+            )
 
     def cycle(self, now: datetime, snapshot: Snapshot | None) -> None:
         if now.utcoffset() is None:

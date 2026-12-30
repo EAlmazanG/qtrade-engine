@@ -23,9 +23,11 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.db.session import get_session
+from app.db.session import get_session, lock_catalog
+from app.modules.datasets.capabilities import capabilities
 from app.modules.datasets.editing import resize
-from app.modules.datasets.model import PATTERN_FORMATS, DatasetRecord, PatternFormat
+from app.modules.datasets.model import PATTERN_FORMATS, DatasetRecord
+from app.modules.datasets.series_catalog import DatasetView, describe
 from app.modules.datasets.storage import (
     publish_equity_bundle,
     publish_snapshot,
@@ -38,18 +40,6 @@ MAX_DAILY_REQUEST_BYTES = 24 * 1024 * 1024
 Instrument = Annotated[str, Query(max_length=16)]
 DatasetId = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
 Database = Annotated[Session, Depends(get_session)]
-
-
-class DatasetView(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: str
-    sha256: str
-    instrument: str
-    source_format: ResearchSourceFormat | PatternFormat
-    candle_count: int
-    first_opened_at: datetime
-    last_closed_at: datetime
 
 
 class DatasetPage(BaseModel):
@@ -87,12 +77,13 @@ def _register(
 ) -> tuple[DatasetView, bool]:
     digest = sha256(payload).hexdigest()
     dataset_id = sha256(f"{instrument}\n{source_format}\n{digest}".encode()).hexdigest()
+    lock_catalog(database)
     existing = database.get(DatasetRecord, dataset_id)
     if existing is not None:
         if existing.archived:
             existing.archived = False
             database.commit()
-        return DatasetView.model_validate(existing), False
+        return describe(database, [existing])[0], False
     database.rollback()
 
     try:
@@ -145,7 +136,7 @@ def _register(
         database.add(snapshot)
     database.commit()
     record = database.get_one(DatasetRecord, dataset_id)
-    return DatasetView.model_validate(record), created
+    return describe(database, [record])[0], created
 
 
 @router.post("", status_code=201, responses={200: {"model": DatasetView}})
@@ -235,9 +226,14 @@ def list_datasets(
             statement = statement.where(DatasetRecord.id > after)
     records = database.scalars(statement).all()
     return DatasetPage(
-        items=[DatasetView.model_validate(record) for record in records[:limit]],
+        items=describe(database, list(records[:limit])),
         next_cursor=records[limit - 1].id if len(records) > limit else None,
     )
+
+
+@router.get("/capabilities")
+def supported_histories() -> dict[str, object]:
+    return capabilities()
 
 
 @router.get("/{dataset_id}")
@@ -247,7 +243,7 @@ def get_dataset(dataset_id: str, database: Database) -> DatasetView:
     record = database.get(DatasetRecord, dataset_id)
     if record is None:
         raise _error(404, "dataset_not_found", "Dataset not found")
-    return DatasetView.model_validate(record)
+    return describe(database, [record])[0]
 
 
 class HistoryRange(BaseModel):
@@ -296,4 +292,4 @@ def change_visibility(dataset_id: str, body: Visibility, database: Database) -> 
         raise _error(404, "dataset_not_found", "Dataset not found")
     source.archived = body.archived
     database.commit()
-    return DatasetView.model_validate(source)
+    return describe(database, [source])[0]

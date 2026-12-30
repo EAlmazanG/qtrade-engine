@@ -2,7 +2,7 @@
 import { useLocale } from './locale';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 const groups = [
   {
@@ -19,6 +19,7 @@ const groups = [
     links: [
       ['/assets', 'Assets', '◫'],
       ['/connections', 'Connections', '⌁'],
+      ['/storage', 'Storage', '▤'],
     ],
   },
   { name: 'Operations', links: [['/bots', 'Paper bots', '◎']] },
@@ -26,15 +27,26 @@ const groups = [
 
 export function WorkspaceNav() {
   const { t, language, change } = useLocale();
+  const toggle = useRef<HTMLButtonElement>(null);
   const path = usePathname();
   const [expanded, setExpanded] = useState(false);
   return (
     <header
       className="rail"
       onKeyDown={(event) => {
-        if (event.key === 'Escape') setExpanded(false);
+        if (event.key === 'Escape' && expanded) {
+          setExpanded(false);
+          toggle.current?.focus();
+        }
       }}
     >
+      <a
+        className="skip-content"
+        href="#workspace-title"
+        onClick={() => setExpanded(false)}
+      >
+        {t('Skip to content')}
+      </a>
       <Link
         href="/"
         className="brand"
@@ -54,6 +66,7 @@ export function WorkspaceNav() {
         <option value="es">Español</option>
       </select>
       <button
+        ref={toggle}
         className="menu-toggle"
         aria-controls="sections"
         aria-expanded={expanded}

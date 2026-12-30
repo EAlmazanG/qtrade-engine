@@ -16,9 +16,10 @@ export type Draft = {
   target: string;
   additional: string[];
 };
-export function draft(o?: Options): Draft {
+export function draft(saved?: Options, defaults?: Options): Draft {
+  const o = saved ?? defaults;
   return {
-    enabled: !!o,
+    enabled: !!saved,
     horizons: o?.horizons.join(', ') ?? '1, 5, 10, 20, 50',
     all: o?.all_frames ?? true,
     auto: o?.auto_pairs ?? false,
@@ -33,6 +34,7 @@ export function prepare(
   library: Dataset[],
   current: Dataset | undefined,
   frames: number,
+  contexts: string[] = [],
 ) {
   const horizons = d.horizons
     .trim()
@@ -56,7 +58,9 @@ export function prepare(
   );
   const units = horizons.length * (options.all_frames ? frames : 1);
   const work =
-    assets.reduce((n, x) => n + x.candle_count, 0) *
+    library
+      .filter((x) => assets.includes(x) || contexts.includes(x.id))
+      .reduce((n, x) => n + x.candle_count, 0) *
     units *
     (options.auto_pairs ? 4 : 1);
   let issue = '';
@@ -84,6 +88,7 @@ export function prepare(
   return { options, work, issue: d.enabled ? issue : '' };
 }
 export type Effect = {
+  grouped?: { width: number; wins: number; blocks: number };
   pairs: number;
   blocks: number;
   wins: number;
@@ -95,11 +100,14 @@ export type Effect = {
 };
 type Segment = [string, number, number];
 export type Finding = {
+  joint_adjusted?: number | null;
+  grouped_adjusted?: number | null;
+  review_ready?: boolean;
   pattern: string;
   horizon: number;
   side: 'long' | 'short';
   cost_scenarios: [number, number | null][];
-  grade: 'stable' | 'sensitive' | 'unconfirmed' | 'insufficient';
+  grade: 'stable' | 'sensitive' | 'unconfirmed' | 'limited' | 'insufficient';
   controls: string[];
   discovery: Effect[];
   validation: Effect[];
@@ -108,13 +116,23 @@ export type Finding = {
   exit_net: number | null;
   hits: Record<string, number>;
 };
+export type Preview = Pick<
+  Finding,
+  'pattern' | 'horizon' | 'side' | 'grade' | 'review_ready' | 'grouped_adjusted'
+> & {
+  detail: string;
+  validation: Pick<Effect, 'pairs' | 'net' | 'excess'>[];
+};
+export type Signal = Finding | Preview;
 export type Panel = {
+  aligned?: number[];
+  joint_hits?: number[];
   frame: string;
   split: string;
   gap: number;
   block: number;
   overlap: [string, string, number][];
-  rows: Finding[];
+  rows: Signal[];
   searched: { horizon: number; pairs: string[][] }[];
 };
 export type Asset = {
@@ -145,11 +163,39 @@ export function options(v: unknown): v is Options {
     strings(v.additional)
   );
 }
+function grouped(value: unknown) {
+  if (value === undefined) return true;
+  if (!object(value)) return false;
+  const { width, wins, blocks } = value;
+  return (
+    typeof width === 'number' &&
+    Number.isSafeInteger(width) &&
+    width > 1 &&
+    typeof wins === 'number' &&
+    Number.isSafeInteger(wins) &&
+    wins >= 0 &&
+    typeof blocks === 'number' &&
+    Number.isSafeInteger(blocks) &&
+    blocks >= wins
+  );
+}
+function probability(v: unknown) {
+  return v === null || (typeof v === 'number' && v >= 0 && v <= 1);
+}
+function count(v: unknown): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+}
 function effect(v: unknown) {
   return (
     object(v) &&
-    ['pairs', 'blocks', 'wins'].every((k) => Number.isSafeInteger(v[k])) &&
-    ['net', 'excess', 'adjusted', 'median_block'].every(
+    grouped(v.grouped) &&
+    count(v.pairs) &&
+    count(v.blocks) &&
+    count(v.wins) &&
+    v.wins <= v.blocks &&
+    v.blocks <= v.pairs &&
+    probability(v.adjusted) &&
+    ['net', 'excess', 'median_block'].every(
       (k) => v[k] === null || Number.isFinite(v[k]),
     ) &&
     (v.interval === null ||
@@ -170,7 +216,43 @@ function segments(v: unknown, overlap = false) {
     )
   );
 }
-function finding(v: unknown) {
+function signal(v: Record<string, unknown>) {
+  return (
+    ((v.review_ready === undefined && v.grouped_adjusted === undefined) ||
+      (typeof v.review_ready === 'boolean' &&
+        probability(v.grouped_adjusted) &&
+        (!v.review_ready ||
+          (v.side === 'long' &&
+            v.grade === 'stable' &&
+            typeof v.grouped_adjusted === 'number' &&
+            v.grouped_adjusted <= 0.05)))) &&
+    (v.joint_adjusted === undefined || probability(v.joint_adjusted)) &&
+    typeof v.pattern === 'string' &&
+    Number.isSafeInteger(v.horizon) &&
+    (v.side === 'long' || v.side === 'short') &&
+    typeof v.grade === 'string' &&
+    ['stable', 'sensitive', 'unconfirmed', 'limited', 'insufficient'].includes(
+      v.grade,
+    )
+  );
+}
+function preview(v: unknown, detail: string) {
+  return (
+    object(v) &&
+    signal(v) &&
+    v.detail === detail &&
+    Array.isArray(v.validation) &&
+    v.validation.length > 0 &&
+    v.validation.every(
+      (x) =>
+        object(x) &&
+        count(x.pairs) &&
+        (x.net === null || Number.isFinite(x.net)) &&
+        (x.excess === null || Number.isFinite(x.excess)),
+    )
+  );
+}
+export function finding(v: unknown): v is Finding {
   if (
     !object(v) ||
     !Array.isArray(v.controls) ||
@@ -188,11 +270,7 @@ function finding(v: unknown) {
         Number.isFinite(x[0]) &&
         (x[1] === null || Number.isFinite(x[1])),
     ) &&
-    typeof v.pattern === 'string' &&
-    Number.isSafeInteger(v.horizon) &&
-    (v.side === 'long' || v.side === 'short') &&
-    typeof v.grade === 'string' &&
-    ['stable', 'sensitive', 'unconfirmed', 'insufficient'].includes(v.grade) &&
+    signal(v) &&
     [v.discovery, v.validation].every(
       (a) => Array.isArray(a) && a.length === count && a.every(effect),
     ) &&
@@ -203,16 +281,22 @@ function finding(v: unknown) {
     (v.exit_net === null || Number.isFinite(v.exit_net))
   );
 }
-function panel(v: unknown) {
+function panel(v: unknown, path: string) {
   return (
     object(v) &&
     typeof v.frame === 'string' &&
+    (v.aligned === undefined || numbers(v.aligned)) &&
+    (v.joint_hits === undefined || numbers(v.joint_hits)) &&
     typeof v.split === 'string' &&
     Number.isInteger(v.block) &&
     Number.isInteger(v.gap) &&
     segments(v.overlap, true) &&
     Array.isArray(v.rows) &&
-    v.rows.every(finding) &&
+    v.rows.every(
+      (row, i) =>
+        object(row) &&
+        ('detail' in row ? preview(row, path + '.' + i) : finding(row)),
+    ) &&
     Array.isArray(v.searched) &&
     v.searched.every(
       (x) =>
@@ -228,7 +312,7 @@ export function assets(v: unknown): v is Asset[] {
     Array.isArray(v) &&
     v.length > 0 &&
     v.every(
-      (x) =>
+      (x, i) =>
         object(x) &&
         typeof x.instrument === 'string' &&
         typeof x.id === 'string' &&
@@ -237,7 +321,7 @@ export function assets(v: unknown): v is Asset[] {
         Number.isInteger(x.bars) &&
         Array.isArray(x.reports) &&
         x.reports.length &&
-        x.reports.every(panel),
+        x.reports.every((item, j) => panel(item, i + '.' + j)),
     )
   );
 }

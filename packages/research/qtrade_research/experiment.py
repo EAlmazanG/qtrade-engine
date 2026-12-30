@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from decimal import Context, Decimal, DecimalException, localcontext
 from hashlib import sha256
@@ -34,16 +34,19 @@ from qtrade_research.experiment_spec import (
     ExperimentSpec,
     MovingAverageExperimentSpec,
     Rules,
+    Scenario,
     UncertaintyRules,
     WindowPlan,
+    stress_duplicates,
 )
+from qtrade_research.strategy_schema import MOVING, THRESHOLD, start_strategy
 
-PROTOCOL = "hourly-walk-forward-v1"
-MOVING_PROTOCOL = "hourly-moving-average-walk-forward-v1"
-EQUITY_PROTOCOL = "equity-minute-walk-forward-v1"
-EQUITY_MOVING_PROTOCOL = "equity-minute-moving-average-walk-forward-v1"
-DAILY_PROTOCOL = "equity-daily-walk-forward-v2"
-DAILY_MOVING_PROTOCOL = "equity-daily-moving-average-walk-forward-v2"
+PROTOCOL = THRESHOLD.hourly
+MOVING_PROTOCOL = MOVING.hourly
+EQUITY_PROTOCOL = THRESHOLD.equity_minute
+EQUITY_MOVING_PROTOCOL = MOVING.equity_minute
+DAILY_PROTOCOL = THRESHOLD.equity_daily
+DAILY_MOVING_PROTOCOL = MOVING.equity_daily
 AGGREGATE_SUFFIX = "-aggregate-v1"
 UNCERTAINTY_SUFFIX = "-aggregate-uncertainty-v1"
 
@@ -113,6 +116,35 @@ class MovingAverageFold(FoldReport):
 
 
 @dataclass(frozen=True)
+class Failure:
+    code: str
+    actual: Decimal | int | None = None
+    limit: Decimal | int | None = None
+    scenario: str | None = None
+    block_length: int | None = None
+    upper_95: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class WindowChecks:
+    window: int
+    training: dict[str, tuple[Failure, ...]]
+    validation: dict[str, tuple[Failure, ...]]
+
+
+@dataclass(frozen=True)
+class Decision:
+    windows: tuple[WindowChecks, ...]
+    failures: tuple[Failure, ...]
+    version: int = 1
+
+
+@dataclass(frozen=True)
+class StressDecision(Decision):
+    duplicate_scenarios: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class ExperimentReport:
     schema_version: int
     experiment_id: str
@@ -125,6 +157,7 @@ class ExperimentReport:
     compounded_net_return: Decimal | None
     compounded_benchmark_return: Decimal | None
     proposed_threshold: Decimal | None
+    decision: Decision
 
 
 @dataclass(frozen=True)
@@ -170,12 +203,8 @@ def identify(
 def protocol_version(
     equity: bool, moving: bool, rules: Rules | None = None, *, daily: bool = False
 ) -> str:
-    if daily:
-        protocol = DAILY_MOVING_PROTOCOL if moving else DAILY_PROTOCOL
-    elif equity:
-        protocol = EQUITY_MOVING_PROTOCOL if moving else EQUITY_PROTOCOL
-    else:
-        protocol = MOVING_PROTOCOL if moving else PROTOCOL
+    spec = MOVING if moving else THRESHOLD
+    protocol = spec.equity_daily if daily else spec.equity_minute if equity else spec.hourly
     if isinstance(rules, UncertaintyRules):
         return protocol + UNCERTAINTY_SUFFIX
     return protocol + AGGREGATE_SUFFIX if isinstance(rules, AggregateRules) else protocol
@@ -309,7 +338,11 @@ def _run_walk_forward(
             reports = parallel_folds(folds, spec, read_window, count, checkpoint, poll)
         else:
             reports = tuple(_fold(candles, fold, spec, read_window, checkpoint) for fold in folds)
-        strategy, benchmark, proposal = _aggregate(reports, spec)
+        strategy, benchmark, proposal, decision = _aggregate(reports, spec)
+        if duplicates := stress_duplicates(spec):
+            decision = StressDecision(
+                decision.windows, decision.failures, duplicate_scenarios=duplicates
+            )
     report = ExperimentReport(
         1,
         digest(asdict(identity)),
@@ -322,6 +355,7 @@ def _run_walk_forward(
         strategy,
         benchmark,
         proposal if isinstance(proposal, Decimal) else None,
+        decision,
     )
     if isinstance(spec, MovingAverageExperimentSpec):
         return MovingAverageReport(
@@ -365,11 +399,7 @@ def _score_fold(
         if checkpoint is not None:
             checkpoint()
         metrics = trial.metrics
-        if metrics is not None and (
-            metrics.fills < spec.rules.minimum_fills
-            or metrics.max_drawdown > spec.rules.maximum_drawdown
-            or metrics.rejected_orders
-        ):
+        if metrics is not None and _constraints(metrics, spec.rules, training=True):
             trial = replace(trial, status="rejected", reason="training_constraints")
         trials.append(trial)
     ranking = sorted(
@@ -481,7 +511,7 @@ def score(
     window: CandleWindow,
     parameters: Parameters,
     candidate: Candidate | None,
-    scenario: CostScenario,
+    scenario: Scenario,
 ) -> Trial:
     equity = isinstance(window, EquityWindow)
     daily = isinstance(window, EquityWindow) and window.daily
@@ -508,16 +538,10 @@ def score(
         }
     )
     try:
-        costs = replace(
-            parameters.costs,
-            **{
-                name: value * scenario.multiplier
-                for name, value in asdict(parameters.costs).items()
-            },
-        )
+        costs = scenario.apply(parameters.costs)
         strategy: Strategy
         if isinstance(candidate, MovingAverage):
-            strategy = candidate.start()
+            strategy = start_strategy(candidate)
         else:
             strategy = CloseThreshold(threshold) if threshold is not None else BuyAndHold()
         if isinstance(window, EquityWindow):
@@ -538,7 +562,9 @@ def score(
                 order_quantity=parameters.order_quantity,
                 warmup=window.warmup,
             )
-        metrics = summarize(result, window.scored, parameters.initial_cash, hourly=not equity)
+        metrics = summarize(
+            result, window.scored, replace(parameters, costs=costs), hourly=not equity
+        )
     except (ValueError, DecimalException):
         trial = Trial(trial_id, threshold, "failed", None, "simulation_error")
     else:
@@ -567,59 +593,68 @@ def _rank(trial: Trial) -> tuple[Decimal, Decimal, Decimal, int]:
     return -trial.metrics.net_return, trial.metrics.max_drawdown, *tie
 
 
-def _aggregate(
-    reports: Sequence[FoldReport],
-    spec: ExperimentSpec,
-) -> tuple[Decimal | None, Decimal | None, Candidate | None]:
-    if isinstance(spec.rules, AggregateRules):
-        return _aggregate_validation(
-            reports, spec.rules, ("base", *(item.name for item in spec.stress))
+def _constraints(metrics: Metrics, rules: Rules, *, training: bool) -> list[Failure]:
+    issues = []
+    strict = not isinstance(rules, AggregateRules)
+    if (training or strict) and metrics.fills < rules.minimum_fills:
+        issues.append(Failure("fills", metrics.fills, rules.minimum_fills))
+    if metrics.max_drawdown > rules.maximum_drawdown:
+        issues.append(Failure("drawdown", metrics.max_drawdown, rules.maximum_drawdown))
+    if metrics.rejected_orders:
+        issues.append(Failure("orders", metrics.rejected_orders, 0))
+    if not training and strict and metrics.net_return <= 0:
+        issues.append(Failure("return", metrics.net_return, 0))
+    return issues
+
+
+def _window_checks(fold: FoldReport, number: int, rules: Rules) -> WindowChecks:
+    training: dict[str, tuple[Failure, ...]] = {}
+    winner = fold.selected_periods if isinstance(fold, MovingAverageFold) else fold.selected
+    best = next((trial.metrics for trial in fold.trials if _candidate(trial) == winner), None)
+    for trial in fold.trials:
+        if trial.metrics is None:
+            training[trial.id] = (Failure("simulation"),)
+        elif trial.status == "rejected":
+            training[trial.id] = tuple(_constraints(trial.metrics, rules, training=True))
+        elif best and trial.metrics.net_return == best.net_return and _candidate(trial) != winner:
+            training[trial.id] = (Failure("tie"),)
+    validation = {}
+    for pair in fold.validation:
+        metrics = pair.strategy.metrics
+        issues = (
+            _constraints(metrics, rules, training=False)
+            if metrics is not None and pair.strategy.status == "completed"
+            else [Failure("simulation")]
         )
-    strategy_return = benchmark_return = Decimal(1)
-    eligible = True
-    for fold in reports:
-        if not fold.validation:
-            return None, None, None
-        base = fold.validation[0]
-        if (
-            base.strategy.metrics is None
-            or base.benchmark.metrics is None
-            or base.benchmark.status != "completed"
-        ):
-            return None, None, None
-        strategy_return *= 1 + base.strategy.metrics.net_return
-        benchmark_return *= 1 + base.benchmark.metrics.net_return
-        for comparison in fold.validation:
-            metrics = comparison.strategy.metrics
-            eligible &= (
-                metrics is not None
-                and comparison.benchmark.status == "completed"
-                and metrics.fills >= spec.rules.minimum_fills
-                and metrics.max_drawdown <= spec.rules.maximum_drawdown
-                and metrics.rejected_orders == 0
-                and metrics.net_return > 0
-            )
-    strategy = strategy_return - 1
-    benchmark = benchmark_return - 1
-    last = reports[-1]
-    proposal = None
-    if eligible and strategy > benchmark and strategy > 0:
-        proposal = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
-    return strategy, benchmark, proposal
+        if pair.benchmark.status != "completed" or pair.benchmark.metrics is None:
+            issues.append(Failure("benchmark"))
+        validation[pair.scenario] = tuple(issues)
+    return WindowChecks(number, training, validation)
 
 
-def _aggregate_validation(
-    reports: Sequence[FoldReport], rules: AggregateRules, scenarios: tuple[str, ...]
-) -> tuple[Decimal | None, Decimal | None, Candidate | None]:
-    eligible = len(reports) >= rules.validation_minimum_folds
+def _aggregate(
+    reports: Sequence[FoldReport], spec: ExperimentSpec
+) -> tuple[Decimal | None, Decimal | None, Candidate | None, Decision]:
+    rules = spec.rules
+    windows = tuple(_window_checks(fold, i, rules) for i, fold in enumerate(reports, 1))
+    failures: list[Failure] = []
+    missing = sum(not fold.validation for fold in reports)
+    if missing:
+        failures.append(Failure("missing", missing, len(reports)))
+    if isinstance(rules, AggregateRules) and len(reports) < rules.validation_minimum_folds:
+        failures.append(Failure("windows", len(reports), rules.validation_minimum_folds))
+    scenarios = ("base", *(item.name for item in spec.stress))
+    eligible = all(check.validation and not any(check.validation.values()) for check in windows)
     base_strategy = base_benchmark = None
     for index, name in enumerate(scenarios):
+        if index and not isinstance(rules, AggregateRules):
+            break
         strategy_return = benchmark_return = Decimal(1)
         fills = excess_folds = 0
         differences: list[Decimal] = []
         for fold in reports:
             if len(fold.validation) != len(scenarios) or fold.validation[index].scenario != name:
-                return base_strategy, base_benchmark, None
+                return base_strategy, base_benchmark, None, Decision(windows, tuple(failures))
             comparison = fold.validation[index]
             strategy, benchmark = comparison.strategy.metrics, comparison.benchmark.metrics
             if (
@@ -628,28 +663,52 @@ def _aggregate_validation(
                 or comparison.strategy.status != "completed"
                 or comparison.benchmark.status != "completed"
             ):
-                return base_strategy, base_benchmark, None
-            eligible &= (
-                strategy.rejected_orders == 0 and strategy.max_drawdown <= rules.maximum_drawdown
-            )
+                return base_strategy, base_benchmark, None, Decision(windows, tuple(failures))
             fills += strategy.fills
             excess_folds += int(strategy.net_return > benchmark.net_return)
             if isinstance(rules, UncertaintyRules):
                 differences.append(strategy.net_return - benchmark.net_return)
             strategy_return *= 1 + strategy.net_return
             benchmark_return *= 1 + benchmark.net_return
+        net, baseline = strategy_return - 1, benchmark_return - 1
         if index == 0:
-            base_strategy, base_benchmark = strategy_return - 1, benchmark_return - 1
-        eligible &= (
-            fills >= rules.validation_minimum_fills
-            and excess_folds >= rules.validation_minimum_excess_folds
-            and strategy_return > max(benchmark_return, Decimal(1))
+            base_strategy, base_benchmark = net, baseline
+        if isinstance(rules, AggregateRules):
+            if fills < rules.validation_minimum_fills:
+                failures.append(Failure("fills", fills, rules.validation_minimum_fills, name))
+            if excess_folds < rules.validation_minimum_excess_folds:
+                failures.append(
+                    Failure("wins", excess_folds, rules.validation_minimum_excess_folds, name)
+                )
+        positive = strategy_return > 1 if isinstance(rules, AggregateRules) else net > 0
+        beats = (
+            strategy_return > benchmark_return
+            if isinstance(rules, AggregateRules)
+            else net > baseline
         )
-        if eligible and isinstance(rules, UncertaintyRules):
-            eligible = all(
-                interval["lower_95"] > rules.validation_minimum_excess_lower_95
-                for interval in paired_intervals(differences)
-            )
+        if not positive:
+            failures.append(Failure("compound", net, 0, name))
+        if not beats:
+            failures.append(Failure("excess", net, baseline, name))
+        if eligible and not failures and isinstance(rules, UncertaintyRules):
+            for interval in paired_intervals(differences):
+                lower = interval["lower_95"]
+                if lower <= rules.validation_minimum_excess_lower_95:
+                    failures.append(
+                        Failure(
+                            "lower",
+                            lower,
+                            rules.validation_minimum_excess_lower_95,
+                            name,
+                            interval["block_length"],
+                            interval["upper_95"],
+                        )
+                    )
     last = reports[-1]
-    proposed = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
-    return base_strategy, base_benchmark, proposed if eligible else None
+    proposal = last.selected_periods if isinstance(last, MovingAverageFold) else last.selected
+    return (
+        base_strategy,
+        base_benchmark,
+        proposal if eligible and not failures else None,
+        Decision(windows, tuple(failures)),
+    )

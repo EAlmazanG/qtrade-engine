@@ -31,6 +31,7 @@ def main() -> int:
     prepared.add_argument("--archive", required=True, type=Path)
     prepared.add_argument("--max-replays", required=True, type=int)
     prepared.add_argument("--max-bar-work", required=True, type=int)
+    prepared.add_argument("--pattern-archive", type=Path)
     prepared.add_argument("--segment-notional")
     prepared.add_argument("--minimum-retained-coverage", metavar="RATIO")
     sensitivity = commands.add_parser("sensitivity", help="Replay fixed development grid settings")
@@ -94,7 +95,7 @@ def main() -> int:
     submit.add_argument("--dataset-id", required=True)
     submit.add_argument("--config", type=Path, required=True)
     actions.add_parser("list")
-    for action in ("status", "report", "cancel"):
+    for action in ("status", "report", "cancel", "retry"):
         actions.add_parser(action).add_argument("--id", required=True)
     args = parser.parse_args()
     try:
@@ -122,6 +123,7 @@ def main() -> int:
                 parse_experiment(json.loads(args.config.read_bytes())),
                 Budget(args.max_replays, args.max_bar_work),
                 workers=args.workers,
+                pattern_archive=args.pattern_archive.read_bytes() if args.pattern_archive else None,
                 segment_notional=Decimal(args.segment_notional)
                 if args.segment_notional is not None
                 else None,

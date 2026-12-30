@@ -1,24 +1,60 @@
-import { trainingDecision, validationReason, conclusion } from './decisions';
+import { FeeOrigins } from '../fee-origins';
+import { useRouter } from 'next/navigation';
+import { request, run } from '../research-contract';
+import { marketLabel } from '../market-name';
+import {
+  formatDecision,
+  trainingDecision,
+  validationReason,
+  conclusion,
+} from './decisions';
 import { useLocale } from '../locale';
 import { Metric, ExperimentGlossary } from '../metric';
 import { useState } from 'react';
 import { Bar, Pager } from '../visual';
 import type { ExperimentReport } from './contract';
+import { WindowExits } from './window-exits';
 import { FoldUncertainty } from './fold-diagnostic';
 
-const percentage = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 4,
-});
 function stamp(value: string) {
   return value.slice(0, 16).replace('T', ' ');
 }
-function percent(value?: string | null) {
-  return value == null ? '—' : percentage.format(Number(value));
+function FixedReplay({ id }: { id: string }) {
+  const { t } = useLocale();
+  const router = useRouter();
+  const [status, setStatus] = useState<'idle' | 'pending' | 'failed'>('idle');
+  async function replay() {
+    setStatus('pending');
+    try {
+      const job = run(
+        await request('experiments/' + id + '/replay', { method: 'POST' }),
+      );
+      router.push('/?run=' + encodeURIComponent(job.id));
+    } catch {
+      setStatus('failed');
+    }
+  }
+  return (
+    <div className="section-heading">
+      <p className="reading-note">
+        {t('Same development data. Independent evaluation is still required.')}
+      </p>
+      <button type="button" disabled={status === 'pending'} onClick={replay}>
+        {t('Backtest fixed parameters')}
+      </button>
+      {status === 'failed' && <span role="alert">{t('Backtest failed')}</span>}
+    </div>
+  );
 }
 
 export function ExperimentResults({ report }: { report: ExperimentReport }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const percentage = new Intl.NumberFormat(language, {
+    style: 'percent',
+    maximumFractionDigits: 4,
+  });
+  const percent = (value?: string | null) =>
+    value == null ? '—' : percentage.format(Number(value));
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<number>(0);
   const [trialOffset, setTrialOffset] = useState(0);
@@ -54,19 +90,50 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
   const skipped =
     report.folds.length > 0 &&
     report.folds.every((fold) => !fold.validation.length);
-  const scenarioLabel = (name: string) =>
-    name.startsWith('stress_') && report.multipliers?.[name]
+  const scenarioLabel = (name: string) => {
+    const shock = report.shocks?.[name];
+    if (shock)
+      return (
+        t(shock.component === 'spread' ? 'Spread' : 'Slippage per side') +
+        ' +' +
+        shock.bps +
+        ' ' +
+        t('bps')
+      );
+    return name.startsWith('stress_') && report.multipliers?.[name]
       ? t('Costs') + ' × ' + report.multipliers[name]
       : name === 'base'
         ? t('Base costs')
         : t(name);
-  const summary = conclusion(report, t);
+  };
+  const summary = conclusion(report, t, scenarioLabel);
+  const review = (issues: Parameters<typeof validationReason>[0]) =>
+    formatDecision(
+      validationReason(issues, Boolean(report.rules?.aggregate), t),
+      language,
+    );
+  const failures =
+    report.decision?.windows.flatMap(({ window, validation }) =>
+      report.scenarios
+        .filter((name) => validation[name]?.length)
+        .map((name) => ({ index: window - 1, name, issues: validation[name] })),
+    ) ?? [];
+  const selectedFailure = failures.findIndex(
+    (f) => f.index === selected && f.name === scenario,
+  );
+  const failure = failures[selectedFailure];
   const id = report.experiment_id;
   const label =
     report.proposed_periods !== undefined ? 'Fast / slow' : 'Threshold';
   const displayPeriod = (
     periods?: { fast_period: number; slow_period: number } | null,
   ) => (periods ? `${periods.fast_period} / ${periods.slow_period}` : null);
+  const proposal =
+    displayPeriod(report.proposed_periods) ?? report.proposed_threshold;
+  const winners = report.folds.map(
+    (fold) => displayPeriod(fold.selected_periods) ?? fold.selected,
+  );
+  const matching = winners.filter((value) => value === proposal).length;
   return (
     <article className="report experiment-report">
       <div className="section-heading">
@@ -79,18 +146,27 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
         </a>
       </div>
       <p className="run-id">
-        <strong>{report.instrument}</strong>
+        <strong>{marketLabel(report.instrument)}</strong>
         <code title={id}>{id.slice(0, 10)}</code>
       </p>
+      <FeeOrigins key={'fees-' + id} kind="experiments" id={id} />
       <p className="reading-note">
         {t(
-          'Totals combine later validation periods at base costs. Training returns are excluded.',
+          'Each validation window starts flat with fresh capital. Totals compound window returns at base costs.',
         )}
       </p>
+      {Object.entries(report.decision?.duplicate_scenarios ?? {}).map(
+        ([name, same]) => (
+          <p key={name} className="reading-note">
+            {t('Equivalent costs')} · {scenarioLabel(name)} ={' '}
+            {scenarioLabel(same)}
+          </p>
+        ),
+      )}
       <dl className="metrics">
         <div>
           <dt>
-            <Metric name="Strategy net return" />
+            <Metric name="Walk-forward return" />
           </dt>
           <dd>{percent(report.compounded_net_return)}</dd>
         </div>
@@ -117,7 +193,27 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
           </dd>
         </div>
       </dl>
-      {summary && <p className="report-verdict">{summary}</p>}
+      <p className="reading-note">
+        {t('Distinct training winners')} ·{' '}
+        {new Set(winners.filter(Boolean)).size}
+        {proposal && (
+          <>
+            {' '}
+            · {t('Last winner selected in')} {matching} / {winners.length}{' '}
+            {t('windows')}
+          </>
+        )}
+      </p>
+      {proposal && <FixedReplay key={id} id={id} />}
+      {summary && (
+        <div className="report-verdict">
+          {summary.split('\n').map((line, i) => (
+            <div key={i} title={line}>
+              {formatDecision(line, language)}
+            </div>
+          ))}
+        </div>
+      )}
       <ExperimentGlossary moving={label === 'Fast / slow'} />
       {windows.length > 0 && (
         <section className="report-step">
@@ -153,6 +249,38 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                 : t('Compare windows')}{' '}
             </button>
           </div>
+          {failures.length > 0 && (
+            <div className="validation-review">
+              <label>
+                {t('Review failed checks')}
+                <select
+                  value={selectedFailure}
+                  onChange={(event) => {
+                    const entry = failures[Number(event.target.value)];
+                    if (!entry) return;
+                    setOffset(Math.floor(entry.index / 8) * 8);
+                    focusWindow(entry.index);
+                    setScenario(entry.name);
+                  }}
+                >
+                  <option disabled value={-1}>
+                    {t('Choose a window')}
+                  </option>
+                  {failures.map((entry, i) => (
+                    <option key={i} value={i}>
+                      {t('Window')} {entry.index + 1} ·{' '}
+                      {scenarioLabel(entry.name)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {failure && (
+                <span role="status" aria-label={t('Reason')}>
+                  {review(failure.issues)}
+                </span>
+              )}
+            </div>
+          )}
           <div className="window-row">
             <span>{t('Validation dates · UTC')}</span>
             <span>{t('Strategy return')}</span>
@@ -182,7 +310,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                           value={Number(trial.metrics.net_return)}
                           limit={limit}
                         />
-                        {(Number(trial.metrics.net_return) * 100).toFixed(2)}%
+                        {percent(trial.metrics.net_return)}
                       </>
                     ) : (
                       '—'
@@ -275,7 +403,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                       const [status, reason] = trainingDecision(
                         trial,
                         report.folds[index],
-                        report.rules,
+                        report.decision?.windows[index],
                         t,
                       );
                       return (
@@ -299,7 +427,9 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                               />
                             )}
                           </td>
-                          <td className="decision">{reason}</td>
+                          <td className="decision" title={reason}>
+                            {formatDecision(reason, language)}
+                          </td>
                           <td>{trial.metrics?.fills ?? '—'}</td>
                           <td>{percent(trial.metrics?.max_drawdown)}</td>
                         </tr>
@@ -377,7 +507,15 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                         fold.validation.length ? (
                           fold.validation.map(
                             ({ scenario, strategy, benchmark }) => (
-                              <tr key={`${index}-${scenario}`}>
+                              <tr
+                                className={
+                                  index === failure?.index &&
+                                  scenario === failure.name
+                                    ? 'selected-row'
+                                    : undefined
+                                }
+                                key={`${index}-${scenario}`}
+                              >
                                 {!current && (
                                   <>
                                     <td>
@@ -393,11 +531,10 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                                 )}
                                 <td>{scenarioLabel(scenario)}</td>
                                 <td className="decision">
-                                  {validationReason(
-                                    strategy,
-                                    benchmark,
-                                    report.rules,
-                                    t,
+                                  {review(
+                                    report.decision?.windows[index]?.validation[
+                                      scenario
+                                    ],
                                   )}
                                 </td>
                                 <td>
@@ -420,7 +557,10 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                                   {strategy.metrics
                                     ? Number(
                                         strategy.metrics.total_cost,
-                                      ).toFixed(2) +
+                                      ).toLocaleString(language, {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 8,
+                                      }) +
                                       ' ' +
                                       report.currency
                                     : '—'}
@@ -441,6 +581,11 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                     </tbody>
                   </table>
                 </div>
+                <WindowExits
+                  windows={visible}
+                  currency={report.currency}
+                  scenarioLabel={scenarioLabel}
+                />
               </>
             )}
           </section>

@@ -1,17 +1,26 @@
 'use client';
+import { schedulePoll } from './poll';
+import { marketLabel, marketMatch, equities, pairs } from './market-name';
+import { SymbolSearch } from './symbol-search';
+import { MarketSelector, preferred } from './market-selector';
+import { WorkspaceViews } from './workspace-views';
 
+import { EntryPreview } from './entry-preview';
+import { FeePicker } from './fee-picker';
+import { selectedFee, feeMarket, feeModel } from './fee-profiles';
 import { CommissionModel } from './commission-model';
 import { useLocale } from './locale';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { SavedRuns } from './saved-runs';
-import { HistoryTable, formatLabels } from './history-table';
+import { HistoryTable } from './history-table';
 import { Parameter } from './parameter';
 import { HistoryEditor, resizeHistory } from './history-editor';
 import { HistoryDownload } from './history-download';
 import { FeeReference } from './fee-reference';
 import {
   type Dataset,
+  marketCatalog,
   type Report,
   type Strategy,
   ResearchRequestError,
@@ -76,7 +85,7 @@ export function ResearchWorkbench({
   const [downloadSymbol, setDownloadSymbol] = useState('');
   const [assetAction, setAssetAction] = useState<'download' | 'file'>();
   const [catalog, setCatalog] = useState<Dataset[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+
   const [availableStrategies, setAvailableStrategies] = useState<Strategy[]>(
     [],
   );
@@ -85,9 +94,11 @@ export function ResearchWorkbench({
   const [format, setFormat] = useState('kraken-ohlcvt');
   const [equitySymbol, setEquitySymbol] = useState('');
   const [pair, setPair] = useState('BTC/EUR');
+  const [filterFrame, setFilterFrame] = useState('');
   const [symbolQuery, setSymbolQuery] = useState('');
-  const [activeSymbol, setActiveSymbol] = useState('');
+
   const [runId, setRunId] = useState(initialRunId);
+  const [runAction, setRunAction] = useState<'retry' | 'cancel'>();
   const [pollAttempt, setPollAttempt] = useState(0);
   const [result, setResult] = useState<Report>();
   const [inputs, setInputs] = useState<Record<string, string>>({});
@@ -105,6 +116,7 @@ export function ResearchWorkbench({
   const friction = ['costs.spread_bps', 'costs.slippage_bps'];
   const selected = catalog.find((item) => item.id === datasetId);
   const equity = equityFormats.includes(selected?.source_format ?? '');
+  const market = selected && feeMarket(selected);
   const rawDaily = format === 'lean-daily';
   const equityUpload = rawDaily || equityFormats.includes(format);
   const shareCosts =
@@ -125,13 +137,28 @@ export function ResearchWorkbench({
       ]
     : (strategy?.fields ?? []);
 
+  const values = fields.map((field) => [
+    field.path,
+    inputs[field.path] ?? field.default,
+  ]);
+  const costs = Object.fromEntries(
+    values
+      .filter(([key]) => key.startsWith('costs.'))
+      .map(([key, value]) => [key.slice(6), value]),
+  );
+  if (shareCosts) costs.commission_bps = '0';
+  const parameters = {
+    ...Object.fromEntries(values.filter(([key]) => !key.includes('.'))),
+    costs,
+  };
+
   const needsCatalog = assetsOnly || editing;
   const loaded = useRef(false);
   useEffect(() => {
     if (!needsCatalog || loaded.current) return;
     const controller = new AbortController();
     void Promise.all([
-      request('datasets', { signal: controller.signal }),
+      marketCatalog(controller.signal, assetsOnly),
       assetsOnly ? null : request('strategies', { signal: controller.signal }),
       initialDataset
         ? request('datasets/' + initialDataset, { signal: controller.signal })
@@ -139,19 +166,27 @@ export function ResearchWorkbench({
     ])
       .then(([saved, schema, pinned]) => {
         if (controller.signal.aborted) return;
-        const page = datasets(saved);
-        if (pinned && !page.items.some((item) => item.id === initialDataset)) {
-          page.items.unshift(
-            datasets({ items: [pinned], next_cursor: null }).items[0],
-          );
+
+        if (pinned && !saved.some((item) => item.id === initialDataset)) {
+          const pinnedItem = datasets({ items: [pinned], next_cursor: null })
+            .items[0];
+          if (
+            pinnedItem.research_only ||
+            pinnedItem.source_format?.startsWith('pattern-')
+          )
+            throw new Error('Select a dataset');
+          saved.unshift(pinnedItem);
         }
         const available = assetsOnly ? [] : strategies(schema);
         const first = available[0];
         loaded.current = true;
-        setCatalog(page.items);
-        setNextCursor(page.next_cursor);
+        setCatalog(saved);
+
+        const defaultHistory = preferred(
+          saved.filter((x) => x.instrument === saved[0]?.instrument),
+        );
         setDatasetId(
-          (selected) => selected || initialDataset || page.items[0]?.id || '',
+          (selected) => selected || initialDataset || defaultHistory?.id || '',
         );
         setAvailableStrategies(available);
         setStrategy(first);
@@ -174,13 +209,19 @@ export function ResearchWorkbench({
   useEffect(() => {
     if (!runId) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
         const current = run(
           await request('runs/' + runId, { signal: controller.signal }),
         );
         if (controller.signal.aborted) return;
+        setRunAction(
+          current.status === 'completed'
+            ? undefined
+            : current.status === 'failed' || current.status === 'cancelled'
+              ? 'retry'
+              : 'cancel',
+        );
         if (current.status === 'completed') {
           const payload = await request('runs/' + runId + '/report', {
             signal: controller.signal,
@@ -188,6 +229,8 @@ export function ResearchWorkbench({
           if (controller.signal.aborted) return;
           setResult(report(payload));
           setMessage('');
+        } else if (current.status === 'cancelled') {
+          setMessage('Backtest cancelled');
         } else if (current.status === 'failed') {
           setError(
             `Backtest failed (${current.error_code ?? 'unknown error'}).`,
@@ -199,7 +242,7 @@ export function ResearchWorkbench({
               ? 'Backtest queued…'
               : 'Backtest running…',
           );
-          timer = setTimeout(() => void load(), 600);
+          schedulePoll(controller.signal, 600, load);
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
@@ -211,9 +254,23 @@ export function ResearchWorkbench({
     void load();
     return () => {
       controller.abort();
-      clearTimeout(timer);
     };
   }, [pollAttempt, runId]);
+
+  async function updateRun() {
+    if (!runAction || !runId || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      run(await request('runs/' + runId + '/' + runAction, { method: 'POST' }));
+      setRunAction(undefined);
+      setPollAttempt((attempt) => attempt + 1);
+    } catch (cause) {
+      setError(explain(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -221,20 +278,8 @@ export function ResearchWorkbench({
     setFieldError(undefined);
     setError('');
     setBusy(true);
-    const entries = fields.map((field) => [
-      field.path,
-      inputs[field.path] ?? field.default,
-    ]);
-    if (shareCosts) entries.push(['costs.commission_bps', '0']);
-    const parameters = {
-      ...Object.fromEntries(entries.filter(([name]) => !name.includes('.'))),
-      costs: Object.fromEntries(
-        entries
-          .filter(([name]) => name.startsWith('costs.'))
-          .map(([name, value]) => [name.slice('costs.'.length), value]),
-      ),
-    };
     try {
+      const fee_profile = selectedFee(new FormData(event.currentTarget));
       const queued = run(
         await request('runs', {
           method: 'POST',
@@ -242,7 +287,10 @@ export function ResearchWorkbench({
           body: JSON.stringify({
             dataset_id: datasetId,
             strategy: strategy.id,
-            parameters,
+            fee_profile,
+            parameters: fee_profile
+              ? { ...parameters, costs: undefined }
+              : parameters,
           }),
         }),
       );
@@ -251,18 +299,11 @@ export function ResearchWorkbench({
       url.search = '';
       url.searchParams.set('run', queued.id);
       window.history.replaceState(null, '', url);
-      if (queued.id === runId && queued.status === 'failed') {
-        setError(`Backtest failed (${queued.error_code ?? 'unknown error'}).`);
-      } else if (queued.id !== runId) {
-        setResult(undefined);
-        setMessage('Backtest queued…');
-        setRunId(queued.id);
-      } else if (queued.status === 'completed') {
-        setResult(report(await request('runs/' + queued.id + '/report')));
-        setMessage('');
-      } else {
-        setPollAttempt((attempt) => attempt + 1);
-      }
+      setResult(undefined);
+      setMessage('');
+      setRunAction(undefined);
+      setRunId(queued.id);
+      setPollAttempt((attempt) => attempt + 1);
     } catch (cause) {
       if (cause instanceof ResearchRequestError && cause.field) {
         setFieldError({ field: cause.field, message: cause.message });
@@ -282,21 +323,7 @@ export function ResearchWorkbench({
     );
     setDatasetId(saved.id);
     setAssetAction(undefined);
-    if (activeSymbol && !saved.instrument.startsWith(activeSymbol)) {
-      const versions = datasets(
-        await request(
-          'datasets?symbol=' + encodeURIComponent(saved.instrument),
-        ),
-      );
-      setCatalog(
-        versions.items.some((version) => version.id === saved.id)
-          ? versions.items
-          : [saved, ...versions.items],
-      );
-      setSymbolQuery(saved.instrument);
-      setActiveSymbol(saved.instrument);
-      setNextCursor(versions.next_cursor);
-    }
+    setSymbolQuery('');
     setMessage(`${saved.instrument} · History selected`);
   }
 
@@ -327,7 +354,10 @@ export function ResearchWorkbench({
       uploadInput instanceof HTMLInputElement
         ? uploadInput.files?.[0]
         : undefined;
-    if (!file?.size) return;
+    if (!file?.size) {
+      setError('Choose a non-empty history file.');
+      return;
+    }
     const values = new FormData(form);
     const query = new URLSearchParams({
       instrument: String(values.get('instrument')).trim().toUpperCase(),
@@ -374,69 +404,46 @@ export function ResearchWorkbench({
     }
   }
 
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  const searchRequest = useRef<AbortController | undefined>(undefined);
-  useEffect(
-    () => () => {
-      clearTimeout(searchTimer.current);
-      searchRequest.current?.abort();
-    },
-    [],
-  );
-  function search(value: string) {
-    setSymbolQuery(value);
-    setBusy(true);
-    searchRequest.current?.abort();
-    clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(
-      () => void loadDatasets(value.trim().toUpperCase()),
-      220,
+  const filtered = catalog
+    .filter(
+      (x) =>
+        (!filterFrame || x.timeframe === filterFrame) &&
+        marketMatch(x.instrument, symbolQuery),
+    )
+    .sort(
+      (a, b) =>
+        a.instrument.localeCompare(b.instrument) ||
+        (a.timeframe ?? '').localeCompare(b.timeframe ?? ''),
     );
+  const uniqueSymbols = [...new Set(filtered.map((x) => x.instrument))];
+  const downloadQuery = symbolQuery.trim().toUpperCase();
+  function filterLibrary(query: string, frame: string) {
+    setSymbolQuery(query);
+    setFilterFrame(frame);
+    const matches = catalog.filter(
+      (x) =>
+        (!frame || frame === x.timeframe) && marketMatch(x.instrument, query),
+    );
+    const exact = matches.filter(
+      (x) => x.instrument === query.trim().toUpperCase(),
+    );
+    const candidates = exact.length ? exact : matches;
+    if (
+      candidates.length &&
+      candidates.every((x) => x.instrument === candidates[0].instrument)
+    )
+      setDatasetId(preferred(candidates).id);
   }
-
-  async function loadDatasets(symbol: string, cursor?: string) {
-    clearTimeout(searchTimer.current);
-    searchRequest.current?.abort();
-    const controller = new AbortController();
-    searchRequest.current = controller;
-    const params = new URLSearchParams();
-    if (symbol) params.set('symbol', symbol);
-    if (cursor) params.set('after', cursor);
-    setBusy(true);
-    setError('');
-    try {
-      const query = params.toString();
-      const page = datasets(
-        await request(query ? 'datasets?' + query : 'datasets', {
-          signal: controller.signal,
-        }),
-      );
-      if (controller.signal.aborted) return;
-      setCatalog((items) =>
-        cursor
-          ? [
-              ...items,
-              ...page.items.filter(
-                (item) => !items.some((existing) => existing.id === item.id),
-              ),
-            ]
-          : page.items,
-      );
-      if (!cursor) setDatasetId(page.items[0]?.id ?? '');
-      setActiveSymbol(symbol);
-      setNextCursor(page.next_cursor);
-    } catch (cause) {
-      if (!controller.signal.aborted) setError(explain(cause));
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
+  const suggested =
+    uniqueSymbols.length === 1 && downloadQuery
+      ? uniqueSymbols[0]
+      : /^[A-Z][A-Z0-9.-]{0,14}$/.test(downloadQuery)
+        ? downloadQuery
+        : '';
 
   function renderParameter(field: (typeof fields)[number]) {
     let unit = field.unit;
-    if (equity && unit === 'EUR') unit = 'USD';
+    if ((equity || market === 'spot-USD') && unit === 'EUR') unit = 'USD';
     if (field.path === 'order_quantity')
       unit = equity
         ? 'whole shares'
@@ -472,6 +479,7 @@ export function ResearchWorkbench({
   function switchView(create: boolean) {
     setEditing(create);
     setRunId('');
+    setRunAction(undefined);
     setResult(undefined);
     setError('');
     setMessage('');
@@ -480,170 +488,113 @@ export function ResearchWorkbench({
 
   return (
     <div className="workbench">
-      <div className="run-views">
-        {assetsOnly ? (
-          <nav className="asset-views" aria-label={t('Asset views')}>
-            <button
-              type="button"
-              disabled={busy}
-              aria-current={!assetAction ? 'page' : undefined}
-              onClick={() => assetView(undefined)}
-            >
-              {t('My assets')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              aria-current={assetAction === 'download' ? 'page' : undefined}
-              onClick={() =>
-                assetView('download', !catalog.length ? activeSymbol : '')
-              }
-            >
-              {t('Download or sync')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              aria-current={assetAction === 'file' ? 'page' : undefined}
-              onClick={() => assetView('file')}
-            >
-              {t('Import file')}
-            </button>
-          </nav>
-        ) : (
-          <>
-            <nav aria-label={t('Backtest views')}>
-              <button
-                type="button"
-                disabled={busy}
-                aria-current={!editing && !runId ? 'page' : undefined}
-                onClick={() => switchView(false)}
-              >
-                {t('Run history')}{' '}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                aria-current={editing ? 'page' : undefined}
-                onClick={() => switchView(true)}
-              >
-                {t('+ New backtest')}{' '}
-              </button>
-              {runId && (
-                <span aria-current="page">
-                  {t('Report ·')} {runId.slice(0, 8)}
-                </span>
-              )}
-            </nav>
-          </>
-        )}
-      </div>
+      <WorkspaceViews
+        name={t(assetsOnly ? 'Asset views' : 'Backtest views')}
+        disabled={busy}
+        views={
+          assetsOnly
+            ? [
+                {
+                  label: t('My assets'),
+                  current: !assetAction,
+                  open: () => assetView(undefined),
+                },
+                {
+                  label: t('Download or sync'),
+                  current: assetAction === 'download',
+                  open: () => assetView('download', suggested),
+                },
+                {
+                  label: t('Import file'),
+                  current: assetAction === 'file',
+                  open: () => assetView('file'),
+                },
+              ]
+            : [
+                {
+                  label: t('Run history'),
+                  current: !editing && !runId,
+                  open: () => switchView(false),
+                },
+                {
+                  label: t('+ New backtest'),
+                  current: editing,
+                  open: () => switchView(true),
+                },
+                ...(runId
+                  ? [
+                      {
+                        label: t('Report ·') + ' ' + runId.slice(0, 8),
+                        current: true,
+                      },
+                    ]
+                  : []),
+              ]
+        }
+      />
       {(assetsOnly || editing) && (
         <section className="editor">
           {(!assetsOnly || !assetAction) && (
             <div className="market-line">
-              <form
-                className="asset-search"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void loadDatasets(symbolQuery.trim().toUpperCase());
-                }}
-              >
-                <label>
-                  {t('Find a symbol')}{' '}
-                  <input
-                    value={symbolQuery}
-                    onChange={(event) => search(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') search('');
-                    }}
-                    maxLength={16}
-                    placeholder={t('SPY, AAPL, BTC/EUR')}
-                  />
-                </label>
-
-                {(symbolQuery || activeSymbol) && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setSymbolQuery('');
-                      void loadDatasets('');
-                    }}
-                  >
-                    {t('Clear')}{' '}
-                  </button>
-                )}
-              </form>
-              <label>
-                {t('Dataset')}{' '}
-                <select
-                  value={datasetId}
-                  onChange={(event) => setDatasetId(event.target.value)}
-                  required
-                >
-                  <option value="">{t('Select a dataset')}</option>
-                  {catalog.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.instrument} · {item.last_closed_at.slice(0, 10)} ·{' '}
-                      {item.id.slice(0, 8)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {nextCursor && (
-                <button
-                  type="button"
-                  onClick={() => void loadDatasets(activeSymbol, nextCursor)}
-                  disabled={busy}
-                >
-                  {t('Load more datasets')}{' '}
-                </button>
-              )}
-              {selected && (
-                <p className="dataset-period">
-                  {t(
-                    formatLabels[selected.source_format ?? ''] ??
-                      selected.source_format ??
-                      '',
-                  )}{' '}
-                  · {selected.candle_count.toLocaleString()} {t('bars')} <br />
-                  {selected.first_opened_at.slice(0, 10)} →{' '}
-                  {selected.last_closed_at.slice(0, 10)}
-                </p>
-              )}
-
-              {activeSymbol && catalog.length === 0 && (
-                <p className="dataset-period">
-                  {t('No saved history matches')} {activeSymbol}.
-                </p>
-              )}
-              {assetsOnly && selected?.source_format && (
-                <div className="asset-tools">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => assetView('download', selected.instrument)}
-                  >
-                    {t('Sync')} {selected.instrument} ↗
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setFormat(selected.source_format ?? 'kraken-ohlcvt');
-                      if (equity) setEquitySymbol(selected.instrument);
-                      else setPair(selected.instrument);
-                      assetView('file');
-                      requestAnimationFrame(() =>
-                        document.getElementById('history-file')?.focus(),
+              {selected ? (
+                <MarketSelector
+                  items={catalog}
+                  selected={selected}
+                  change={(id) => {
+                    const next = catalog.find((x) => x.id === id);
+                    if (next && feeMarket(next) !== feeMarket(selected)) {
+                      setCommissionModel('notional');
+                      setInputs((old) =>
+                        Object.fromEntries(
+                          Object.entries(old).filter(
+                            ([key]) => !key.startsWith('costs.'),
+                          ),
+                        ),
                       );
-                    }}
-                  >
-                    {t('Import another version')}
-                  </button>
-                </div>
+                      setFieldError(undefined);
+                    }
+                    setDatasetId(id);
+                    setSymbolQuery('');
+                    setFilterFrame('');
+                  }}
+                  disabled={busy}
+                />
+              ) : (
+                <p>{t('Select a dataset')}</p>
               )}
+              {assetsOnly && selected?.research_only && (
+                <Link href={'/patterns?dataset=' + selected.id}>
+                  {t('Patterns')} →
+                </Link>
+              )}
+              {assetsOnly &&
+                selected?.source_format &&
+                !selected.research_only && (
+                  <div className="asset-tools">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => assetView('download', selected.instrument)}
+                    >
+                      {t('Sync')} {selected.instrument} ↗
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setFormat(selected.source_format ?? 'kraken-ohlcvt');
+                        if (equity) setEquitySymbol(selected.instrument);
+                        else setPair(selected.instrument);
+                        assetView('file');
+                        requestAnimationFrame(() =>
+                          document.getElementById('history-file')?.focus(),
+                        );
+                      }}
+                    >
+                      {t('Import another version')}
+                    </button>
+                  </div>
+                )}
               {!assetsOnly && (
                 <Link href="/assets">{t('Manage assets →')}</Link>
               )}
@@ -661,7 +612,7 @@ export function ResearchWorkbench({
           )}
           {extension && (
             <p className="dataset-period">
-              {t('Extend')} · {extension.item.instrument} ·{' '}
+              {t('Extend')} · {marketLabel(extension.item.instrument)} ·{' '}
               {extension.period.join(' → ').replaceAll('T', ' ')}
             </p>
           )}
@@ -714,19 +665,13 @@ export function ResearchWorkbench({
                     </select>
                   </label>
                   {equityUpload ? (
-                    <label>
-                      {t('Symbol')}{' '}
-                      <input
-                        name="instrument"
-                        value={equitySymbol}
-                        onChange={(event) =>
-                          setEquitySymbol(event.target.value)
-                        }
-                        placeholder={t('AAPL')}
-                        maxLength={15}
-                        required
-                      />
-                    </label>
+                    <SymbolSearch
+                      label={t('Symbol')}
+                      symbol={equitySymbol}
+                      options={equities}
+                      change={setEquitySymbol}
+                      name="instrument"
+                    />
                   ) : (
                     <label>
                       {t('Pair')}{' '}
@@ -735,9 +680,11 @@ export function ResearchWorkbench({
                         value={pair}
                         onChange={(event) => setPair(event.target.value)}
                       >
-                        <option>BTC/EUR</option>
-                        <option>ETH/EUR</option>
-                        <option>SOL/EUR</option>
+                        {pairs.map((pair) => (
+                          <option key={pair} value={pair}>
+                            {marketLabel(pair)}
+                          </option>
+                        ))}{' '}
                       </select>
                     </label>
                   )}
@@ -796,7 +743,7 @@ export function ResearchWorkbench({
               {strategy && (
                 <>
                   <section>
-                    <h3>{t('01 · Strategy')}</h3>
+                    <h3>{t('1 · Strategy')}</h3>
                     {availableStrategies.length > 1 ? (
                       <label>
                         {t('Strategy')}{' '}
@@ -847,13 +794,39 @@ export function ResearchWorkbench({
                     </div>
                   </section>
                   <section>
-                    <h3>{t('02 · Capital & position size')}</h3>
+                    <h3>{t('2 · Capital & position size')}</h3>
                     {fields
                       .filter((field) => sizing.includes(field.path))
                       .map(renderParameter)}
+                    <EntryPreview dataset={selected} parameters={parameters} />
                   </section>
                   <section>
-                    <h3>{t('03 · Broker fees')}</h3>
+                    <h3>{t('3 · Broker fees')}</h3>
+                    {market && (
+                      <FeePicker
+                        key={market}
+                        market={market}
+                        costs={costs}
+                        apply={(fees) => {
+                          if (!fees) return;
+                          setCommissionModel(feeModel(fees));
+                          setInputs((old) => ({
+                            ...Object.fromEntries(
+                              Object.entries(old).filter(
+                                ([key]) => !key.startsWith('costs.'),
+                              ),
+                            ),
+                            ...Object.fromEntries(
+                              Object.entries(fees).map(([k, v]) => [
+                                'costs.' + k,
+                                v,
+                              ]),
+                            ),
+                          }));
+                          setFieldError(undefined);
+                        }}
+                      />
+                    )}
                     {equity && strategy.share_cost_fields && (
                       <CommissionModel
                         model={commissionModel}
@@ -873,21 +846,10 @@ export function ResearchWorkbench({
                         )
                         .map(renderParameter)}
                     </div>
-                    <FeeReference
-                      dataset={selected}
-                      apply={(commissionBps) => {
-                        setInputs((previous) => ({
-                          ...previous,
-                          'costs.commission_bps': commissionBps,
-                        }));
-                        if (fieldError?.field === 'costs.commission_bps') {
-                          setFieldError(undefined);
-                        }
-                      }}
-                    />
+                    <FeeReference />
                   </section>
                   <section>
-                    <h3>{t('04 · Spread & slippage')}</h3>
+                    <h3>{t('4 · Spread & slippage')}</h3>
                     {fields
                       .filter((field) => friction.includes(field.path))
                       .map(renderParameter)}
@@ -899,7 +861,7 @@ export function ResearchWorkbench({
                   {selected && strategy && (
                     <>
                       <strong>
-                        {selected.instrument} · {t(strategy.name)}
+                        {marketLabel(selected.instrument)} · {t(strategy.name)}
                       </strong>
                       <small>
                         {selected.first_opened_at.slice(0, 10)} –{' '}
@@ -930,6 +892,15 @@ export function ResearchWorkbench({
             {t(error)}
           </p>
         )}
+        {runId && runAction && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void updateRun()}
+          >
+            {t(runAction === 'cancel' ? 'Cancel backtest' : 'Retry backtest')}
+          </button>
+        )}
         {assetsOnly && assetAction ? null : assetsOnly ? (
           <section className="report library">
             <div className="section-heading">
@@ -941,7 +912,7 @@ export function ResearchWorkbench({
             {manage && (
               <HistoryEditor
                 item={manage === 'removed' ? undefined : manage}
-                catalog={catalog}
+                catalog={catalog.filter((x) => !x.research_only)}
                 close={() => setManage(undefined)}
                 save={selectSaved}
                 remove={(id) => {
@@ -968,8 +939,39 @@ export function ResearchWorkbench({
                 }}
               />
             )}
+            <div className="asset-filter">
+              <input
+                type="search"
+                aria-label={t('Find a symbol')}
+                placeholder={t('Symbol or name')}
+                value={symbolQuery}
+                onChange={(event) =>
+                  filterLibrary(event.target.value, filterFrame)
+                }
+              />
+              <select
+                aria-label={t('Timeframe')}
+                value={filterFrame}
+                onChange={(event) =>
+                  filterLibrary(symbolQuery, event.target.value)
+                }
+              >
+                <option value="">{t('All timeframes')}</option>
+                {['1m', '1h', '1d']
+                  .filter((frame) => catalog.some((x) => x.timeframe === frame))
+                  .map((frame) => (
+                    <option key={frame}>{frame}</option>
+                  ))}
+              </select>
+              <small>
+                {uniqueSymbols.length}{' '}
+                {t(
+                  uniqueSymbols.length === 1 ? 'Symbol' : 'Symbols',
+                ).toLocaleLowerCase()}
+              </small>
+            </div>
             <HistoryTable
-              catalog={catalog}
+              catalog={filtered}
               datasetId={datasetId}
               busy={busy}
               message={message}

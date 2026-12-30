@@ -7,7 +7,6 @@ from decimal import Context, Decimal, localcontext
 from hashlib import sha256
 
 from qtrade_adapters.kraken import PAIR_KEYS, load_hourly
-from qtrade_engine.backtest import CloseThreshold
 from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import (
@@ -23,11 +22,6 @@ from qtrade_research.backtest import (
     validate_parameters,
 )
 from qtrade_research.experiment import (
-    DAILY_MOVING_PROTOCOL,
-    DAILY_PROTOCOL,
-    EQUITY_MOVING_PROTOCOL,
-    EQUITY_PROTOCOL,
-    MOVING_PROTOCOL,
     CandleWindow,
     Trial,
     Window,
@@ -46,7 +40,64 @@ from qtrade_research.experiment_spec import (
     ExperimentSpec,
     Rules,
     parse_rules,
+    parse_scenario,
 )
+from qtrade_research.strategy_schema import MOVING, strategy_for_protocol, warmup_bars
+
+
+def proposal_parameters(report: object, *, moving: bool) -> dict[str, str]:
+    if not isinstance(report, dict):
+        raise ValueError("Expected an experiment report")
+    spec = report["identity"]["specification"]
+    selected = report.get("proposed_periods" if moving else "proposed_threshold")
+    if moving:
+        if not isinstance(selected, dict) or selected not in spec["period_grid"]:
+            raise ValueError("This experiment did not qualify a candidate")
+        parameters = {
+            "fast_period": str(selected["fast_period"]),
+            "slow_period": str(selected["slow_period"]),
+        }
+    else:
+        if not isinstance(selected, str) or selected not in spec["thresholds"]:
+            raise ValueError("This experiment did not qualify a candidate")
+        parameters = {"threshold": selected}
+    folds = report.get("folds")
+    field = "selected_periods" if moving else "selected"
+    if (
+        not isinstance(folds, list)
+        or not folds
+        or not isinstance(folds[-1], dict)
+        or folds[-1].get(field) != selected
+    ):
+        raise ValueError("The final training winner does not reproduce this proposal")
+    return parameters
+
+
+def _matches_report(replayed: dict[str, object], saved: dict[str, object]) -> bool:
+    expected = digest(saved)
+    if digest(replayed) == expected:
+        return True
+    if "decision" in saved:
+        decision = replayed["decision"]
+        if isinstance(decision, dict) and "duplicate_scenarios" in decision:
+            del decision["duplicate_scenarios"]
+            return digest(replayed) == expected
+        return False
+    del replayed["decision"]
+    if digest(replayed) == expected:
+        return True
+    # Compare the complete pre-valuation format without changing the saved evidence.
+    folds = replayed["folds"]
+    if not isinstance(folds, tuple):
+        return False
+    for fold in folds:
+        trials = list(fold["trials"])
+        for comparison in fold["validation"]:
+            trials.extend((comparison["strategy"], comparison["benchmark"]))
+        for trial in trials:
+            if (metrics := trial["metrics"]) is not None:
+                del metrics["terminal"], metrics["pending_side"]
+    return digest(replayed) == expected
 
 
 def freeze_candidate(
@@ -62,42 +113,32 @@ def freeze_candidate(
         raise ValueError("Experiment identity does not match the report")
     spec = identity["specification"]
     protocol = base_protocol(identity["protocol"])
-    moving = protocol in (
-        MOVING_PROTOCOL,
-        EQUITY_MOVING_PROTOCOL,
-        DAILY_MOVING_PROTOCOL,
-    )
-    daily = protocol in (DAILY_PROTOCOL, DAILY_MOVING_PROTOCOL)
-    equity = daily or protocol in (EQUITY_PROTOCOL, EQUITY_MOVING_PROTOCOL)
+    definition = strategy_for_protocol(protocol)
+    moving = definition is MOVING
+    daily = protocol == definition.equity_daily
+    equity = daily or protocol == definition.equity_minute
     if identity["protocol"] != protocol_version(
         equity, moving, parse_rules(spec["rules"]), daily=daily
     ):
         raise ValueError("Experiment protocol does not match the candidate rules")
     warmup = {}
+    strategy_parameters = proposal_parameters(report, moving=moving)
     if moving:
-        selected = report.get("proposed_periods")
-        if not isinstance(selected, dict) or selected not in spec["period_grid"]:
-            raise ValueError("This experiment did not qualify a candidate")
-        strategy_parameters = {
-            "fast_period": str(selected["fast_period"]),
-            "slow_period": str(selected["slow_period"]),
-        }
         warmup = {"warmup_bars": spec["windows"]["warmup_bars"]}
-    else:
-        selected = report.get("proposed_threshold")
-        if not isinstance(selected, str) or selected not in spec["thresholds"]:
-            raise ValueError("This experiment did not qualify a candidate")
-        strategy_parameters = {"threshold": selected}
     source_format = identity["source_format"]
+    if research_data is not None and sha256(research_data).hexdigest() != identity["data_sha256"]:
+        if equity and research_spec is None:
+            raise ValueError("Provide the original equity research archive matching the report")
+        raise ValueError("Provide the original development data matching the report")
     if research_spec is not None:
-        if research_data is None or sha256(research_data).hexdigest() != identity["data_sha256"]:
+        if research_data is None:
             raise ValueError("Provide the original development data matching the report")
         if digest(asdict(research_spec)) != digest(spec):
             raise ValueError("Development configuration does not match the report")
         reproduced = run_experiment(
             research_data, identity["instrument"], source_format, research_spec
         )
-        if digest(asdict(reproduced)) != digest(report):
+        if not _matches_report(asdict(reproduced), report):
             raise ValueError("The original development replay does not reproduce this report")
 
     equity_source = {}
@@ -110,7 +151,7 @@ def freeze_candidate(
             EQUITY_DAILY_FORMAT,
         ):
             raise ValueError("Expected an equity research source format")
-        if research_data is None or sha256(research_data).hexdigest() != identity["data_sha256"]:
+        if research_data is None:
             raise ValueError("Provide the original equity research archive matching the report")
         _, provider, feed = load_equity_source(research_data, identity["instrument"], source_format)
         equity_source = {
@@ -152,18 +193,13 @@ def evaluate_final(
     if frozen.get("candidate_id") != digest(candidate):
         raise ValueError("Frozen candidate identity does not match")
     protocol = candidate.get("protocol")
-    moving = base_protocol(protocol) in (
-        MOVING_PROTOCOL,
-        EQUITY_MOVING_PROTOCOL,
-        DAILY_MOVING_PROTOCOL,
-    )
+    definition = strategy_for_protocol(base_protocol(protocol))
+    moving = definition is MOVING
     rules = parse_rules(candidate["rules"])
     equity = source_format in (EQUITY_FORMAT, EQUITY_SERIES_FORMAT, EQUITY_DAILY_FORMAT)
     if equity and candidate.get("source_format") != source_format:
         raise ValueError("Final equity data must use the frozen source format")
-    parameters = validate_parameters(
-        candidate["parameters"], "moving-average" if moving else "close-threshold"
-    )
+    parameters = validate_parameters(candidate["parameters"], definition.identifier)
     validate_cost_source(parameters, source_format)
     expected = (
         protocol_version(equity, moving, rules, daily=source_format == EQUITY_DAILY_FORMAT),
@@ -172,7 +208,7 @@ def evaluate_final(
         else EQUITY_MODEL_VERSION
         if equity
         else MODEL_VERSION,
-        MovingAverage.version if moving else CloseThreshold.version,
+        definition.version,
         parameters.costs.version,
         BuyAndHold.version,
     )
@@ -219,7 +255,7 @@ def evaluate_final(
         warmup = candidate.get("warmup_bars")
         if (
             type(warmup) is not int
-            or not parameters.strategy.slow_period - 1 <= warmup <= len(candles) - 2
+            or not warmup_bars(parameters.strategy) <= warmup <= len(candles) - 2
         ):
             raise ValueError(
                 "Final sample must contain the declared warm-up and at least two scored bars"
@@ -259,7 +295,7 @@ def evaluate_final(
             and metrics.net_return > max(benchmark.metrics.net_return, Decimal(0))
         )
         for settings in candidate["stress"]:
-            scenario = CostScenario(settings["name"], Decimal(settings["multiplier"]))
+            scenario = parse_scenario(settings)
             stressed = score(window, parameters, selected, scenario)
             baseline = score(window, parameters, None, scenario)
             stress.append(

@@ -2,32 +2,30 @@ import json
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime
-from decimal import Decimal, DecimalException
+from decimal import DecimalException
 from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from qtrade_research.backtest import (
-    EQUITY_DAILY_FORMAT,
-    EQUITY_FORMAT,
-    EQUITY_SERIES_FORMAT,
     ParameterValidationError,
     StrategyId,
     create_manifest,
     encode_json,
     identify_run,
-    load_equity_history,
     validate_parameters,
 )
 from qtrade_research.strategy_schema import strategy_catalog
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from app.db.session import get_session
+from app.db.session import get_session, lock_catalog
 from app.modules.datasets.model import DatasetRecord
-from app.modules.datasets.storage import read_dataset, read_equity_bundle
+from app.modules.fee_profiles import FeeChoice, Origins, record_origins
+from app.modules.jobs import retry
+from app.modules.runs.chart import chart
 from app.modules.runs.model import RunRecord, RunStatus, RunSummaryRecord
 
 router = APIRouter(tags=["research runs"])
@@ -38,6 +36,7 @@ Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 class RunSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    fee_profile: FeeChoice | None = None
     dataset_id: Identifier
     strategy: StrategyId
     parameters: dict[str, object]
@@ -51,6 +50,7 @@ class RunView(BaseModel):
     status: RunStatus
     created_at: datetime
     error_code: str | None
+    retries: list[dict[str, object]]
 
 
 class RunPage(BaseModel):
@@ -80,10 +80,14 @@ def list_strategies() -> dict[str, object]:
 def submit_run(
     submission: RunSubmission, request: Request, response: Response, database: Database
 ) -> RunView:
+    lock_catalog(database)
     dataset = database.get(DatasetRecord, submission.dataset_id)
-    if dataset is None:
+    if dataset is None or dataset.archived:
         raise _error(404, "dataset_not_found", "Dataset not found")
+    snapshots: Origins = {}
     try:
+        if submission.fee_profile:
+            submission.fee_profile.apply(database, dataset, submission.parameters, snapshots)
         parameters = validate_parameters(submission.parameters, submission.strategy)
         manifest = create_manifest(
             dataset.sha256, dataset.instrument, dataset.replay_format, parameters
@@ -106,6 +110,7 @@ def submit_run(
         )
         .on_conflict_do_nothing(index_elements=[RunRecord.id])
     )
+    record_origins(database, "runs", run_id, snapshots)
     database.commit()
     record = _get_run(run_id, database)
     response.headers["Location"] = request.url_for("get_run", run_id=run_id).path
@@ -150,6 +155,24 @@ def get_run(run_id: str, database: Database) -> RunView:
     return RunView.model_validate(_get_run(run_id, database))
 
 
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(run_id: Identifier, database: Database) -> RunView:
+    database.execute(
+        update(RunRecord)
+        .where(RunRecord.id == run_id, RunRecord.status.in_(("queued", "running")))
+        .values(status="cancelled")
+    )
+    database.commit()
+    return get_run(run_id, database)
+
+
+@router.post("/runs/{run_id}/retry")
+def retry_run(run_id: Identifier, database: Database) -> RunView:
+    retry(database, _get_run(run_id, database))
+    database.commit()
+    return get_run(run_id, database)
+
+
 @router.get("/runs/{run_id}/report")
 def get_report(run_id: str, database: Database) -> Response:
     record = _get_run(run_id, database)
@@ -181,72 +204,9 @@ def get_candles(
     source = database.get_one(DatasetRecord, run.dataset_id)
     if not start < stop <= source.candle_count:
         raise _error(422, "invalid_range", "Select bars within the run")
-    splits: list[int] = []
-    ratios: dict[int, Decimal] = {}
     try:
         if source.sha256 != json.loads(run.manifest)["dataset_sha256"]:
             raise ValueError("Dataset changed")
-        fmt = source.replay_format
-        if fmt == EQUITY_FORMAT or fmt == EQUITY_SERIES_FORMAT or fmt == EQUITY_DAILY_FORMAT:
-            history = load_equity_history(
-                read_equity_bundle(database, source), source.instrument, fmt
-            )
-            offset = 0
-            for session in history:
-                if session.split and start <= offset < stop:
-                    splits.append(offset)
-                    ratios[offset] = Decimal(session.split.old_shares) / session.split.new_shares
-                offset += len(session.candles)
-            candles = tuple(bar for session in history for bar in session.candles)
-        else:
-            candles = read_dataset(database, source).candles
-        if len(candles) != source.candle_count:
-            raise ValueError("Bar count changed")
+        return chart(database, source, start, stop, adjusted)
     except (ValueError, DecimalException) as error:
         raise _error(409, "invalid_snapshot", "Historical prices unavailable") from error
-
-    step = (stop - start + 359) // 360
-    rows = []
-    factor = Decimal(1)
-    for index in reversed(range(start, stop, step)):
-        group = candles[index : min(index + step, stop)]
-        if adjusted and ratios:
-            prices = []
-            for local in reversed(range(len(group))):
-                bar = group[local]
-                prices.append(
-                    (
-                        bar.opening * factor,
-                        bar.high * factor,
-                        bar.low * factor,
-                        bar.closing * factor,
-                    )
-                )
-                if index + local in ratios:
-                    factor *= ratios[index + local]
-            row = (
-                prices[-1][0],
-                max(item[1] for item in prices),
-                min(item[2] for item in prices),
-                prices[0][3],
-            )
-        else:
-            row = (
-                group[0].opening,
-                max(bar.high for bar in group),
-                min(bar.low for bar in group),
-                group[-1].closing,
-            )
-        rows.append(tuple(map(str, row)))
-    result: dict[str, object] = {
-        "start": start,
-        "stop": stop,
-        "step": step,
-        "items": rows[::-1],
-        "splits": splits,
-    }
-    if adjusted:
-        result["adjustments"] = [
-            {"index": index, "factor": str(ratio)} for index, ratio in ratios.items()
-        ]
-    return result

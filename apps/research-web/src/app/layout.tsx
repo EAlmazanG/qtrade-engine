@@ -1,3 +1,4 @@
+import { FeeMigration } from './fee-migration';
 import { LocaleProvider } from './locale';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
@@ -16,6 +17,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         <LocaleProvider>
+          <FeeMigration />
           <WorkspaceNav />
           {children}
         </LocaleProvider>

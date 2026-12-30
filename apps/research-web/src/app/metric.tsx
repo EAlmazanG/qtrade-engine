@@ -6,7 +6,8 @@ const explanations: Record<string, string> = {
   'Max drawdown': 'Largest decline from a peak at bar closes. Lower is better.',
   'Total costs': 'Gross minus net profit, including fees, spread and slippage.',
   Fills: 'Entries and exits count separately.',
-  'Strategy net return': 'Compounded validation returns at base costs.',
+  'Walk-forward return':
+    'Each window uses its own training winner. The final proposal may differ.',
   'Buy and hold': 'Return from buying once and holding through the window.',
   'Fast / slow': 'Lengths of the short and long moving averages in bars.',
   Threshold:

@@ -2,8 +2,10 @@ import asyncio
 import gzip
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from alembic.config import Config
@@ -18,6 +20,7 @@ from app.modules.datasets.catalog import record_trading_rules
 from app.modules.datasets.model import DatasetRecord, SnapshotRecord, TradingRulesRecord
 from app.modules.datasets.router import _register
 from app.modules.datasets.storage import open_market_reader, read_dataset
+from app.modules.runs.chart import _adjusted, chart
 
 API = Path(__file__).resolve().parents[1]
 SOURCE = "kraken-ohlc-rest"
@@ -76,6 +79,7 @@ def test_upgrade_resumes_legacy_dataset_and_detects_corruption(
     command.upgrade(config, "head")
     with Session(engine) as database:
         assert read_dataset(database, database.get_one(DatasetRecord, identifier)) == expected
+        legacy = chart(database, database.get_one(DatasetRecord, identifier), 0, 1, False)
         assert database.scalar(text("SELECT dataset_id FROM research_runs")) == identifier
         assert database.execute(text("PRAGMA foreign_key_check")).all() == []
 
@@ -92,7 +96,10 @@ def test_upgrade_resumes_legacy_dataset_and_detects_corruption(
         folder = tmp_path / "research.sqlite3.market" / identifier
         assert gzip.decompress((folder / "source.gz").read_bytes()) == DATA
         parquet = folder / "v1" / "candles.parquet"
+        assert chart(database, record, 0, 1, False) == legacy
         parquet.write_bytes(parquet.read_bytes() + b"corrupt")
+        with pytest.raises(ValueError, match="checksum mismatch"):
+            chart(database, record, 0, 1, False)
         with pytest.raises(ValueError, match="checksum mismatch"):
             read_dataset(database, record)
     engine.dispose()
@@ -220,3 +227,46 @@ def test_upgrade_indexes_existing_reports_without_rewriting_them(
         assert payload["fill_count"] == 2
         assert conn.scalar(text("SELECT report FROM research_runs WHERE id='old'")) == raw
     engine.dispose()
+
+
+def test_chart_reads_across_row_groups_without_rebuilding_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, url = migrate(tmp_path, monkeypatch)
+    command.upgrade(config, "head")
+    engine = create_engine(url)
+    raw = "".join(
+        f"{i * 3600},{100 + i % 7}.0000,110.00000000000001,95,{99 + i % 3},10,4\n"
+        for i in range(17000)
+    ).encode()
+    with Session(engine) as db:
+        data, _ = _register(raw, INSTRUMENT, "kraken-ohlcvt", db)
+        record = db.get_one(DatasetRecord, data.id)
+        bars = read_dataset(db, record).candles
+        with patch("app.modules.datasets.storage._read_candles", side_effect=AssertionError):
+            for start, stop in ((0, 1), (16383, 16386), (15555, 17000), (0, 17000)):
+                result = chart(db, record, start, stop, False)
+                width = (stop - start + 359) // 360
+                expected = []
+                for i in range(start, stop, width):
+                    group = bars[i : min(stop, i + width)]
+                    expected.append(
+                        (
+                            str(group[0].opening),
+                            str(max(b.high for b in group)),
+                            str(min(b.low for b in group)),
+                            str(group[-1].closing),
+                        )
+                    )
+                assert result["items"] == expected
+            record.candle_count += 1
+            with pytest.raises(ValueError, match="manifest"):
+                chart(db, record, 1, 2, False)
+    engine.dispose()
+
+
+def test_visible_splits_adjust_only_earlier_prices() -> None:
+    prices = ((Decimal(100), Decimal(101), Decimal(99), Decimal(100)),) * 6
+    ratios = {2: Decimal("0.5"), 4: Decimal("0.25")}
+    assert [row[0] for row in _adjusted(prices, 1, 6, ratios)] == [12.5, 25, 25, 100, 100]
+    assert [row[0] for row in _adjusted(prices, 2, 5, ratios)] == [25, 25, 100]

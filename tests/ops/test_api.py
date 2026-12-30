@@ -93,6 +93,22 @@ class OpsAccessTest(TestCase):
                 fee="0.0026",
                 fee_currency="EUR",
             )
+        endpoint = "/v1/journal?order=desc&limit=1"
+        latest = call("GET", endpoint, self.auditor)[1]
+        self.assertEqual(latest["items"][0]["kind"], "order_filled")
+        with connect(path) as db, db:
+            audit(db, "2026-01-02T00:00:00+00:00", "runner_status", "bot", status="ready")
+        earlier = call("GET", endpoint + "&after=" + str(latest["next_cursor"]), self.auditor)[1]
+        self.assertEqual(earlier["items"], journal[1]["items"])
+        self.assertIsNone(earlier["next_cursor"])
+        self.assertEqual(
+            call("GET", "/v1/journal?limit=1", self.auditor)[1]["items"],
+            earlier["items"],
+        )
+        filtered = call("GET", endpoint + "&kind=order_filled", self.auditor)[1]
+        self.assertEqual(filtered["items"], latest["items"])
+        self.assertIsNone(filtered["next_cursor"])
+        self.assertEqual(call("GET", "/v1/journal?order=invalid", self.auditor)[0], 400)
         client = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
         try:
             client.request(

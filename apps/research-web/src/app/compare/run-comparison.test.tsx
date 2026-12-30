@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { readSummary, changedAssumptions, sameSample } from './run-summary';
 import { RunComparison } from './run-comparison';
 
 const left = 'a'.repeat(64);
@@ -98,4 +99,65 @@ test('a saved comparison restores both runs and identifies identical samples', a
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+test('assigns saved runs, swaps sides and clears the submitted URL when reselecting', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn().mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.includes('summaries?')
+        ? { items: [summary(left), summary(right)], next_cursor: null }
+        : summary(url.split('/').at(-2) ?? ''),
+  }));
+  try {
+    render(<RunComparison initialLeft="" initialRight="" />);
+    const a = await screen.findByRole('button', { name: /aaaaaaaa as A/ });
+    const b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
+    fireEvent.click(a);
+    fireEvent.click(b);
+    expect(a).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /aaaaaaaa as B/ }));
+    expect(b).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      screen.getByRole('button', { name: /bbbbbbbb as A/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Choose other runs' }),
+    );
+    expect(window.location.search).toBe('');
+    expect(screen.queryByText('Run comparison')).toBeNull();
+    expect(
+      await screen.findByRole('button', { name: /aaaaaaaa as B/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('identifies changed assumptions without conflating them with the data sample', () => {
+  const base = readSummary(summary(left), left);
+  const changed = summary(right);
+  changed.manifest.parameters.costs.minimum_fee = '1.00000000000000001';
+  const higher = readSummary(changed, right);
+  expect(sameSample(base, higher)).toBe(true);
+  expect(changedAssumptions(base, higher)).toEqual(['Minimum fee']);
+  const other = { ...base, dataset: 'c'.repeat(64) };
+  expect(sameSample(base, other)).toBe(false);
+  expect(changedAssumptions(base, other)).toEqual([]);
+  expect(
+    changedAssumptions(base, {
+      ...base,
+      model: 'other',
+      costModel: 2,
+      availability: 'delayed',
+      quantity: '5',
+    }),
+  ).toEqual([
+    'Execution model',
+    'Data availability',
+    'Order quantity',
+    'Cost model',
+  ]);
 });

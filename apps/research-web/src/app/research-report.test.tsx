@@ -28,6 +28,14 @@ test('inspects paged fills without hiding rejected or pending signals', () => {
   const run = report({
     run_id: 'a'.repeat(64),
     manifest: { instrument: 'TEST', currency: 'USD' },
+    terminal: {
+      version: 1,
+      quantity: '26',
+      mark: '12',
+      exit_cost: '1',
+      liquidation_return: '-0.002',
+      closed_trades: 0,
+    },
     result: {
       gross_pnl: '0',
       net_pnl: '0',
@@ -47,6 +55,10 @@ test('inspects paged fills without hiding rejected or pending signals', () => {
     },
   });
   render(<ResearchReport report={run} />);
+  expect(screen.getByText(/Open at the end/)).toHaveTextContent('26 × 12 USD');
+  expect(screen.getByText(/Estimated exit cost/)).toHaveTextContent(
+    'Return if sold at the last close -0.2%',
+  );
   expect(screen.queryByRole('button', { name: 'Fill 26' })).toBeNull();
   fireEvent.click(screen.getByText('Next'));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -63,6 +75,9 @@ test('inspects paged fills without hiding rejected or pending signals', () => {
     target: { value: 'sell' },
   });
   expect(screen.getByText('No fills match these filters.')).toBeVisible();
+  expect(
+    screen.getByRole('region', { name: 'Rejected orders' }),
+  ).toHaveAttribute('tabindex', '0');
   expect(screen.getByText('insufficient cash')).toBeVisible();
   expect(screen.getByText(/Pending signal/)).toBeVisible();
   fireEvent.click(screen.getByText('Clear filters'));

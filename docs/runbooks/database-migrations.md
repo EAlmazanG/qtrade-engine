@@ -37,3 +37,17 @@ Back up the operations SQLite file and the runner's private paper ledger with bo
 ## Local pattern studies
 
 Revision `20261220_07` adds the isolated study queue and report table. No existing records change. Downgrade drops pattern reports. Export them first.
+
+## Research fee profiles
+
+Revision `20261222_08` adds `research_fee_profiles` and seeds the published fee schedules. Opening the updated workspace imports previous browser profiles for all markets from that browser origin. Repeat for each browser or origin used previously. Equal profiles deduplicate. Different values with the same name receive a digest suffix. Browser keys are removed only after all corresponding saves succeed. If migration fails, retain the original browser data and reload after restoring local API access. Back up the database before downgrade, which drops the entire profile table. Existing job snapshots remain independent.
+
+Revision `20261224_09` creates `research_pattern_plans` and `research_pattern_attempts`. Existing jobs and reports retain their original identities and manual counts. Back up the database before upgrading. Downgrading drops the ledger and its attempt counts. Restore the matching backup to recover plan membership.
+
+## Job recovery
+
+Revision `20261225_10` adds a worker generation and an empty retry history to existing runs, experiments and pattern jobs. Stop the worker and API, back up the database and market directory together, and upgrade both services together. Existing reports retain their IDs. Downgrading removes retry history and generation counters.
+
+Revision `20261226_11` adds `research_fee_origins` for distinct profile selections alongside each normalized job. Existing jobs and reports are unchanged. No historical profile names are inferred. Downgrading drops this attribution history, including records for deleted profiles. Back up the database and market directory before upgrading both services.
+
+Revision `20261227_12` adds nullable study progress and failure codes. Earlier jobs have neither field populated. Use the same backup and coordinated upgrade procedure. Downgrading discards these two fields.

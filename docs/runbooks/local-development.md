@@ -25,6 +25,16 @@ Backtesting, experiments and report comparison use local datasets. Start with `m
 
 If you choose to collect new US equity data through Connections, Alpaca requires its Paper account API key ID and secret for the configured market-data feed. Massive requires its market-data API key when used as a historical SIP reference. Confirm feed entitlement before collecting data. See the [Alpaca capture runbook](alpaca-market-data.md). Trading permissions and VPS access are outside the local research workflow.
 
+**Sizing a position.** Backtests and experiments estimate one purchase at the first closing price using the configured base costs and starting cash. The estimate includes adverse execution and the buy commission. A shortfall is advisory. The actual next open, cash available after prior trades and stressed costs may differ. The preview never changes quantity or filters trials.
+
+**Reading experiment returns.** Each validation window starts flat with the original capital. Walk-forward return compounds the returns of successive training winners at base costs. The benchmark restarts too. The frequency of the last winner describes parameter stability. Choose **Backtest fixed parameters** to run that proposal continuously over the development history, including training bars. This diagnostic reuses data and cannot establish independent performance.
+
+For a rejected proposal, the summary identifies the first failing window and cost scenario and lists failed aggregate criteria. Inspect each window for all local failures. A passing local check can still fail an aggregate rule. A lower confidence bound equal to the required minimum fails the strict test. Older reports retain their recorded outcomes without reconstructed checks.
+
+In new experiment reports, expand **Estimated sale at each window end** under validation. Compare each strategy and buy-and-hold pair before and after a hypothetical sale at that window’s last close. The estimate uses the row’s cost scenario. A flat position incurs no further fee. Pending signals remain unfilled. The selection rules, drawdown and uncertainty calculations use the original marked returns. Existing reports, including identical requests served from storage, retain their original format.
+
+New backtest reports include a versioned `terminal` valuation. Net return marks inventory at the last close. The hypothetical sale deducts spread, slippage, commissions and applicable sale assessments from marked profit. A null liquidation return means proceeds and available cash cannot cover fees. This estimate leaves fills, pending signals and receivables unchanged. A completed sale counts as one closed trade. Previously saved reports retain their original fields.
+
 Local paper follows new public Kraken hourly bars as they arrive. The bot applies a supported strategy and risk limits to a virtual balance, simulates fills and costs, and records signals, orders and operator actions in its journal. This checks how a strategy and runner behave over elapsed time, including warm-up, stale data and reconnects. Historical replay processes an existing dataset and is the workflow for parameter exploration. Paper fills model execution and cannot establish actual broker fill quality.
 
 The Paper bots page uses a locally generated operator token. The simulator uses the public feed and needs no exchange account. An Alpaca Paper key in Connections authenticates market-data requests to Alpaca. The local paper venue is operated by qtrade-engine.
@@ -70,7 +80,7 @@ In a run, click any execution row or activate its **Fill** button with the keybo
 
 Enter maximum drawdown as a percentage (20 for 20%). The JSON keeps its decimal ratio (0.20). Experiment training ranks eligible candidates by net return, then lower drawdown, then ascending parameter values. A selected candidate can have a negative training return. Validation uses the saved rules and cost scenarios. Only a proposal from the engine advances to independent testing. Review the projected work before raising a compute limit. Limits apply to the draft only.
 
-In **Bots**, filter the audit journal by event type or select a reference to follow related events. Counts cover only the loaded events. Expand a row for recorded fields and the raw event. Use **Load more** for later events.
+In **Bots**, filter the audit journal by event type or select a reference to follow related events. Counts cover only the loaded events. Expand a row for recorded fields and the raw event. Events appear newest first. **Load more** fetches older entries. **Refresh journal** starts at the latest event. CSV export includes all simulated fills regardless of filters.
 
 ## Run a local backtest
 
@@ -132,6 +142,23 @@ python3 -m qtrade_research.experiments run-batch \
 The batch verifies member digests and time boundaries, lists skipped segments and checks both the per-experiment and batch budgets before replay. With `--segment-notional`, it sets the order quantity from the first observed opening in each segment and keeps it fixed within that segment. The optional amount is in EUR. The batch resets independently across gaps and returns a separate walk-forward report per segment. Use the reports for development comparisons and keep the independent final sample reserved.
 
 Declare `--minimum-retained-coverage 0.60` before the study to require that replayable contiguous segments span at least 60% of the interval declared in the archive. The command exits with a JSON diagnostic before replay if coverage falls short. On success it records the threshold in the batch identity and reports scheduled, shared, retained and scheduled validation hours. Retained hours include training and warm-up. Scheduled validation hours describe the plan and can include folds where no training setting qualifies.
+
+### Match an hourly pattern archive to execution data
+
+Add `--pattern-archive` to `run-batch` to require the same source digest, instrument and hourly candles across every exported segment, even those too short for the selected windows. The audit checks both times, OHLCV and effective reset boundaries before simulation. It rejects extra observations and records both ZIP digests in the batch identity. Use the original execution CSVs with trade counts. A price-only ZIP cannot authorize a fill.
+
+For a reproducibility check with development data, prepare a single-pair archive with at least 720 bars per retained segment and use the matching price history. Run this command from the repository root with the module path above. Choose the output path outside source control.
+
+```sh
+python3 -m qtrade_research.experiments run-batch \
+  --archive var/market-data/segmented-dev-2025/BTC.zip \
+  --pattern-archive var/market-data/segmented-dev-2025/BTC.pattern.zip \
+  --instrument BTC/EUR --config tests/fixtures/segmented-replay.json \
+  --max-replays 4000 --max-bar-work 2000000 --segment-notional 500 \
+  --minimum-retained-coverage 0.90 --workers 1
+```
+
+The [development check](../product/research-audit.md#matched-development-replay) uses fixed synthetic fees and resets inventory and indicators at gaps. It cannot establish historical broker eligibility or uninterrupted portfolio returns.
 
 The report writes JSON to stdout with strategy and cost versions and a run ID derived from the model, exact dataset bytes and parameters. Invalid arguments, datasets or configurations exit with code 2 and a JSON diagnostic on stderr. Returns and drawdown are ratios. Equity marks open positions at each candle close, and drawdown is measured over those marks and starting equity. Gross P&L marks the same fills at their reference prices before fees. Net P&L uses adjusted fills and commissions. A final signal remains pending when no following candle exists. Exchange-specific lot sizes, latency, price increments, and fee rounding require a later execution model.
 
@@ -261,7 +288,15 @@ curl --fail-with-body --silent --show-error \
 
 The API validates hourly Kraken archives, saved REST input and US equity session bundles before storing them. The limit is 16 MiB per dataset. A new file returns HTTP 201 and a `Location` header. Repeating the same bytes, instrument and format returns HTTP 200 with the same ID. `GET /api/v1/datasets` lists metadata in dataset ID order and accepts `limit` and `after`. `GET /api/v1/datasets/{id}` returns metadata for a single dataset. Kraken uploads store a private Parquet snapshot and gzip source archive beside SQLite. Equity uploads retain the original checked ZIP in that volume. Dataset read responses contain metadata.
 
+## Job cancellation and retry
+
+Use the job page or POST to `/api/v1/{kind}/{id}/cancel` or `/api/v1/{kind}/{id}/retry` for `runs`, `experiments` and `patterns`. Read the returned status before repeating an action. Cancellation prevents publication of a late result. A running backtest may still finish its current computation. Retry requeues only failed or cancelled jobs with available histories, retains the frozen inputs and ID, and restarts the work from zero. Restore archived inputs first. A completed report remains readable after archival.
+
+The job resource includes `retries` with the previous outcome, UTC retry time and available error or replay count. Identical retries consume no new research variant. Reposting a run or experiment returns the existing job. Reposting an identical failed or cancelled pattern study still requeues it for compatibility. A worker restart automatically requeues interrupted work without counting an explicit retry.
+
 ## Run and reopen a backtest
+
+**Compare** shows percentage-point differences only for runs on the same historical sample. Check **Changed assumptions** for differences in execution, availability, order size, cash or fees. When these change alongside strategy parameters, the difference includes their effects too.
 
 Open the research web, register or select a dataset, set the strategy and cost parameters, and run the backtest. The URL gains a run ID. Bookmark or reload that URL to recover the persisted report. The web shows net return, drawdown, costs, equity and executions. **Download JSON** preserves the full report.
 
@@ -272,6 +307,8 @@ In Compose the worker starts automatically. For a native setup, use the same dat
 ## Walk-forward experiments
 
 Open **Walk-forward experiments** in the research web. Select a registered development dataset and set the thresholds, window sizes, costs, constraints and budget. Follow or cancel the job from its URL. The report compares the selected strategy with buy and hold per window and cost scenario, and shows each training attempt.
+
+**Cost stress.** Choose **All costs** for a global multiplier. This scales every cost parameter, including fee caps and assessments, as a sensitivity check. Choose **Spread** or **Slippage per side** for additional basis points with the tariff unchanged. For example, `{"name":"wide","component":"spread","add_bps":"10"}` adds five basis points to each side, equivalent to `{"name":"slow","component":"slippage","add_bps":"5"}`. Use one form per scenario. The base case runs automatically. The editor warns about repeated shocks and multipliers on a zero baseline. New reports flag equivalent effective settings in `decision.duplicate_scenarios`. A repeated setting supplies no additional stress evidence. Frozen candidates preserve the selected shocks.
 
 Use **Load moving average example** to switch the experiment configuration to a period grid. For the CLI or API, replace `thresholds` with `period_grid` and remove `threshold` from `parameters`. Each grid entry specifies integer `fast_period` and `slow_period`; the fast period must be shorter than the slow period. Set `warmup_bars` to at least the longest slow period minus one. A frozen moving average candidate reserves its first declared warm-up bars inside the operator-provided final sample. The evaluation receipt covers the entire sample and identifies the first scored bar.
 
@@ -288,7 +325,7 @@ python3 -m qtrade_research.experiments run \
   --config tests/fixtures/walk-forward.json > var/experiments/report.json
 ```
 
-To use the durable worker from an agent, run `python3 -m qtrade_research.experiments queue --help`. Available actions are `submit` with `--dataset-id` and `--config`, `list`, and `status`, `report` or `cancel` with `--id`. Commands target the loopback API. An exact retry returns the existing job. The API uses `POST /api/v1/experiments` with `dataset_id` and `configuration`. Append `/{id}`, `/{id}/report` or `/{id}/cancel` for status, output or cancellation.
+To use the durable worker from an agent, run `python3 -m qtrade_research.experiments queue --help`. Available actions are `submit` with `--dataset-id` and `--config`, `list`, and `status`, `report`, `cancel` or `retry` with `--id`. Commands target the loopback API. Repeating a submission returns the existing job. The API uses `POST /api/v1/experiments` with `dataset_id` and `configuration`. See [job cancellation and retry](#job-cancellation-and-retry) for state transitions.
 
 For an experiment requested from an agent, write down the hypothesis and allowed development dataset before choosing the grid, objective, costs and replay budget. Keep the report ID, failed trials, benchmark, fold results and stress comparisons in the proposal. Report **no candidate** when the gates fail. The synthetic fixture is for checking behavior. It is not market evidence.
 
@@ -342,7 +379,7 @@ sh scripts/evaluate_holdout.sh LOCAL_RESEARCH_API_IMAGE \
 
 Use the locally built research API image from the same revision. Create the dedicated receipt directory before running the command. The evaluator has no network, reads the two explicitly mounted inputs and writes receipts to the dedicated directory. Equity archive extraction uses temporary container memory. Save the same ledger for subsequent evaluations. The final window must start after the research observations and must not overlap an already scored final interval. The ledger records one final attempt per candidate and source experiment, including rejection. An exact retry returns the existing receipt. Reserve a new interval and run a new development experiment for a retuned candidate. [Architecture and evaluation rules](../adr/0008-walk-forward-and-final-evaluation.md).
 
-For equities, pass the original development ZIP as `--research-data`. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation. For a trusted existing report, `freeze` can still read the report and its required source metadata without repeating the development replay.
+For equities, pass the original development ZIP as `--research-data`. The command checks its digest against the report and freezes its provider and feed. The final evaluation requires the same archive format, provider and feed. Regenerate older equity candidates from their completed report and original research ZIP before evaluation. Freezing checks the proposal against the last training winner and verifies the digest of any supplied development archive. Supply both `--research-data` and `--research-config` for full replay verification. For a trusted existing report, `freeze` can still read the report and its required source metadata without repeating the development replay.
 
 ### Review a completed paper period
 
@@ -386,3 +423,24 @@ Use `make benchmark BENCH_ARGS="--bars 1000000 --repeats 1"` to measure a millio
 The CLI commands `run` and `run-batch` accept `--workers 0` for automatic scheduling (default) or a cap from 1 to 4. Set `QTRADE_RESEARCH_WORKERS` on the local worker to apply the same policy to browser jobs. Restart the worker after changing that setting. Use 1 for the sequential reference. Automatic scheduling keeps small workloads sequential and requires at least 500,000 planned bar evaluations and six evaluations per transferred bar on average. The scheduler caps parallel windows at 200,000 combined bars including warm-up. It falls back to one process when two windows do not fit. This bounds concurrent input counts, not total memory in bytes.
 
 Only independent development windows run in parallel. Each replay keeps chronological order and training selects parameters before validation. Only the parent updates the job, and parallel progress advances when folds finish. Cancellation is cooperative between replays. Prepared archives process segments sequentially and release each dataset before the next. The existing upload limits and independent final evaluation remain unchanged.
+
+## Review and delete local research records
+
+Open **Storage** and choose Backtesting, Experiments, Patterns or Assets. Filter by symbol, date or identifier. Select individual rows or the first 200 available matches. Changing the filter or section clears the selection. Check the identifiers in the confirmation dialog. Escape cancels before submission. Use **Remove** in Assets instead when you need reversible archiving.
+
+Permanent deletion removes the jobs, reports, backtest summaries and job-specific fee references. It preserves saved profiles. Cancel active jobs first. Registered study attempts stay protected to preserve search budgets. Remove dependent studies before their parents and remove all jobs using a history, including external contexts and additional targets, before deleting it. Historical versions are independent.
+
+Agents can read `GET /api/v1/storage/{kind}` for `runs`, `experiments`, `patterns` or `datasets`. After operator authorization send `POST /api/v1/storage/{kind}/delete` with `{"confirm":"delete","revisions":{"<id>":"<revision>"}}` from that inventory. A stale or protected selection rejects the entire batch with HTTP 409. Refresh before deciding again.
+
+The database commit precedes local snapshot cleanup. A nonzero `pending_files` count or an interrupted cleanup can leave orphaned files. Check the selected IDs against the current catalog before any manual cleanup. SQLite can reuse freed pages without shrinking the file. Source downloads outside the managed snapshot directory, backups and paper operations are unaffected.
+
+## Audit active development histories
+
+Run this read-only audit from the repository root with the local workspace running. Keep the output private.
+
+```sh
+mkdir -p var/research
+docker compose --env-file .env.example -f infra/compose/compose.research.yaml exec -T research-worker /opt/venv/bin/python -m app.modules.history_audit > var/research/history-audit.jsonl
+```
+
+Use the same Compose project and environment as the running worker. Check the exit status before using the output. The command loads each active history through the scanner input reader, verifies stored checksums and manifest bounds and reports resets, longest segment and missing calendar evidence. It checks each version independently using the [default robust design](pattern-lab.md#sample-feasibility). Each JSON line contains all supported clocks and horizons. A positive capacity bound permits further screening. Actual matches, calendar provenance, costs and dependence still require evaluation. Overlapping versions must not be added together.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocale } from './locale';
+import { exactDecimal, useLocale } from './locale';
 import type { Equity } from './research-contract';
 
 export function* visibleIndices(values: Float64Array, width: number) {
@@ -33,7 +33,7 @@ export function EquityChart({
   currency: string;
   initial: number;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [cursor, setCursor] = useState({ initial, index: initial });
   if (cursor.initial !== initial) setCursor({ initial, index: initial });
   const index = cursor.index;
@@ -41,6 +41,12 @@ export function EquityChart({
     if (next !== index) setCursor({ initial, index: next });
   }
   const point = points[index];
+  const equity = point
+    ? exactDecimal(point.net_equity, language) + ' ' + currency
+    : '';
+  const time = point?.closed_at
+    .replace('T', ' ')
+    .replace(/(Z|\+00:00)$/, ' UTC');
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const area = canvas.current;
@@ -108,11 +114,7 @@ export function EquityChart({
     point && (
       <>
         <output className="readout">
-          {point.closed_at} ·{' '}
-          <strong>
-            {point.net_equity} {currency}
-          </strong>{' '}
-          {t('· Bar')} {index + 1}
+          {time} · <strong>{equity}</strong> {t('· Bar')} {index + 1}
         </output>
         <div className="curve">
           <canvas
@@ -131,9 +133,7 @@ export function EquityChart({
               min={0}
               max={points.length - 1}
               aria-label={t('Inspect equity by bar')}
-              aria-valuetext={
-                point.closed_at + ' · ' + point.net_equity + ' ' + currency
-              }
+              aria-valuetext={time + ' · ' + equity}
               value={index}
               onChange={(event) => setIndex(Number(event.target.value))}
               onPointerMove={(event) => {

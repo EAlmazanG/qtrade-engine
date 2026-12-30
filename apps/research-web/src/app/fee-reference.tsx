@@ -5,7 +5,6 @@ import {
   type ConnectionStatus,
 } from './connections/providers';
 import { useLocale } from './locale';
-import type { Dataset } from './research-contract';
 
 function DataPlans() {
   const { t } = useLocale();
@@ -51,24 +50,15 @@ function DataPlans() {
   );
 }
 
-export function FeeReference({
-  dataset,
-  apply,
-}: {
-  dataset: Dataset | undefined;
-  apply: (commissionBps: string) => void;
-}) {
+export function FeeReference() {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
-  const kraken =
-    dataset?.source_format === 'kraken-ohlcvt' ||
-    dataset?.source_format === 'kraken-ohlc-rest';
   return (
     <details
       className="fee-reference"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>{t('Fee schedule')}</summary>
+      <summary>{t('Trading fees and data plans')}</summary>
       {open && (
         <>
           <div>
@@ -81,11 +71,16 @@ export function FeeReference({
             </a>
             <small>{t('Public data')}</small>
             <span>{t('Entry tier · Maker 0.40% / Taker 0.80%')}</span>
-            {kraken && (
-              <button type="button" onClick={() => apply('80')}>
-                {t('Apply')} 80 {t('bps taker commission')}
-              </button>
-            )}
+          </div>
+          <div>
+            <a
+              href="https://www.interactivebrokers.com/en/pricing/commissions-stocks.php"
+              target="_blank"
+              rel="noreferrer"
+            >
+              IBKR Pro ↗
+            </a>
+            <small>{t('US stocks and ETFs')}</small>
           </div>
           <DataPlans />
           <small>

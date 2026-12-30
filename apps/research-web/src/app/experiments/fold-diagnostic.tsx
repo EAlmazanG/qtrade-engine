@@ -8,9 +8,6 @@ import { useEffect, useRef, useState } from 'react';
 import { request } from '../research-contract';
 import { type FoldDiagnostic, readFoldDiagnostic } from './contract';
 
-const points = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
-const display = (value: string) => points.format(Number(value) * 100) + ' pp';
-
 export function FoldUncertainty({
   experimentId,
   scenarios,
@@ -20,7 +17,10 @@ export function FoldUncertainty({
   scenarios: string[];
   scenarioLabel: (name: string) => string;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const points = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
+  const display = (value: string) => points.format(Number(value) * 100) + ' pp';
+
   const [scenario, setScenario] = useState('base');
   const [searches, setSearches] = useState('1');
   const valid =
@@ -183,7 +183,12 @@ export function FoldUncertainty({
         <p>{t('Identical excess returns prevent a variability check.')}</p>
       )}
       {!!diagnostic?.intervals.length && (
-        <div className="table-scroll">
+        <div
+          className="table-scroll"
+          role="region"
+          tabIndex={0}
+          aria-label={t('Sensitivity checks')}
+        >
           <table>
             <thead>
               <tr>

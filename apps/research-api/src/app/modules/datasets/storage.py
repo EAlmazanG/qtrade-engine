@@ -1,19 +1,30 @@
 import csv
 import gzip
+import json
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile, ZipFile
 
 import duckdb
 from qtrade_adapters.kraken import INSTRUMENTS, Dataset, load_hourly
 from qtrade_engine.backtest import Candle
-from qtrade_research.backtest import EQUITY_DAILY_FORMAT, EQUITY_FORMAT, EQUITY_SERIES_FORMAT
+from qtrade_research.backtest import (
+    EQUITY_DAILY_FORMAT,
+    EQUITY_FORMAT,
+    EQUITY_SERIES_FORMAT,
+    EquitySourceFormat,
+    load_equity_history,
+)
+from qtrade_research.bounded_zip import read_zip_member
 from qtrade_research.equity_snapshot import MAX_BUNDLE_BYTES
+from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -197,15 +208,66 @@ def publish_equity_bundle(database: Session, dataset_id: str, raw: bytes) -> Non
 
 
 def read_equity_bundle(database: Session, source: DatasetRecord) -> bytes:
-    target = _snapshot_folder(database, source.id) / "session.zip"
+    return _verified_bundle(_snapshot_folder(database, source.id) / "session.zip", source.sha256)
+
+
+def _verified_bundle(target: Path, expected: str) -> bytes:
     try:
         with target.open("rb") as stream:
             raw = stream.read(MAX_BUNDLE_BYTES + 1)
     except OSError as error:
         raise ValueError("Archived equity session is unreadable") from error
-    if len(raw) > MAX_BUNDLE_BYTES or sha256(raw).hexdigest() != source.sha256:
+    if len(raw) > MAX_BUNDLE_BYTES or sha256(raw).hexdigest() != expected:
         raise ValueError("Archived equity session does not match its identity")
     return raw
+
+
+def _snapshot_path(database: Session, snapshot: SnapshotRecord) -> Path:
+    if (
+        snapshot.schema_version != SCHEMA_VERSION
+        or snapshot.interval_minutes != INTERVAL_MINUTES
+        or snapshot.availability_policy != AVAILABILITY_POLICY
+    ):
+        raise ValueError("Unsupported market snapshot")
+    return (
+        _snapshot_folder(database, snapshot.dataset_id)
+        / f"v{snapshot.schema_version}/candles.parquet"
+    )
+
+
+@lru_cache(maxsize=256)
+def _equity_reference(
+    path: Path, expected: str, instrument: str, fmt: EquitySourceFormat
+) -> Decimal:
+    history = load_equity_history(_verified_bundle(path, expected), instrument, fmt)
+    return history[0].candles[0].closing
+
+
+@lru_cache(maxsize=256)
+def _hourly_reference(path: Path, expected: str) -> Decimal:
+    try:
+        if _checksum(path) != expected:
+            raise ValueError("Market snapshot checksum mismatch")
+        with open_market_reader() as query:
+            row = query.execute(
+                "SELECT close FROM read_parquet(?) ORDER BY opened_at LIMIT 1", [str(path)]
+            ).fetchone()
+    except (OSError, duckdb.Error) as error:
+        raise ValueError("Market snapshot is unreadable") from error
+    if row is None:
+        raise ValueError("Empty market snapshot")
+    return Decimal(row[0])
+
+
+def first_close(database: Session, source: DatasetRecord) -> Decimal:
+    fmt = source.replay_format
+    if fmt == EQUITY_FORMAT or fmt == EQUITY_SERIES_FORMAT or fmt == EQUITY_DAILY_FORMAT:
+        path = _snapshot_folder(database, source.id) / "session.zip"
+        return _equity_reference(path, source.sha256, source.instrument, fmt)
+    snapshot = database.get(SnapshotRecord, source.id)
+    if snapshot is None:
+        return read_dataset(database, source).candles[0].closing
+    return _hourly_reference(_snapshot_path(database, snapshot), snapshot.parquet_sha256)
 
 
 def read_dataset(
@@ -224,13 +286,7 @@ def read_dataset(
             raise ValueError("Legacy market source does not match its identity")
         return load_hourly(raw, source.instrument, source.replay_format)
 
-    if (
-        snapshot.schema_version != SCHEMA_VERSION
-        or snapshot.interval_minutes != INTERVAL_MINUTES
-        or snapshot.availability_policy != AVAILABILITY_POLICY
-    ):
-        raise ValueError("Unsupported market snapshot")
-    path = _snapshot_folder(database, source.id) / f"v{snapshot.schema_version}/candles.parquet"
+    path = _snapshot_path(database, snapshot)
     try:
         if _checksum(path) != snapshot.parquet_sha256:
             raise ValueError("Market snapshot checksum mismatch")
@@ -255,3 +311,99 @@ def read_hourly_source(database: Session, source: DatasetRecord) -> bytes:
     if sha256(raw).hexdigest() != source.sha256:
         raise ValueError("Invalid source checksum")
     return raw
+
+
+@lru_cache(maxsize=2048)
+def _archive_kind(path: Path, symbol: str) -> str:
+    with ZipFile(path) as archive:
+        metadata = json.loads(read_zip_member(archive, "metadata.json", 4096))
+    if metadata.get("symbol") != symbol or metadata.get("format") not in (
+        "pattern-daily",
+        "pattern-minute",
+    ):
+        return "unknown"
+    return {"INDEX": "index", "ETF": "etf", "EQUITY": "stock"}.get(
+        str(metadata.get("kind")), "unknown"
+    )
+
+
+def daily_asset_types(database: Session, symbols: set[str]) -> dict[str, str]:
+    if not symbols:
+        return {}
+    rows = database.execute(
+        select(DatasetRecord.id, DatasetRecord.instrument)
+        .where(
+            DatasetRecord.source_format.in_(("pattern-daily", "pattern-minute")),
+            DatasetRecord.instrument.in_(symbols),
+        )
+        .order_by(DatasetRecord.last_closed_at, DatasetRecord.id)
+    )
+    kinds: dict[str, str] = {}
+    for key, symbol in rows:
+        try:
+            kind = _archive_kind(_snapshot_folder(database, key) / "session.zip", symbol)
+        except (OSError, BadZipFile, ValueError, KeyError):
+            continue
+        if kind != "unknown":
+            kinds[symbol] = kind
+    return kinds
+
+
+type Prices = tuple[Decimal, Decimal, Decimal, Decimal]
+
+
+def hourly_prices(
+    database: Session, source: DatasetRecord, start: int, stop: int
+) -> Iterator[Prices]:
+    snapshot = database.get(SnapshotRecord, source.id)
+    if snapshot is None:
+        candles = read_dataset(database, source).candles
+        if len(candles) != source.candle_count:
+            raise ValueError("Bar count changed")
+        for bar in candles[start:stop]:
+            yield bar.opening, bar.high, bar.low, bar.closing
+        return
+
+    path = _snapshot_path(database, snapshot)
+    first = datetime.fromisoformat(source.first_opened_at).astimezone(UTC).replace(tzinfo=None)
+    last = datetime.fromisoformat(source.last_closed_at).astimezone(UTC).replace(tzinfo=None)
+    try:
+        if _checksum(path) != snapshot.parquet_sha256:
+            raise ValueError("Market snapshot checksum mismatch")
+        with open_market_reader() as query:
+            bounds = query.execute(
+                "SELECT count(*), min(opened_at), max(closed_at) FROM read_parquet(?)",
+                [str(path)],
+            ).fetchone()
+            if bounds != (source.candle_count, first, last):
+                raise ValueError("Market snapshot does not match its manifest")
+            cursor = query.execute(
+                """
+                SELECT open, high, low, close FROM read_parquet(?)
+                WHERE opened_at >= ? AND opened_at < ? ORDER BY opened_at
+                """,
+                [str(path), first + timedelta(hours=start), first + timedelta(hours=stop)],
+            )
+            count = 0
+            while rows := cursor.fetchmany(8192):
+                count += len(rows)
+                for opening, high, low, closing in rows:
+                    yield Decimal(opening), Decimal(high), Decimal(low), Decimal(closing)
+            if count != stop - start:
+                raise ValueError("Incomplete market window")
+    except (OSError, duckdb.Error) as error:
+        raise ValueError("Market snapshot is unreadable") from error
+
+
+def discard_files(db: Session, key: str) -> None:
+    folder = _snapshot_folder(db, key)
+    if folder.is_symlink() or folder.parent.is_symlink():
+        raise OSError("Untrusted market folder")
+    for path in (folder / "session.zip", folder / "source.gz"):
+        path.unlink(missing_ok=True)
+    for version in folder.glob("v[0-9]*"):
+        if version.name[1:].isdigit() and not version.is_symlink():
+            (version / "candles.parquet").unlink(missing_ok=True)
+            version.rmdir()
+    if folder.exists():
+        folder.rmdir()

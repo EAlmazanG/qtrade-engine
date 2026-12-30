@@ -13,3 +13,8 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 def get_session() -> Iterator[Session]:
     with SessionLocal() as session:
         yield session
+
+
+def lock_catalog(db: Session) -> None:
+    # Reserve the SQLite writer before checking dependencies or publishing immutable files.
+    db.connection().exec_driver_sql("UPDATE research_datasets SET id=id WHERE 0")

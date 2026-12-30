@@ -67,6 +67,10 @@ const Locale = createContext({
   t: (value: string) => value,
   change,
 });
+export function exactDecimal(value: string, language: Language) {
+  return language === 'es' ? value.replace('.', ',') : value;
+}
+
 export function useLocale() {
   return useContext(Locale);
 }
@@ -97,5 +101,9 @@ export function PageTitle({ name }: { name: string }) {
   useEffect(() => {
     document.title = t(name) + ' | qtrade-engine';
   }, [name, t]);
-  return <h1>{t(name)}</h1>;
+  return (
+    <h1 id="workspace-title" tabIndex={-1}>
+      {t(name)}
+    </h1>
+  );
 }

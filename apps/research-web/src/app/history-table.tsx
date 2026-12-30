@@ -1,3 +1,4 @@
+import { marketName } from './market-name';
 import Link from 'next/link';
 import { memo } from 'react';
 import { Guide } from './visual';
@@ -5,6 +6,10 @@ import { useLocale } from './locale';
 import type { Dataset } from './research-contract';
 
 export const formatLabels: Record<string, string> = {
+  'pattern-minute': '1m',
+  'pattern-spot-daily': '1d',
+  'pattern-daily': '1d',
+  'pattern-hourly': '1h',
   'kraken-ohlcvt': 'Kraken hourly',
   'kraken-ohlc-rest': 'Kraken hourly REST',
   'us-equity-session': 'US equity minute',
@@ -28,7 +33,7 @@ export const HistoryTable = memo(function HistoryTable({
   select: (id: string) => void;
   edit: (row: Dataset) => void;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   let start = Infinity,
     end = -Infinity,
     mostBars = 1;
@@ -49,7 +54,8 @@ export const HistoryTable = memo(function HistoryTable({
           <div className="series-limits">
             <span>{new Date(start).toISOString().slice(0, 10)}</span>
             <span>
-              {catalog.length} {t('versions')}
+              {catalog.length}{' '}
+              {t(catalog.length === 1 ? 'version' : 'versions')}
             </span>
             <span>{new Date(end).toISOString().slice(0, 10)}</span>
           </div>
@@ -74,27 +80,37 @@ export const HistoryTable = memo(function HistoryTable({
                 className={item.id === datasetId ? 'selected-row' : ''}
               >
                 <td>
-                  <button type="button" onClick={() => select(item.id)}>
+                  <button
+                    type="button"
+                    aria-pressed={item.id === datasetId}
+                    aria-label={item.instrument + ' · ' + item.id.slice(0, 8)}
+                    onClick={() => select(item.id)}
+                  >
                     {item.instrument}
                   </button>
-                  <button
-                    className="edit-history"
-                    disabled={busy}
-                    aria-haspopup="dialog"
-                    aria-label={
-                      t('Edit history') +
-                      ' ' +
-                      item.instrument +
-                      ' ' +
-                      item.id.slice(0, 8)
-                    }
-                    onClick={() => {
-                      select(item.id);
-                      edit(item);
-                    }}
-                  >
-                    {t('Edit')}
-                  </button>
+                  {!item.research_only && (
+                    <button
+                      className="edit-history"
+                      disabled={busy}
+                      aria-haspopup="dialog"
+                      aria-label={
+                        t('Edit history') +
+                        ' ' +
+                        item.instrument +
+                        ' ' +
+                        item.id.slice(0, 8)
+                      }
+                      onClick={() => {
+                        select(item.id);
+                        edit(item);
+                      }}
+                    >
+                      {t('Edit')}
+                    </button>
+                  )}
+                  <small className="asset-name">
+                    {marketName(item.instrument)}
+                  </small>
                 </td>
                 <td>
                   {t(
@@ -104,8 +120,8 @@ export const HistoryTable = memo(function HistoryTable({
                   )}
                 </td>
                 <td>
-                  {item.first_opened_at.slice(0, 10)} –{' '}
-                  {item.last_closed_at.slice(0, 10)}
+                  <time>{item.first_opened_at.slice(0, 10)}</time> –{' '}
+                  <time>{item.last_closed_at.slice(0, 10)}</time>
                   {span > 0 && (
                     <span
                       className="track"
@@ -130,7 +146,7 @@ export const HistoryTable = memo(function HistoryTable({
                   )}
                 </td>
                 <td>
-                  {item.candle_count.toLocaleString()}
+                  {item.candle_count.toLocaleString(language)}
                   <span className="track count">
                     <i
                       style={{
@@ -141,7 +157,16 @@ export const HistoryTable = memo(function HistoryTable({
                 </td>
                 <td>{item.id.slice(0, 8)}</td>
                 <td>
-                  <Link href={'/?dataset=' + item.id}>{t('Backtest →')}</Link>
+                  {item.research_only ? (
+                    <Link
+                      prefetch={false}
+                      href={'/patterns?dataset=' + item.id}
+                    >
+                      {t('Patterns')} →
+                    </Link>
+                  ) : (
+                    <Link href={'/?dataset=' + item.id}>{t('Backtest →')}</Link>
+                  )}
                 </td>
               </tr>
             ))}

@@ -1,5 +1,6 @@
 import argparse
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import pairwise
@@ -21,6 +22,25 @@ def _hour(value: datetime) -> datetime:
     return utc
 
 
+def history_interval(
+    start: datetime, end: datetime, minimum_bars: int
+) -> tuple[datetime, datetime]:
+    start, end = _hour(start), _hour(end)
+    if start >= end or minimum_bars < 1:
+        raise ValueError("Require a positive interval and minimum bar count")
+    return start, end
+
+
+def continuous_runs(times: list[datetime]) -> Iterator[list[datetime]]:
+    first = 0
+    for index, (left, right) in enumerate(pairwise(times), 1):
+        if right - left != HOUR:
+            yield times[first:index]
+            first = index
+    if times:
+        yield times[first:]
+
+
 def partition_history(
     sources: dict[str, bytes],
     start: datetime,
@@ -28,9 +48,7 @@ def partition_history(
     minimum_bars: int,
     archive: ZipFile,
 ) -> dict[str, object]:
-    start, end = _hour(start), _hour(end)
-    if start >= end or minimum_bars < 1:
-        raise ValueError("Require a positive interval and minimum bar count")
+    start, end = history_interval(start, end, minimum_bars)
     if not sources or not sources.keys() <= INSTRUMENTS.keys():
         raise ValueError("Select one or more supported Kraken instruments")
     expected = (end - start) // HOUR
@@ -39,17 +57,8 @@ def partition_history(
         for instrument, raw in sorted(sources.items())
     }
     common = sorted(set.intersection(*(set(series) for series in rows.values())))
-    boundaries = [0]
-    boundaries.extend(
-        index for index, (left, right) in enumerate(pairwise(common), 1) if right - left != HOUR
-    )
-    boundaries.append(len(common))
-
     segments: list[dict[str, object]] = []
-    for first, last in pairwise(boundaries):
-        if first == last:
-            continue
-        timestamps = common[first:last]
+    for timestamps in continuous_runs(common):
         opened_at, closed_at = timestamps[0], timestamps[-1] + HOUR
         files = []
         block = opened_at.strftime("%Y%m%dT%H%MZ")

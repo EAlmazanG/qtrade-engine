@@ -14,12 +14,28 @@ async function forward(request: NextRequest): Promise<Response> {
   if (!acceptsLocalRequest(request))
     return error(403, 'Use the local workspace origin');
   const allowed = write
-    ? edit ||
-      /^patterns(\/[a-f0-9]{64}\/cancel)?$/.test(resource) ||
-      /^(datasets(?:\/import-daily)?|runs|experiments|experiments\/[a-f0-9]{64}\/cancel)$/.test(
+    ? /^storage\/(runs|patterns|experiments|datasets)\/delete$/.test(
         resource,
-      )
-    : resource === 'patterns/catalog' ||
+      ) ||
+      edit ||
+      resource === 'fee-profiles/estimate' ||
+      resource === 'fee-profiles/entry' ||
+      resource === 'patterns/capacity' ||
+      resource === 'patterns/preregister' ||
+      /^fee-profiles(\/[a-f0-9]{64}\/delete)?$/.test(resource) ||
+      /^(patterns|runs|experiments)(\/[a-f0-9]{64}\/(cancel|retry))?$/.test(
+        resource,
+      ) ||
+      /^experiments\/[a-f0-9]{64}\/replay$/.test(resource) ||
+      /^datasets(?:\/import-daily)?$/.test(resource)
+    : /^storage\/(runs|patterns|experiments|datasets)$/.test(resource) ||
+      resource === 'fee-profiles' ||
+      /^fee-profiles\/origins\/(runs|patterns|experiments)\/[a-f0-9]{64}$/.test(
+        resource,
+      ) ||
+      resource === 'datasets/capabilities' ||
+      resource === 'patterns/catalog' ||
+      resource === 'patterns/plans' ||
       /^patterns(\/[a-f0-9]{64}(\/report)?)?$/.test(resource) ||
       /^(strategies|datasets(?:\/[a-f0-9]{64})?|runs(?:\/summaries)?|experiments|runs\/[a-f0-9]{64}(\/(report|summary|candles))?|experiments\/[a-f0-9]{64}(\/report(\/uncertainty)?)?)$/.test(
         resource,
