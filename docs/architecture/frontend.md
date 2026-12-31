@@ -1,10 +1,12 @@
 # Interfaces
 
-The loopback-only workspace groups Patterns, Backtesting, Experiments, Compare, Assets, Connections and Paper bots under one navigation. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
+The loopback-only workspace groups Patterns, Backtesting, Experiments, Compare, Assets, Connections, Storage and Paper bots under one navigation. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
 
 The local facilities use distinct service boundaries. The research worker has no network. The browser sends provider credentials to the local workspace proxy and the dedicated capture service keeps them in process memory. The proxy checks loopback host and request origin for mutations. On the operations side, operators and auditors supply a scoped access token or use the configured access gateway. The browser keeps an entered operations token in component memory until disconnect or navigation.
 
 ## Visual conventions
+
+Use the [UX guidelines](ux-guidelines.md) to plan and evaluate changes. The [research review](../product/ux-research.md) records the evidence, trade-offs and proposed agent skill evaluation.
 
 The first keyboard link moves focus to the page heading. Use one `PageTitle` inside `.research-header` and place `WorkspaceViews` below it when a page has multiple views. List history before creation and keep the current report last. Preserve the active view and keyboard focus when switching. Use the shared field, table, heading and primary action styles in `globals.css`. The paper panel inherits workspace colors and spacing through CSS variables. Keep its standalone defaults in `apps/ops-web/site.css` aligned with those variables.
 
