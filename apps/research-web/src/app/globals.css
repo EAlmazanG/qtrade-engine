@@ -3504,3 +3504,202 @@ body:has(.fill-dialog[open]) {
     min-height: 32px;
   }
 }
+
+.purchase-preview .reading-note {
+  margin: 6px 0 0;
+}
+.purchase-preview button {
+  padding: 2px 0;
+  min-height: 28px;
+  font-size: 13px;
+}
+#position-size {
+  scroll-margin-top: 96px;
+}
+.fee-picker .fee-basis {
+  display: block;
+  color: var(--muted);
+  margin: 4px 0;
+}
+.assumptions,
+.changed-values > div,
+.pair-action {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 20px;
+  align-items: center;
+  font-size: 14px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.assumptions small,
+.decision small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.changed-values {
+  margin: 16px 0;
+  padding: 14px 0 2px;
+  border-block: 1px solid var(--line);
+}
+.changed-values > div {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.changed-values > div > span:first-child {
+  color: var(--muted);
+}
+.pair-action {
+  grid-template-columns: 1fr auto;
+}
+.provenance,
+.run-reference {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  margin-top: 12px;
+}
+.provenance code,
+.run-reference code {
+  user-select: all;
+  white-space: normal;
+}
+.history-verdict {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.history-verdict button {
+  font-size: 13px;
+}
+.outcome {
+  display: block;
+  font-size: 18px;
+  margin-block: 12px;
+}
+.metric-switch {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: fit-content;
+  cursor: pointer;
+  margin: 12px 0;
+}
+.metric-switch input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}
+.key-metrics table {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.key-metrics .decision {
+  min-width: 0;
+  max-width: none;
+}
+.key-metrics.validation :is(th, td):nth-last-child(-n + 5):not([colspan]) {
+  display: none;
+}
+.key-metrics.training :is(th, td):nth-last-child(-n + 2) {
+  display: none;
+}
+.key-metrics :is(th, td) {
+  padding: 12px 8px;
+}
+.study-preview button.cost-required {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
+}
+@media (max-width: 720px) {
+  .changed-values > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .changed-values > div > span:first-child {
+    grid-column: 1/-1;
+  }
+  .assumptions {
+    gap: 12px;
+    font-size: 13px;
+  }
+  .key-metrics :is(th, td) {
+    font-size: 12px;
+    padding: 10px 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .key-metrics .metric-name {
+    flex-wrap: wrap;
+  }
+  .key-metrics.validation :is(th, td):nth-last-child(-n + 7):not([colspan]) {
+    display: none;
+  }
+  .key-metrics.training :is(th, td):nth-last-child(3) {
+    display: none;
+  }
+  .workspace-views {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .workspace-views > * {
+    overflow-wrap: normal;
+    white-space: normal;
+  }
+  .fill-ledger table {
+    white-space: normal;
+    table-layout: fixed;
+  }
+  .fill-ledger :is(td, th) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    padding-inline: 3px;
+  }
+  .fill-ledger :is(td, th):first-child {
+    width: 38px;
+  }
+  .fill-ledger :is(td, th):nth-child(2) {
+    width: 90px;
+  }
+}
+@media (max-width: 460px) {
+  .context-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+  }
+  .context-row label:last-of-type {
+    grid-column: 1/-1;
+  }
+  .fill-ledger :is(td, th):nth-child(4) {
+    display: none;
+  }
+  .pair-action {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+}
+.row-metrics {
+  margin-top: 5px;
+}
+.row-metrics summary {
+  font-size: 12px;
+}
+.study-history > button:has(+ .history-verdict) {
+  border-bottom: 0;
+  padding-bottom: 5px;
+}
+.history-verdict {
+  border-bottom: 1px solid var(--line);
+  min-height: 36px;
+  padding-bottom: 4px;
+}
+.study-history button[aria-pressed='true'] + .history-verdict {
+  background: var(--wash);
+}
+.history-verdict button {
+  padding: 3px 4px;
+  width: auto;
+  border: 0;
+}

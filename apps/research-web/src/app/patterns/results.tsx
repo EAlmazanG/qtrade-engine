@@ -13,10 +13,12 @@ import { useLabel } from './picker';
 
 export function Results({
   data,
+  datasetId,
   id,
   reuse,
 }: {
   data: Report;
+  datasetId: string;
   id: string;
   reuse: (v: string[]) => void;
 }) {
@@ -104,10 +106,13 @@ export function Results({
         </div>
       )}
       <p>
-        {c.first.slice(0, 10)} – {c.last.slice(0, 10)} · {c.bars} {t('bars')} ·{' '}
-        {t('Cost')} {costPercent(c.cost_bps, language)} % ·{' '}
+        {c.source && <strong>{baseUnit(c.source)} · </strong>}
+        <code title={datasetId}>{datasetId.slice(0, 8)}</code> ·{' '}
+        {c.first.slice(0, 10)} – {c.last.slice(0, 10)} ·{' '}
+        {c.bars.toLocaleString(language)} {t('bars')} · {t('Cost')}{' '}
+        {costPercent(c.cost_bps, language)} % ·{' '}
         {t(c.research_plan ? 'Attempt limit' : 'Total attempts')} {c.studies} ·{' '}
-        {data.family_size} {t('comparisons')}
+        {data.family_size.toLocaleString(language)} {t('comparisons')}
       </p>
       {c.clock && names.some((x) => x.includes('@')) && (
         <p>
@@ -166,6 +171,15 @@ export function Results({
         <p role="status">
           {t(
             'Too few matched observations to test any pattern. Try a longer history.',
+          )}
+        </p>
+      )}
+      {groupsShown.length > 0 && (
+        <p className="lab-key">
+          <span className="positive">● {t('positive')}</span>{' '}
+          <span className="negative">● {t('negative')}</span>{' '}
+          {t(
+            'Neutral cells lack adjusted evidence. A dash means no matched pairs.',
           )}
         </p>
       )}
@@ -251,6 +265,7 @@ export function Results({
               <small>
                 {t('Horizon')} · {row.horizon}{' '}
                 {t(row.horizon === 1 ? 'bar' : 'bars')}
+                {c.source && ' · ' + baseUnit(c.source)}
               </small>
               <h3>
                 {combo ? t('Comparison group') + ' · ' : ''}
@@ -258,7 +273,11 @@ export function Results({
               </h3>
               <strong className={'verdict ' + row.status}>
                 {t(row.status)}
-              </strong>
+              </strong>{' '}
+              <span>
+                {' '}
+                · {row.pairs} {t('matched pairs')}
+              </span>
               <p className="study-outcome">
                 {t(
                   qualified
@@ -276,7 +295,7 @@ export function Results({
                 {[
                   ['Excess (bps)', signed(row.excess_bps)],
                   ['Net (bps)', signed(row.mean_net_bps)],
-                  ['Control', signed(row.control_bps)],
+                  ['Control (bps)', signed(row.control_bps)],
                   [
                     'Net hit rate',
                     row.hit_rate === null ? '—' : fmt(row.hit_rate * 100) + '%',
@@ -287,11 +306,11 @@ export function Results({
                   ...(combo
                     ? [['Eligible controls', row.eligible_controls]]
                     : []),
-                  ['Pairs', row.pairs],
+
                   ['positive blocks', row.positive_blocks + '/' + row.blocks],
-                  ['Median', fmt(row.median_net_bps)],
+                  ['Median (bps)', fmt(row.median_net_bps)],
                   [
-                    'Favorable / adverse',
+                    'Favorable / adverse (bps)',
                     fmt(row.favorable_bps) + ' / ' + fmt(row.adverse_bps),
                   ],
                 ].map(([key, value]) => (
@@ -327,13 +346,6 @@ export function Results({
           )}
         </div>
       )}
-      <p className="lab-key">
-        <span className="positive">● {t('positive')}</span>{' '}
-        <span className="negative">● {t('negative')}</span>{' '}
-        {t(
-          'Neutral cells lack adjusted evidence. A dash means no matched pairs.',
-        )}
-      </p>
     </section>
   );
 }

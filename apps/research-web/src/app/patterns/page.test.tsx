@@ -78,9 +78,13 @@ test('opens a completed study, filters rows and inspects matched observations', 
     }));
   global.fetch = fetchMock;
   render(<Patterns />);
-  fireEvent.change(await screen.findByLabelText('Total cost per trade (%)'), {
-    target: { value: '0,08' },
-  });
+  const cost = await screen.findByLabelText('Total cost per trade (%)');
+  expect(screen.getByText('Analyze patterns')).toBeDisabled();
+  fireEvent.click(screen.getByText('Enter total cost'));
+  expect(cost).toHaveFocus();
+  fireEvent.change(cost, { target: { value: '0' } });
+  expect(screen.getByText('Analyze patterns')).toBeEnabled();
+  fireEvent.change(cost, { target: { value: '0,08' } });
   fireEvent.click(screen.getByText(/Included patterns/));
   const search = screen.getByLabelText('Find in list');
   fireEvent.change(search, { target: { value: 'BÁR pin' } });
@@ -94,6 +98,7 @@ test('opens a completed study, filters rows and inspects matched observations', 
   ).toBe(true);
   fireEvent.click(screen.getByText('Scan all patterns'));
   fireEvent.click(screen.getByRole('button', { name: /Study history/ }));
+  expect(window.location.search).toContain('view=history');
   expect(screen.queryByRole('button', { name: 'Analyze patterns' })).toBeNull();
   expect(
     screen.getByRole('button', { name: 'Study history', current: 'page' }),
@@ -150,6 +155,7 @@ test('requires every control and positive net return before showing a candidate'
   const reuse = jest.fn();
   render(
     <Results
+      datasetId={id}
       data={{
         ...data,
         config: { ...data.config, combination: ['doji', 'high_volume'] },
@@ -834,7 +840,12 @@ test('keeps positive equity screens exploratory without a calendar digest', asyn
   const results = [{ ...row, status: 'positive' }];
   const config = { ...data.config, source: 'pattern-daily' };
   const view = render(
-    <Results data={{ ...data, config, results }} id={id} reuse={() => {}} />,
+    <Results
+      datasetId={id}
+      data={{ ...data, config, results }}
+      id={id}
+      reuse={() => {}}
+    />,
   );
   expect(
     screen.getByText('Unverified calendar. Exploratory results only.'),
@@ -842,6 +853,7 @@ test('keeps positive equity screens exploratory without a calendar digest', asyn
   expect(screen.getByText('Candidates · 0')).toBeVisible();
   view.rerender(
     <Results
+      datasetId={id}
       data={{ ...data, config: { ...config, calendar_sha256: id }, results }}
       id={id}
       reuse={() => {}}

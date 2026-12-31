@@ -57,6 +57,14 @@ export function FeePicker({
       live = false;
     };
   }, [market, revision]);
+  const [role, setRole] = useState('');
+  const published = all.filter((p) => p.source);
+  const liquidity = (p: Profile) => p.name.split(' · ')[1];
+  const roles = [
+    ...new Set(
+      published.map(liquidity).filter((r) => r === 'Maker' || r === 'Taker'),
+    ),
+  ];
   const rows = all.filter((p) => !p.source);
   const key = (p: Profile) => (p.source ? 'public:' : 'local:') + p.name;
   const selected = all.find((p) => key(p) === chosen);
@@ -140,6 +148,20 @@ export function FeePicker({
           />
         ))}
       <div className="fee-choices">
+        {roles.length > 1 && (
+          <label>
+            {t('Filter by liquidity role')}
+            <select
+              value={role}
+              onChange={(event) => setRole(event.target.value)}
+            >
+              <option value="">{t('All roles')}</option>
+              {roles.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           {t('Fee profile')}
           <select
@@ -164,7 +186,11 @@ export function FeePicker({
                   : 'Spot · 30-day USD volume',
               )}
             >
-              {options(all.filter((p) => p.source))}
+              {options(
+                published.filter(
+                  (p) => !role || liquidity(p) === role || p === active,
+                ),
+              )}
             </optgroup>
           </select>
         </label>
@@ -182,6 +208,12 @@ export function FeePicker({
           </button>
         )}
       </div>
+      {!estimate && 'spread_bps' in costs && 'slippage_bps' in costs && (
+        <small className="fee-basis">
+          {t('Spread')} {String(costs.spread_bps)} {t('bps')} ·{' '}
+          {t('Slippage per side')} {String(costs.slippage_bps)} {t('bps')}
+        </small>
+      )}
       {active?.source && (
         <small>
           {t(

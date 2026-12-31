@@ -224,7 +224,9 @@ test('loads a moving average configuration and displays the proposed periods', a
       { fast_period: 2, slow_period: 4 },
       { fast_period: 3, slow_period: 6 },
     ],
-    parameters: { costs: { commission_bps: '80', spread_bps: '10' } },
+    parameters: {
+      costs: { commission_bps: '80', spread_bps: '100', slippage_bps: '50' },
+    },
   });
   fireEvent.click(screen.getByText('Cancel'));
   fireEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
@@ -236,7 +238,8 @@ test('loads a moving average configuration and displays the proposed periods', a
   const sent = JSON.parse(post![1].body);
   expect(sent.fee_profile).toMatchObject({
     id: 'd'.repeat(64),
-    spread_bps: '10',
+    spread_bps: '100',
+    slippage_bps: '50',
   });
   expect(sent.configuration.parameters.costs).toBeUndefined();
 });
@@ -477,4 +480,52 @@ test('loads further experiment pages and retries the failed cursor without losin
   expect(screen.getByText(experimentId.slice(0, 12))).toBeVisible();
   expect(screen.getAllByText(/BTC\/EUR/)).toHaveLength(2);
   expect(screen.queryByText('Load more')).toBeNull();
+});
+
+test('distinguishes replay counts from validation and checks a single report on demand', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => {
+      if (url.endsWith('/datasets')) return catalog;
+      if (url.endsWith('/experiments'))
+        return {
+          items: [
+            {
+              ...job,
+              dataset_id: datasetId,
+              completed_replays: 12,
+              planned_replays: 36,
+            },
+          ],
+          next_cursor: null,
+        };
+      return {
+        schema_version: 1,
+        experiment_id: experimentId,
+        compounded_net_return: null,
+        compounded_benchmark_return: null,
+        proposed_threshold: null,
+        folds: [
+          {
+            validation_opened_at: '2025-01-02',
+            validation_closed_at: '2025-01-03',
+            window: { validation: { start: 10, stop: 20 } },
+            selected: null,
+            validation: [],
+            trials: [],
+          },
+        ],
+      };
+    },
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  fireEvent.click(screen.getByText('Experiment history'));
+  expect(window.location.search).toBe('?view=history');
+  expect(await screen.findByText(/24 skipped/)).toBeVisible();
+  const reads = () =>
+    mockFetch.mock.calls.filter(([url]) => url.endsWith('/report'));
+  expect(reads()).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: /Check validation/ }));
+  expect(await screen.findByText('No validation')).toBeVisible();
+  expect(reads()).toHaveLength(1);
 });

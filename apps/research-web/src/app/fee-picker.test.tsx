@@ -253,3 +253,28 @@ test('reads historical fee choices only on demand and retries independently', as
     '/api/research/fee-profiles/origins/patterns/' + fixed.id,
   );
 });
+
+test('filters spot tiers by liquidity without silently replacing the applied rate', async () => {
+  const profiles = ['Maker', 'Taker'].map((role, i) => ({
+    ...spot,
+    id: (i ? 'd' : 'e').repeat(64),
+    name: 'Kraken Pro · ' + role + ' · $0+',
+    costs: { ...spot.costs, commission_bps: i ? '80' : '40' },
+  }));
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue({ ok: true, json: async () => profiles });
+  render(<Draft />);
+  const role = await screen.findByLabelText('Filter by liquidity role');
+  fireEvent.change(role, { target: { value: 'Maker' } });
+  expect(screen.queryByText(profiles[1].name)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Fee profile'), {
+    target: { value: 'public:' + profiles[0].name },
+  });
+  fireEvent.change(role, { target: { value: 'Taker' } });
+  expect(screen.getByLabelText('Fee profile')).toHaveValue(
+    'public:' + profiles[0].name,
+  );
+  expect(screen.getByText(profiles[1].name)).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('"commission_bps":"40"');
+});

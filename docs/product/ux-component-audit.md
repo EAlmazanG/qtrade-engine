@@ -59,3 +59,16 @@ Follow-ups covered a second experiment, a two-timeframe signal, switching langua
 Keep the separate saved and new views, short version selector with persistent dates, chart range controls, explicit combination summary, inline connection retry and protected-record checks. Filtering assets to ETH updated both the visible series and the synchronization target. Repeating Doji at 1h and 4h preserved the two separate conditions. The unavailable provider state and paper login did not justify a redesign from this sample. Connected sessions and delayed command acknowledgements require a separate controlled check.
 
 **Suggested sequence.** First resolve the cost assumption and outcome wording with regression fixtures. Next improve report hierarchy and side-by-side comparisons. Then address compact layouts, navigation and storage. Repeat this matrix with the same data after changes. Ask a first-time reviewer to identify the active assumptions, whether validation occurred and why the selected result passed or failed. Record incorrect answers separately from task completion time.
+
+## Implementation follow-up
+
+| Findings | Changes |
+| --- | --- |
+| H1, H2, M6 | Matched new experiment cost defaults to the existing backtest schema. Displayed effective friction and sizing units. Added filtering by liquidity role, moved the purchase estimate to submission and linked back to sizing. |
+| H3, M3 | Separated replay counts, skipped simulations and the report verdict. The history checks a single report on request. Training and validation keep the reason in view with expandable metrics and full tables. |
+| H4, M4, M5, M9 | Added interval and dataset identity, grouped condition fields at narrow widths, linked the missing-cost prompt to the required input, and placed the evidence key, matched count and units closer to results. |
+| H5, M1 | Added a second comparison action after the list, placed differing assumptions and periods above outcome charts and moved technical data into an expandable section. |
+| M2, M7 | Restored the audited history and asset views on navigation. Shortened the report tab, retained the full ID in details and prioritized execution time, side and price in compact rows. |
+| M8 | Added localized historical coverage, protected and removable counts, record type in confirmation and on-demand strategy details for completed backtests. |
+
+The initial synthetic BTC/EUR case now produces the same purchase estimate in both editors. At 320 CSS pixels the top-to-top distances from estimate to launch were 123 pixels in both, down from 880 and 1,532. Raising initial cash to EUR 25,000 cleared both warnings. This checks presentation and configuration consistency only. The estimates are specific to the fixture.

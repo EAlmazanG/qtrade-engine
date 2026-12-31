@@ -7,12 +7,13 @@ import {
   trainingDecision,
   validationReason,
   conclusion,
+  verdict,
 } from './decisions';
 import { useLocale } from '../locale';
 import { Metric, ExperimentGlossary } from '../metric';
 import { useState } from 'react';
 import { Bar, Pager } from '../visual';
-import type { ExperimentReport } from './contract';
+import type { ExperimentReport, Trial } from './contract';
 import { WindowExits } from './window-exits';
 import { FoldUncertainty } from './fold-diagnostic';
 
@@ -55,9 +56,58 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
   });
   const percent = (value?: string | null) =>
     value == null ? '—' : percentage.format(Number(value));
+  function extraMetrics(metrics: Trial['metrics'], benchmark?: Trial) {
+    if (allMetrics || !metrics) return null;
+    return (
+      <details className="row-metrics">
+        <summary>{t('Row metrics')}</summary>
+        <small>
+          {t('Net return')} · {percent(metrics.net_return)}
+        </small>
+        {benchmark && (
+          <small>
+            {t('Buy and hold')} ·{' '}
+            {benchmark.status === 'completed' && benchmark.metrics
+              ? percent(benchmark.metrics.net_return)
+              : t(benchmark.status)}
+          </small>
+        )}
+        <small>
+          {t('Fills')} · {metrics.fills}
+        </small>
+        <small>
+          {t('Drawdown')} · {percent(metrics.max_drawdown)}
+        </small>
+        {benchmark && (
+          <>
+            <small>
+              {t('Exposure')} · {percent(metrics.exposure)}
+            </small>
+            <small>
+              {t('Turnover')} · {percent(metrics.turnover)}
+            </small>
+            <small>
+              {t('Fees and friction')} · {fees(metrics)}
+            </small>
+          </>
+        )}
+      </details>
+    );
+  }
+  function fees(metrics: NonNullable<Trial['metrics']>) {
+    return (
+      Number(metrics.total_cost).toLocaleString(language, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 8,
+      }) +
+      ' ' +
+      report.currency
+    );
+  }
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<number>(0);
   const [trialOffset, setTrialOffset] = useState(0);
+  const [allMetrics, showMetrics] = useState(false);
   const [scenario, setScenario] = useState(report.scenarios[0]);
   const windows = report.folds.slice(offset, offset + 8).map((fold, i) => ({
     fold,
@@ -149,6 +199,16 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
         <strong>{marketLabel(report.instrument)}</strong>
         <code title={id}>{id.slice(0, 10)}</code>
       </p>
+      <strong className="outcome">{t(verdict(report))}</strong>
+      {summary && (
+        <div className="report-verdict">
+          {summary.split('\n').map((line, i) => (
+            <div key={i} title={line}>
+              {formatDecision(line, language)}
+            </div>
+          ))}
+        </div>
+      )}
       <FeeOrigins key={'fees-' + id} kind="experiments" id={id} />
       <p className="reading-note">
         {t(
@@ -205,15 +265,6 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
         )}
       </p>
       {proposal && <FixedReplay key={id} id={id} />}
-      {summary && (
-        <div className="report-verdict">
-          {summary.split('\n').map((line, i) => (
-            <div key={i} title={line}>
-              {formatDecision(line, language)}
-            </div>
-          ))}
-        </div>
-      )}
       <ExperimentGlossary moving={label === 'Fast / slow'} />
       {windows.length > 0 && (
         <section className="report-step">
@@ -372,8 +423,20 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
               </small>
             )}
 
+            <label className="metric-switch">
+              <input
+                type="checkbox"
+                checked={allMetrics}
+                onChange={(event) => showMetrics(event.target.checked)}
+              />
+              {t('Full tables')}
+            </label>
             <div
-              className="table-scroll"
+              className={
+                allMetrics
+                  ? 'table-scroll'
+                  : 'table-scroll key-metrics training'
+              }
               role="region"
               aria-label={t('Training trials')}
               tabIndex={0}
@@ -386,7 +449,6 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                       label,
                       'Status',
                       'Net return',
-                      'Reason',
                       'Fills',
                       'Drawdown',
                     ].map((label) => (
@@ -417,7 +479,11 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                           <td>
                             {displayPeriod(trial.periods) ?? trial.threshold}
                           </td>
-                          <td>{status}</td>
+                          <td className="decision">
+                            <strong>{status}</strong>
+                            <small>{formatDecision(reason, language)}</small>
+                            {extraMetrics(trial.metrics)}
+                          </td>
                           <td>
                             {percent(trial.metrics?.net_return)}
                             {trial.metrics && (
@@ -426,9 +492,6 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                                 limit={trialLimit}
                               />
                             )}
-                          </td>
-                          <td className="decision" title={reason}>
-                            {formatDecision(reason, language)}
                           </td>
                           <td>{trial.metrics?.fills ?? '—'}</td>
                           <td>{percent(trial.metrics?.max_drawdown)}</td>
@@ -476,7 +539,11 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                   )}
                 </p>
                 <div
-                  className="table-scroll"
+                  className={
+                    allMetrics
+                      ? 'table-scroll'
+                      : 'table-scroll key-metrics validation'
+                  }
                   role="region"
                   aria-label={t('Validation comparison')}
                   tabIndex={0}
@@ -536,6 +603,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                                       scenario
                                     ],
                                   )}
+                                  {extraMetrics(strategy.metrics, benchmark)}
                                 </td>
                                 <td>
                                   {strategy.metrics
@@ -555,14 +623,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
                                 <td>{percent(strategy.metrics?.turnover)}</td>
                                 <td>
                                   {strategy.metrics
-                                    ? Number(
-                                        strategy.metrics.total_cost,
-                                      ).toLocaleString(language, {
-                                        minimumFractionDigits: 2,
-                                        maximumFractionDigits: 8,
-                                      }) +
-                                      ' ' +
-                                      report.currency
+                                    ? fees(strategy.metrics)
                                     : '—'}
                                 </td>
                                 <td>{strategy.metrics?.fills ?? '—'}</td>

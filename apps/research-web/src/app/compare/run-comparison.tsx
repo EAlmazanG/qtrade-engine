@@ -68,7 +68,10 @@ const rows = [
     (run: RunSummary) => run.availability.replaceAll('_', ' '),
   ],
   ['Starting cash', (run: RunSummary) => `${run.initialCash} ${run.currency}`],
-  ['Order quantity', (run: RunSummary) => run.quantity],
+  [
+    'Order quantity',
+    (run: RunSummary) => run.quantity + ' ' + run.instrument.split('/')[0],
+  ],
   ['Commission', (run: RunSummary) => run.commission],
   ['Sell assessments', (run: RunSummary) => run.sellAssessments ?? '—'],
   ['Minimum fee', (run: RunSummary) => `${run.minimum} ${run.currency}`],
@@ -177,7 +180,11 @@ export function RunComparison({
     <div className="comparison">
       {!result && !loading && (
         <>
-          <form className="panel comparison-form" onSubmit={submit}>
+          <form
+            id="pair-form"
+            className="panel comparison-form"
+            onSubmit={submit}
+          >
             {([left, right] as const).map((choice, i) => {
               const set = i ? setRight : setLeft;
               return (
@@ -253,6 +260,19 @@ export function RunComparison({
               }
             }}
           />
+          {runId.test(identifier(left)) &&
+            runId.test(identifier(right)) &&
+            identifier(left) !== identifier(right) && (
+              <div className="pair-action">
+                <small role="status">
+                  A · {identifier(left).slice(0, 8)} / B ·{' '}
+                  {identifier(right).slice(0, 8)}
+                </small>
+                <button type="submit" form="pair-form">
+                  {t('Compare A and B')} →
+                </button>
+              </div>
+            )}
         </>
       )}
       {loading && <p role="status">{t('Loading saved runs…')}</p>}
@@ -283,19 +303,51 @@ export function RunComparison({
             {paired
               ? t('Same historical sample.')
               : t('Historical samples differ.')}
-            {changed.length > 0 ? (
-              <>
-                {' '}
-                <strong>{t('Changed assumptions')}</strong> ·{' '}
-                {changed.map(t).join(' · ')}
-              </>
-            ) : (
+            {changed.length === 0 &&
               paired &&
               (result[0].costModel === undefined
                 ? ' ' + t('Cost model version unavailable.')
-                : ' ' + t('Same execution and sizing assumptions.'))
-            )}
+                : ' ' + t('Same execution and sizing assumptions.'))}
           </p>
+          <div className="assumptions">
+            {result.map((item, i) => (
+              <div key={item.id}>
+                <strong>
+                  {i ? 'B' : 'A'} · {item.instrument} ·{' '}
+                  {t(item.strategy.replaceAll('-', ' '))} v
+                  {item.strategyVersion}
+                </strong>
+                <small>
+                  {item.id.slice(0, 8)} ·{' '}
+                  {display('Strategy parameters', item.strategyParameters)}
+                </small>
+                {!paired && (
+                  <small>
+                    {utc(item.from)} – {utc(item.until)} UTC · {item.interval}{' '}
+                    min · {item.dataset.slice(0, 8)}
+                  </small>
+                )}
+              </div>
+            ))}
+          </div>
+          {changed.length > 0 && (
+            <div className="changed-values">
+              <strong>{t('Changed assumptions')}</strong>
+              {rows
+                .filter(([label]) => changed.some((name) => name === label))
+                .map(([label, value]) => (
+                  <div key={label}>
+                    <span>{t(label)}</span>
+                    {result.map((item, i) => (
+                      <span key={item.id}>
+                        {i ? 'B' : 'A'} ·{' '}
+                        <span>{display(label, value(item, percent))}</span>
+                      </span>
+                    ))}
+                  </div>
+                ))}
+            </div>
+          )}
           <Guide
             title="Performance profile"
             text="B minus A in percentage points for the same sample."
@@ -369,24 +421,64 @@ export function RunComparison({
                 </tr>
               </thead>
               <tbody>
-                {rows.map(([label, value]) => (
-                  <tr key={label}>
-                    <th scope="row" aria-label={t(label)}>
-                      <Metric name={label} />
-                    </th>
-                    {result.map((item) => (
-                      <td
-                        title={display(label, value(item, percent))}
-                        key={item.id}
-                      >
-                        {display(label, value(item, percent))}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {rows
+                  .filter(
+                    ([label, value]) =>
+                      !changed.some((name) => name === label) &&
+                      label !== 'Dataset SHA-256' &&
+                      (![
+                        'Source format',
+                        'Execution model',
+                        'Cost model',
+                        'Data availability',
+                      ].includes(label) ||
+                        value(result[0], percent) !==
+                          value(result[1], percent)),
+                  )
+                  .map(([label, value]) => (
+                    <tr key={label}>
+                      <th scope="row" aria-label={t(label)}>
+                        <Metric name={label} />
+                      </th>
+                      {result.map((item) => (
+                        <td
+                          title={display(label, value(item, percent))}
+                          key={item.id}
+                        >
+                          {display(label, value(item, percent))}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
+          <details className="provenance">
+            <summary>{t('Data and execution details')}</summary>
+            {result.map((item, i) => (
+              <div key={item.id}>
+                <strong>
+                  {i ? 'B' : 'A'} · {item.instrument}
+                </strong>
+                {rows
+                  .filter(([label]) =>
+                    [
+                      'Dataset SHA-256',
+                      'Source format',
+                      'Execution model',
+                      'Cost model',
+                      'Data availability',
+                    ].includes(label),
+                  )
+                  .map(([label, value]) => (
+                    <p key={label}>
+                      {t(label)} ·{' '}
+                      <code>{display(label, value(item, percent))}</code>
+                    </p>
+                  ))}
+              </div>
+            ))}
+          </details>
         </section>
       )}
     </div>

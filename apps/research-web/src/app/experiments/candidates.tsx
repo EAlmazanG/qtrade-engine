@@ -14,9 +14,11 @@ function pair(
   );
 }
 export function Candidates({
+  currency,
   text,
   update,
 }: {
+  currency: string;
   text: string;
   update: (text: string) => void;
 }) {
@@ -51,7 +53,9 @@ export function Candidates({
   return (
     <div className="candidates">
       <div className="param-label">
-        {moving ? t('Fast / slow periods') : t('Thresholds')}
+        {moving
+          ? t('Fast / slow periods') + ' (' + t('bars') + ')'
+          : t('Closing thresholds') + ' (' + currency + ')'}
         <Hint
           label="candidate values"
           text={

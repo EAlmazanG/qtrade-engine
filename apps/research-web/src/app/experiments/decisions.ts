@@ -118,6 +118,17 @@ export function validationReason(
   );
 }
 
+export function verdict(report: ExperimentReport) {
+  if (
+    report.folds.length &&
+    report.folds.every((fold) => !fold.validation.length)
+  )
+    return 'No validation';
+  if (report.proposed_periods || report.proposed_threshold != null)
+    return 'Candidate for independent validation';
+  return report.decision ? 'Validation failed' : 'No candidate';
+}
+
 export function conclusion(
   report: ExperimentReport,
   t: Translate,

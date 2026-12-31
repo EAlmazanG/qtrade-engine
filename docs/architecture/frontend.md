@@ -20,6 +20,8 @@ History requests one page of completed summaries at a time. Retry keeps loaded p
 
 The comparison page loads two saved run summaries. It shows sample checksums, currency, dates, strategy parameters, execution costs and outcomes alongside links to both full reports. Assign a saved row to A or B, or paste its full ID. Assigning an already selected row to the opposite side swaps the choices. Comparison URLs retain the two run IDs until the user returns to selection. The page identifies matching historical samples and keeps money amounts in their native currencies.
 
+Experiment history separates replay progress from validation. **Check validation** reads one report on demand. A completed job can have no validation if all windows were skipped. Expand a row for supporting metrics or enable **Full tables** for side-by-side inspection.
+
 Experiment history loads on demand and can continue from the last successful page after a failed request. The experiments page configures development batches, follows progress and cancellation, and compares validation results under baseline and stressed costs. The optional window presets keep the gap and at least the required indicator warm-up. They divide the remaining history into equal test windows, leaving about two test lengths for training plus any remainder. The preview uses one-based inclusive bar numbers, shows both warm-up ranges and flags unused trailing bars. Presets leave budgets, costs and selection rules unchanged. The report can jump to a failed window and cost scenario using the persisted decision. It reads versioned reports through the same-origin research proxy. Final evaluation runs outside this interface.
 
 
@@ -43,7 +45,12 @@ The optional [robustness view](../runbooks/pattern-lab.md#robustness-studies) gr
 
 The research workspace and paper journal share the public display directory in `apps/research-web/public/market-names.json`. Its names come from the reference metadata for the local US universe and the base and quote currencies for spot pairs. Keep share classes separate. Names are display labels only. Unknown symbols retain their original code. Searching the library matches names and codes across asset types, while the study selector searches the selected type. Download suggestions are limited to the supported market and still allow custom equity tickers. Provider requests, exports and stored study keys retain the symbol.
 
+Experiment and pattern history use `?view=history`. Assets uses `?view=download` and `?view=file`. Back, Forward and refresh restore the view. A URL does not persist unsaved inputs or authorize submission.
+
 ### Fee profiles
+
+New manual experiment configurations use the backtest schema defaults of 100 bps spread and 50 bps slippage per side. These are simulation assumptions. Choose the same saved profile in both editors to reproduce custom fees and friction. Filtering available tiers by liquidity role leaves the applied profile unchanged until a new tier is selected. The estimate beside the launch action uses the first close. A shortfall is advisory because entry can occur at another price.
+
 
 Use **Fee profile** in Backtesting or Experiments to select a published plan or **Manual**. Published plans replace the broker fields and retain the current spread and slippage assumptions. Review both before submitting. Edit the values and choose **Save profile** with a platform and plan name to store all cost fields in the [local research database](backend.md#local-fee-profiles), shared with research agents and other browsers using this service. Reusing the name offers an update or deletion. Profiles are scoped to US equities in USD or spot by quote currency. They contain no account credentials. Replay jobs store the resolved decimal parameters, so later edits cannot reprice a saved run.
 

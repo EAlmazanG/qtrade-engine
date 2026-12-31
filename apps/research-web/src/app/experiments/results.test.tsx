@@ -45,6 +45,7 @@ test('tracks a skipped validation from one training window to the comparison', (
       }}
     />,
   );
+  expect(screen.getByText('No validation')).toBeVisible();
   expect(screen.getByText('Window 1 / 2')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^2 ·/ }));
   expect(screen.getByText('Window 2 / 2')).toBeVisible();
@@ -237,6 +238,12 @@ test('opens a failed validation on a later page with its cost scenario', () => {
   fireEvent.change(screen.getByLabelText('Review failed checks'), {
     target: { value: '0' },
   });
+  expect(screen.getByText('Validation failed')).toBeVisible();
+  const details = screen.getAllByText('Row metrics')[0];
+  fireEvent.click(details);
+  expect(details.closest('details')).toHaveAttribute('open');
+  fireEvent.click(screen.getByLabelText('Full tables'));
+  expect(screen.queryByText('Row metrics')).toBeNull();
   expect(screen.getByText('Window 9 / 9')).toBeVisible();
   expect(screen.getByLabelText('Chart costs')).toHaveValue('double_costs');
   expect(screen.getByRole('status', { name: 'Reason' })).toHaveTextContent(
