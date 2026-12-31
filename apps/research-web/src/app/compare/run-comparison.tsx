@@ -21,6 +21,11 @@ function identifier(choice: Choice) {
   return typeof choice === 'string' ? choice.trim() : choice.id;
 }
 
+function invalidSide(left: Choice, right: Choice) {
+  if (!runId.test(identifier(left))) return 0;
+  return typeof right === 'string' ? 1 : 0;
+}
+
 function utc(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -103,6 +108,10 @@ export function RunComparison({
   const [submitted, setSubmitted] = useState([initialLeft, initialRight]);
   const [result, setResult] = useState<[RunSummary, RunSummary]>();
   const [error, setError] = useState('');
+  const invalid =
+    error && error !== 'Comparison failed.'
+      ? invalidSide(left, right)
+      : undefined;
   const [loading, setLoading] = useState(
     runId.test(initialLeft) &&
       runId.test(initialRight) &&
@@ -126,11 +135,9 @@ export function RunComparison({
           setLoading(false);
         }
       })
-      .catch((cause: unknown) => {
+      .catch(() => {
         if (!controller.signal.aborted) {
-          setError(
-            cause instanceof Error ? cause.message : 'Comparison failed.',
-          );
+          setError('Comparison failed.');
           setLoading(false);
         }
       });
@@ -143,10 +150,11 @@ export function RunComparison({
     const b = identifier(right);
     setResult(undefined);
     if (!runId.test(a) || !runId.test(b) || a === b) {
+      document.getElementById('run-' + invalidSide(left, right))?.focus();
       setSubmitted([]);
       setLoading(false);
       setError(
-        !a || !b
+        !a || (runId.test(a) && !b)
           ? 'Choose a backtest for A and B.'
           : a === b
             ? 'Choose two different backtests.'
@@ -180,7 +188,10 @@ export function RunComparison({
                   {typeof choice === 'string' ? (
                     <input
                       id={'run-' + i}
-                      aria-label={t(i ? 'Second run ID' : 'First run ID')}
+                      aria-invalid={invalid === i}
+                      aria-describedby={
+                        invalid === i ? 'comparison-error' : undefined
+                      }
                       placeholder={t(
                         i
                           ? 'Choose B below or paste an ID'
@@ -197,10 +208,12 @@ export function RunComparison({
                       id={'run-' + i}
                       type="button"
                       onClick={() => {
-                        set('');
+                        set(choice.id);
                         setError('');
                         requestAnimationFrame(() =>
-                          document.getElementById('run-' + i)?.focus(),
+                          document
+                            .querySelector<HTMLInputElement>('#run-' + i)
+                            ?.select(),
                         );
                       }}
                     >
@@ -223,7 +236,7 @@ export function RunComparison({
             </button>
           </form>
           {error && (
-            <p className="error" role="alert">
+            <p className="error" id="comparison-error" role="alert">
               {t(error)}
             </p>
           )}
@@ -253,6 +266,9 @@ export function RunComparison({
                 setLeft(result[0]);
                 setRight(result[1]);
                 setResult(undefined);
+                requestAnimationFrame(() =>
+                  document.getElementById('run-0')?.focus(),
+                );
                 setSubmitted([]);
                 const url = new URL(window.location.href);
                 url.searchParams.delete('left');

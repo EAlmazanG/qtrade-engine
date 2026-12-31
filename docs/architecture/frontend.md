@@ -1,10 +1,12 @@
 # Interfaces
 
-The loopback-only workspace groups Patterns, Backtesting, Experiments, Compare, Assets, Connections and Paper bots under one navigation. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
+The loopback-only workspace groups Patterns, Backtesting, Experiments, Compare, Assets, Connections, Storage and Paper bots under one navigation. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
 
 The local facilities use distinct service boundaries. The research worker has no network. The browser sends provider credentials to the local workspace proxy and the dedicated capture service keeps them in process memory. The proxy checks loopback host and request origin for mutations. On the operations side, operators and auditors supply a scoped access token or use the configured access gateway. The browser keeps an entered operations token in component memory until disconnect or navigation.
 
 ## Visual conventions
+
+Use the [UX guidelines](ux-guidelines.md) to plan and evaluate changes. The [research review](../product/ux-research.md) records the evidence, trade-offs and proposed agent skill evaluation. The [workspace audit](../product/ux-audit.md) records the first application of the skill.
 
 The first keyboard link moves focus to the page heading. Use one `PageTitle` inside `.research-header` and place `WorkspaceViews` below it when a page has multiple views. List history before creation and keep the current report last. Preserve the active view and keyboard focus when switching. Use the shared field, table, heading and primary action styles in `globals.css`. The paper panel inherits workspace colors and spacing through CSS variables. Keep its standalone defaults in `apps/ops-web/site.css` aligned with those variables.
 
@@ -21,9 +23,11 @@ The comparison page loads two saved run summaries. It shows sample checksums, cu
 Experiment history loads on demand and can continue from the last successful page after a failed request. The experiments page configures development batches, follows progress and cancellation, and compares validation results under baseline and stressed costs. The optional window presets keep the gap and at least the required indicator warm-up. They divide the remaining history into equal test windows, leaving about two test lengths for training plus any remainder. The preview uses one-based inclusive bar numbers, shows both warm-up ranges and flags unused trailing bars. Presets leave budgets, costs and selection rules unchanged. The report can jump to a failed window and cost scenario using the persisted decision. It reads versioned reports through the same-origin research proxy. Final evaluation runs outside this interface.
 
 
+In fill details, expand **Visible bars** to set an inclusive, one-based range of at least three bars. Reset returns to the trade. Keyboard and pointer gestures share this range. The selection only changes the chart viewport.
+
 ## Connections and paper bots
 
-Connections lets the operator save or clear Alpaca Paper and Massive API credentials for the current capture-service session. It downloads completed regular equity sessions as a ZIP with Parquet and a manifest. Upload a downloaded ZIP through Backtesting to register it in the separate research volume. The operator can still use the [Keychain launcher](../runbooks/market-data-credentials.md) when onboarding provider credentials outside the web workspace.
+Connections lets the operator save or clear Alpaca Paper and Massive API credentials for the current capture-service session. A failed change or status check disables dependent controls. Retry reads the session state without resubmitting credentials. Saved status does not establish provider access. It downloads completed regular equity sessions as a ZIP with Parquet and a manifest. Upload a downloaded ZIP through Backtesting to register it in the separate research volume. The operator can still use the [Keychain launcher](../runbooks/market-data-credentials.md) when onboarding provider credentials outside the web workspace.
 
 The Bots page shows confirmed runner mode, freshness, net account balances, granular commands and paginated audit events. An unavailable state marks the last confirmed values as stale and disables commands until refresh. The runner supplies the position instrument after verifying the saved account configuration. Older accounts can have a null instrument until the runner starts. Command receipts link to the journal. A retry after an uncertain response reuses the same command identifier. Live status uses bounded polling that pauses when the document is hidden. See the [local launch guide](../runbooks/local-development.md) and [independent deployment guide](../runbooks/docker-deployment.md).
 

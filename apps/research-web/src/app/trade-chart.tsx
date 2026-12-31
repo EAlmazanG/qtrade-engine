@@ -188,7 +188,87 @@ export function TradeChart({
         points={points}
         events={events}
       />
+      {points.length > 3 && (
+        <details className="chart-range">
+          <summary>
+            {t('Visible bars')} · {view.start + 1}–{view.stop} / {points.length}
+          </summary>
+          <ChartRange
+            key={view.start + '-' + view.stop}
+            view={view}
+            initial={initial}
+            total={points.length}
+            change={setRange}
+          />
+        </details>
+      )}
     </section>
+  );
+}
+
+function ChartRange({
+  view,
+  initial,
+  total,
+  change,
+}: {
+  view: View;
+  initial: View;
+  total: number;
+  change: (next: View) => void;
+}) {
+  const { t } = useLocale();
+  const [first, setFirst] = useState(String(view.start + 1));
+  const [last, setLast] = useState(String(view.stop));
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.currentTarget
+          .closest('details')
+          ?.querySelector('summary')
+          ?.focus();
+        change({ start: Number(first) - 1, stop: Number(last) });
+      }}
+    >
+      <label>
+        {t('First bar')}
+        <input
+          type="number"
+          required
+          min={1}
+          max={total - 2}
+          value={first}
+          onChange={(event) => setFirst(event.target.value)}
+        />
+      </label>
+      <label>
+        {t('Last bar')}
+        <input
+          type="number"
+          required
+          min={Number(first) + 2}
+          max={total}
+          value={last}
+          onChange={(event) => setLast(event.target.value)}
+        />
+      </label>
+      <button type="submit">{t('Apply')}</button>
+      <button
+        type="button"
+        onClick={(event) => {
+          event.currentTarget
+            .closest('details')
+            ?.querySelector('summary')
+            ?.focus();
+          setFirst(String(initial.start + 1));
+          setLast(String(initial.stop));
+          change(initial);
+        }}
+      >
+        {t('Reset')}
+      </button>
+    </form>
   );
 }
 

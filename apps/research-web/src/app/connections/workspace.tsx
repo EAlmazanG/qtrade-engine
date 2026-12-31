@@ -121,8 +121,11 @@ export function Connections() {
     void request('connections')
       .then((value) => {
         if (current) {
-          setConnections(readStatus(value));
-          setDay(previousWeekdayInNewYork());
+          const status = readStatus(value);
+          setConnections(status);
+          if (!status.massive)
+            setFeed((feed) => (feed === 'massive' ? 'iex' : feed));
+          setDay((current) => current || previousWeekdayInNewYork());
         }
       })
       .catch(() => {
@@ -141,6 +144,14 @@ export function Connections() {
     try {
       await task();
     } catch (failure) {
+      if (action !== 'history') {
+        setConnections(undefined);
+        setEditing(undefined);
+        setError(
+          'Could not confirm credential status. Check again before making changes.',
+        );
+        return;
+      }
       setError(
         failure instanceof Error
           ? failure.message
@@ -158,7 +169,9 @@ export function Connections() {
     form.reset();
     void act(provider, async () => {
       await request('connections/' + provider, 'PUT', values);
-      setConnections(readStatus(await request('connections')));
+      const status = readStatus(await request('connections'));
+      setConnections(status);
+      if (!status[provider]) throw Error();
       setEditing(undefined);
       setMessage('Credentials ready for this workspace session.');
     });
@@ -167,7 +180,10 @@ export function Connections() {
   function remove(provider: Provider) {
     void act(provider, async () => {
       await request('connections/' + provider, 'DELETE');
-      setConnections(readStatus(await request('connections')));
+      const status = readStatus(await request('connections'));
+      setConnections(status);
+      if (status[provider]) throw Error();
+      setEditing(undefined);
       if (provider === 'massive') {
         setFeed((current) => (current === 'massive' ? 'iex' : current));
       }

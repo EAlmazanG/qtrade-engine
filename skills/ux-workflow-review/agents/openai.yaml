@@ -1,0 +1,6 @@
+interface:
+  display_name: "UX Workflow Review"
+  short_description: "Review web and mobile tasks and prevent UX regressions"
+  default_prompt: "Use $ux-workflow-review to audit this workflow and report reproducible findings before editing."
+policy:
+  allow_implicit_invocation: false

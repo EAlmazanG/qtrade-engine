@@ -58,10 +58,11 @@ export function CandleGestures({
     let delta = 0;
     let last = 0;
     function wheel(event: WheelEvent) {
+      if (event.ctrlKey || event.metaKey || total <= 3 || !event.deltaY) return;
       event.preventDefault();
       if (event.timeStamp - last > 180) delta = 0;
       last = event.timeStamp;
-      delta += event.deltaY * (event.deltaMode ? 16 : event.ctrlKey ? 6 : 1);
+      delta += event.deltaY * (event.deltaMode ? 16 : 1);
       if (Math.abs(delta) < 40) return;
       const scale = Math.exp(Math.max(-0.65, Math.min(0.65, delta / 220)));
       delta = 0;

@@ -340,7 +340,12 @@ test('resolves a symbol and timeframe to the longest version and respects an exp
     timeframe: '1d',
     source_format: 'pattern-daily',
   };
-  const short = { ...daily, id: 'd'.repeat(64), candle_count: 50 };
+  const short = {
+    ...daily,
+    id: 'd'.repeat(64),
+    candle_count: 50,
+    first_opened_at: '2020-11-12',
+  };
   const index = {
     ...daily,
     asset_type: 'index',
@@ -376,6 +381,8 @@ test('resolves a symbol and timeframe to the longest version and respects an exp
   const version = screen.getByLabelText<HTMLSelectElement>('Version');
   expect(version.value).toBe(daily.id);
   fireEvent.change(version, { target: { value: short.id } });
+  expect(version.selectedOptions[0]).toHaveTextContent(/^dddddddd · 50 bars/);
+  expect(screen.getByText('2020-11-12 – 2021-01-01')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Total cost per trade (%)'), {
     target: { value: '0.08' },
   });
