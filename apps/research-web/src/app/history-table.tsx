@@ -42,6 +42,12 @@ export const HistoryTable = memo(function HistoryTable({
     end = Math.max(end, Date.parse(item.last_closed_at));
     mostBars = Math.max(mostBars, item.candle_count);
   }
+  if (!catalog.length)
+    return message ? null : (
+      <p className="empty">
+        {t('No matching histories. Download a market or import a file.')}
+      </p>
+    );
   const span = end - start;
   return (
     <>
@@ -53,10 +59,7 @@ export const HistoryTable = memo(function HistoryTable({
           />
           <div className="series-limits">
             <span>{new Date(start).toISOString().slice(0, 10)}</span>
-            <span>
-              {catalog.length}{' '}
-              {t(catalog.length === 1 ? 'version' : 'versions')}
-            </span>
+            <span aria-hidden="true" className="coverage-line" />
             <span>{new Date(end).toISOString().slice(0, 10)}</span>
           </div>
         </>
@@ -173,11 +176,6 @@ export const HistoryTable = memo(function HistoryTable({
           </tbody>
         </table>
       </div>
-      {!catalog.length && !message && (
-        <p className="empty">
-          {t('No matching histories. Download a market or import a file.')}{' '}
-        </p>
-      )}
     </>
   );
 });

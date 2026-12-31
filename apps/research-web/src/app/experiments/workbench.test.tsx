@@ -207,9 +207,7 @@ test('loads a moving average configuration and displays the proposed periods', a
   }));
   render(<ExperimentWorkbench initialId="" />);
   expect(await screen.findByLabelText('Stored symbol')).toHaveValue('BTC/EUR');
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Load moving average example' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moving average' }));
   await screen.findByText('Kraken Pro · Taker · $0+ · 0.8%');
   fireEvent.change(screen.getByLabelText('Fee profile'), {
     target: { value: 'public:Kraken Pro · Taker · $0+ · 0.8%' },
@@ -275,9 +273,7 @@ test('edits sizing and candidate pairs without replacing the validation window',
   const slider = await screen.findByRole('slider', { name: 'Training slider' });
   fireEvent.change(slider, { target: { value: '16' } });
   fireEvent.click(screen.getByRole('button', { name: '5k' }));
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Load moving average example' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moving average' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
   fireEvent.change(screen.getByLabelText('slow period 3'), {
     target: { value: '5' },
@@ -528,4 +524,17 @@ test('distinguishes replay counts from validation and checks a single report on 
   fireEvent.click(screen.getByRole('button', { name: /Check validation/ }));
   expect(await screen.findByText('No validation')).toBeVisible();
   expect(reads()).toHaveLength(1);
+});
+
+test('keeps unsent candidate edits when switching strategy on the same market', async () => {
+  mockFetch.mockResolvedValue({ ok: true, json: async () => catalog });
+  render(<ExperimentWorkbench initialId="" />);
+  await screen.findByLabelText('Base timeframe');
+  fireEvent.change(screen.getByLabelText('Threshold 1'), {
+    target: { value: '127' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Moving average' }));
+  expect(screen.queryByLabelText('Threshold 1')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Threshold' }));
+  expect(screen.getByLabelText('Threshold 1')).toHaveValue('127');
 });

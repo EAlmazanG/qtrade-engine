@@ -113,6 +113,7 @@ export default function Patterns() {
       }
       if (key && /^[a-f0-9]{64}$/.test(key)) {
         const item = job(await request('patterns/' + key, { signal }));
+        if (item.id !== key) throw Error();
         if (!signal.aborted) {
           setActive(item);
           setEditing(false);
@@ -147,6 +148,7 @@ export default function Patterns() {
       try {
         if (busy) {
           const next = job(await request(path, { signal }));
+          if (next.id !== active?.id) throw Error();
           if (!signal.aborted) setActive(next);
         } else if (active?.status === 'completed') {
           const view = settings(active).robustness ? '?summary=true' : '';
@@ -660,6 +662,10 @@ export default function Patterns() {
                 {marketLabel(current.instrument)} · {unit}
               </h2>
               <small>
+                {current.first_opened_at.slice(0, 10)} →{' '}
+                {current.last_closed_at.slice(0, 10)}
+              </small>
+              <small>
                 {current.candle_count.toLocaleString(language)} {t('bars')} ·{' '}
                 {t('Cost')}{' '}
                 {bps === null ? '—' : costPercent(bps, language) + ' %'}
@@ -693,7 +699,9 @@ export default function Patterns() {
                 </>
               )}
               <hr />
-              <strong>{t('Return after entry')}</strong>
+              <strong>
+                {t('After entry')} · {t('Bars of')} {unit}
+              </strong>
               <div className="study-ruler">
                 {(advanced.enabled
                   ? validation.issue
@@ -705,12 +713,10 @@ export default function Patterns() {
                 ))}
               </div>
               <small>
-                {t('Bars of')} {unit}
                 {linked
-                  ? ' · ' + t('Context') + ' × ' + links.length
+                  ? t('Context') + ' × ' + links.length
                   : advanced.enabled &&
-                    ' · ' +
-                      t('Robustness') +
+                    t('Robustness') +
                       ' · ' +
                       (advanced.additional.length + 1) +
                       ' × ' +
@@ -721,7 +727,16 @@ export default function Patterns() {
                   'Compare net returns with similar periods without the signal.',
                 )}
               </p>
-              {cost === '' && (
+              {(!validCount || invalidRates) && (
+                <p className="field-error">
+                  {t(
+                    !validCount
+                      ? 'Check previous attempts and the research plan.'
+                      : 'Check the costs for each asset.',
+                  )}
+                </p>
+              )}
+              {bps === null && (
                 <button
                   className="cost-required"
                   type="button"
@@ -739,6 +754,7 @@ export default function Patterns() {
                   !current ||
                   Boolean(validation.issue) ||
                   invalidRates ||
+                  !validCount ||
                   bps === null ||
                   (combining && (Boolean(issue) || totalConditions < 2))
                 }
@@ -778,41 +794,53 @@ export default function Patterns() {
             <p role="status">{t('Loading…')}</p>
           )}
           {!editing && active && active.status !== 'completed' && (
-            <p role="status">
-              {studyStatus(active, t)} ·{' '}
-              {marketLabel(
-                library.find((x) => x.id === active.dataset_id)?.instrument,
-              )}{' '}
-              ·{' '}
-              {previous?.names.length
-                ? label(
-                    [
-                      ...previous.names,
-                      ...previous.contexts.map((r) => contextName(r, library)),
-                    ].join('+'),
-                  )
-                : t('Scan all patterns')}{' '}
-              {busy ? (
-                <button disabled={sending} onClick={() => void send()}>
-                  {t('Cancel')}
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void send(undefined, 'retry')}
-                  >
-                    {t('Retry study')}
+            <section
+              className="study-progress"
+              aria-label={t('Analysis status')}
+            >
+              <strong role="status">{studyStatus(active, t)}</strong>
+              <h2>
+                {marketLabel(
+                  library.find((x) => x.id === active.dataset_id)?.instrument,
+                ) || active.dataset_id.slice(0, 8)}
+              </h2>
+              <p>
+                {previous?.names.length
+                  ? label(
+                      [
+                        ...previous.names,
+                        ...previous.contexts.map((r) =>
+                          contextName(r, library),
+                        ),
+                      ].join('+'),
+                    )
+                  : t('Scan all patterns')}
+              </p>
+              <div className="report-actions">
+                {busy ? (
+                  <button disabled={sending} onClick={() => void send()}>
+                    {t('Cancel')}
                   </button>
-                  <button
-                    onClick={() => edit(previous?.names ?? [], undefined, true)}
-                  >
-                    {t('Review settings')}
-                  </button>
-                </>
-              )}{' '}
-            </p>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void send(undefined, 'retry')}
+                    >
+                      {t('Retry study')}
+                    </button>
+                    <button
+                      onClick={() =>
+                        edit(previous?.names ?? [], undefined, true)
+                      }
+                    >
+                      {t('Review settings')}
+                    </button>
+                  </>
+                )}
+              </div>
+            </section>
           )}
           {!editing && active && data && (
             <FeeOrigins

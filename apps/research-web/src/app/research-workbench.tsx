@@ -2,7 +2,7 @@
 import { schedulePoll } from './poll';
 import { marketLabel, marketMatch, equities, pairs } from './market-name';
 import { SymbolSearch } from './symbol-search';
-import { MarketSelector, preferred } from './market-selector';
+import { frame, MarketSelector, preferred } from './market-selector';
 import { WorkspaceViews } from './workspace-views';
 
 import { EntryPreview } from './entry-preview';
@@ -98,6 +98,7 @@ export function ResearchWorkbench({
   const [format, setFormat] = useState('kraken-ohlcvt');
   const [equitySymbol, setEquitySymbol] = useState('');
   const [pair, setPair] = useState('BTC/EUR');
+  const [usage, setUsage] = useState('');
   const [filterFrame, setFilterFrame] = useState('');
   const [symbolQuery, setSymbolQuery] = useState('');
 
@@ -231,6 +232,8 @@ export function ResearchWorkbench({
           await request('runs/' + runId, { signal: controller.signal }),
         );
         if (controller.signal.aborted) return;
+        if (current.id !== runId)
+          throw Error('The response did not match the selected job.');
         setRunAction(
           current.status === 'completed'
             ? undefined
@@ -243,7 +246,10 @@ export function ResearchWorkbench({
             signal: controller.signal,
           });
           if (controller.signal.aborted) return;
-          setResult(report(payload));
+          const saved = report(payload);
+          if (saved.run_id !== runId)
+            throw Error('The response did not match the selected job.');
+          setResult(saved);
           setMessage('');
         } else if (current.status === 'cancelled') {
           setMessage('Backtest cancelled');
@@ -340,7 +346,7 @@ export function ResearchWorkbench({
     setDatasetId(saved.id);
     if (assetsOnly) window.history.replaceState(null, '', location.pathname);
     setAssetAction(undefined);
-    setSymbolQuery('');
+    resetFilters();
     setMessage(`${saved.instrument} · History selected`);
   }
 
@@ -421,34 +427,49 @@ export function ResearchWorkbench({
     }
   }
 
-  const filtered = catalog
-    .filter(
-      (x) =>
-        (!filterFrame || x.timeframe === filterFrame) &&
-        marketMatch(x.instrument, symbolQuery),
-    )
-    .sort(
-      (a, b) =>
-        a.instrument.localeCompare(b.instrument) ||
-        (a.timeframe ?? '').localeCompare(b.timeframe ?? ''),
+  function matchesLibrary(
+    x: Dataset,
+    query: string,
+    interval: string,
+    use: string,
+  ) {
+    return (
+      (!interval || frame(x) === interval) &&
+      (!use || Boolean(x.research_only) === (use === 'patterns')) &&
+      marketMatch(x.instrument, query)
     );
+  }
+  const filtered =
+    assetsOnly && !assetAction
+      ? catalog
+          .filter((x) => matchesLibrary(x, symbolQuery, filterFrame, usage))
+          .sort(
+            (a, b) =>
+              a.instrument.localeCompare(b.instrument) ||
+              frame(a).localeCompare(frame(b)),
+          )
+      : [];
   const uniqueSymbols = [...new Set(filtered.map((x) => x.instrument))];
   const downloadQuery = symbolQuery.trim().toUpperCase();
-  function filterLibrary(query: string, frame: string) {
+  const filtering = Boolean(symbolQuery || filterFrame || usage);
+  function resetFilters() {
+    setSymbolQuery('');
+    setFilterFrame('');
+    setUsage('');
+  }
+  function filterLibrary(query: string, interval: string, use = usage) {
     setSymbolQuery(query);
-    setFilterFrame(frame);
-    const matches = catalog.filter(
-      (x) =>
-        (!frame || frame === x.timeframe) && marketMatch(x.instrument, query),
+    setFilterFrame(interval);
+    setUsage(use);
+    const matches = catalog.filter((x) =>
+      matchesLibrary(x, query, interval, use),
     );
+    if (!matches.length) return;
     const exact = matches.filter(
       (x) => x.instrument === query.trim().toUpperCase(),
     );
     const candidates = exact.length ? exact : matches;
-    if (
-      candidates.length &&
-      candidates.every((x) => x.instrument === candidates[0].instrument)
-    )
+    if (!candidates.some((x) => x.id === datasetId))
       setDatasetId(preferred(candidates).id);
   }
   const suggested =
@@ -557,8 +578,11 @@ export function ResearchWorkbench({
       />
       {(assetsOnly || editing) && (
         <section className="editor">
-          {(!assetsOnly || !assetAction) && (
+          {(!assetsOnly || (!assetAction && filtered.length > 0)) && (
             <div className="market-line">
+              {assetsOnly && selected && (
+                <h2 className="active-history">{t('Selected history')}</h2>
+              )}
               {selected ? (
                 <MarketSelector
                   items={catalog}
@@ -577,23 +601,63 @@ export function ResearchWorkbench({
                       setFieldError(undefined);
                     }
                     setDatasetId(id);
-                    setSymbolQuery('');
-                    setFilterFrame('');
+                    resetFilters();
                   }}
                   disabled={busy}
                 />
               ) : (
                 <p>{t('Select a dataset')}</p>
               )}
+              {assetsOnly && selected && (
+                <details className="series-details">
+                  <summary>{t('History details')}</summary>
+                  {selected.source_format && (
+                    <p>
+                      {t('Source format')} ·{' '}
+                      <code>{selected.source_format}</code>
+                    </p>
+                  )}
+                  <p>
+                    {t('Coverage')} ·{' '}
+                    {new Date(selected.first_opened_at).toLocaleString(
+                      language,
+                      { timeZone: 'UTC' },
+                    )}{' '}
+                    –{' '}
+                    {new Date(selected.last_closed_at).toLocaleString(
+                      language,
+                      { timeZone: 'UTC' },
+                    )}{' '}
+                    UTC
+                  </p>
+                  <p>{t('First open to last close. Gaps may exist.')}</p>
+                  <p>
+                    {t('Version')} · <code>{selected.id}</code>
+                  </p>
+                </details>
+              )}
               {assetsOnly && selected?.research_only && (
-                <Link href={'/patterns?dataset=' + selected.id}>
-                  {t('Patterns')} →
-                </Link>
+                <div className="asset-tools">
+                  <small>
+                    {t(
+                      'Patterns only. Use a matching execution history for backtesting.',
+                    )}
+                  </small>
+                  <Link href={'/patterns?dataset=' + selected.id}>
+                    {t('Analyze patterns')} →
+                  </Link>
+                </div>
               )}
               {assetsOnly &&
                 selected?.source_format &&
                 !selected.research_only && (
                   <div className="asset-tools">
+                    <Link href={'/?dataset=' + selected.id}>
+                      {t('Backtest →')}
+                    </Link>
+                    <Link href={'/patterns?dataset=' + selected.id}>
+                      {t('Analyze patterns')} →
+                    </Link>
                     <button
                       type="button"
                       disabled={busy}
@@ -921,6 +985,17 @@ export function ResearchWorkbench({
         {error && (
           <p className="error" role="alert">
             {t(error)}
+            {runId && !runAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setPollAttempt((n) => n + 1);
+                }}
+              >
+                {t('Retry')}
+              </button>
+            )}
           </p>
         )}
         {runId && runAction && (
@@ -949,7 +1024,14 @@ export function ResearchWorkbench({
                 remove={(id) => {
                   const rest = catalog.filter((item) => item.id !== id);
                   setCatalog(rest);
-                  if (id === datasetId) setDatasetId(rest[0]?.id ?? '');
+                  if (id === datasetId)
+                    setDatasetId(
+                      rest.find((x) =>
+                        matchesLibrary(x, symbolQuery, filterFrame, usage),
+                      )?.id ??
+                        rest[0]?.id ??
+                        '',
+                    );
                   setMessage('History removed.');
                 }}
                 acquire={(kind, from, to) => {
@@ -971,44 +1053,81 @@ export function ResearchWorkbench({
               />
             )}
             <div className="asset-filter">
-              <input
-                type="search"
-                aria-label={t('Find a symbol')}
-                placeholder={t('Symbol or name')}
-                value={symbolQuery}
-                onChange={(event) =>
-                  filterLibrary(event.target.value, filterFrame)
-                }
-              />
-              <select
-                aria-label={t('Timeframe')}
-                value={filterFrame}
-                onChange={(event) =>
-                  filterLibrary(symbolQuery, event.target.value)
-                }
-              >
-                <option value="">{t('All timeframes')}</option>
-                {['1m', '1h', '1d']
-                  .filter((frame) => catalog.some((x) => x.timeframe === frame))
-                  .map((frame) => (
-                    <option key={frame}>{frame}</option>
-                  ))}
-              </select>
-              <small>
+              <label>
+                {t('Find a symbol')}
+                <input
+                  type="search"
+                  aria-label={t('Find a symbol')}
+                  placeholder={t('Symbol or name')}
+                  value={symbolQuery}
+                  onChange={(event) =>
+                    filterLibrary(event.target.value, filterFrame)
+                  }
+                />
+              </label>
+              <label>
+                {t('Timeframe')}
+                <select
+                  aria-label={t('Timeframe')}
+                  value={filterFrame}
+                  onChange={(event) =>
+                    filterLibrary(symbolQuery, event.target.value)
+                  }
+                >
+                  <option value="">{t('All timeframes')}</option>
+                  {['1m', '1h', '1d']
+                    .filter((unit) => catalog.some((x) => frame(x) === unit))
+                    .map((frame) => (
+                      <option key={frame}>{frame}</option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                {t('Use in')}
+                <select
+                  value={usage}
+                  onChange={(event) =>
+                    filterLibrary(symbolQuery, filterFrame, event.target.value)
+                  }
+                >
+                  <option value="">{t('All histories')}</option>
+                  <option value="backtest">{t('Backtest compatible')}</option>
+                  <option value="patterns">{t('Patterns only')}</option>
+                </select>
+              </label>
+            </div>
+            <div className="library-count">
+              <small role="status">
                 {uniqueSymbols.length}{' '}
                 {t(
                   uniqueSymbols.length === 1 ? 'Symbol' : 'Symbols',
-                ).toLocaleLowerCase()}
+                ).toLocaleLowerCase()}{' '}
+                ·{' '}
+                <span>
+                  {filtered.length}{' '}
+                  {t(filtered.length === 1 ? 'version' : 'versions')}
+                </span>
               </small>
+              {filtering && (
+                <button type="button" onClick={resetFilters}>
+                  {t('Clear filters')}
+                </button>
+              )}
             </div>
-            <HistoryTable
-              catalog={filtered}
-              datasetId={datasetId}
-              busy={busy}
-              message={message}
-              select={setDatasetId}
-              edit={setManage}
-            />
+            {filtering && !filtered.length && !message && !error && (
+              <p className="empty">{t('No histories match these filters.')}</p>
+            )}
+            {(!filtering || filtered.length > 0) &&
+              (!error || filtered.length > 0) && (
+                <HistoryTable
+                  catalog={filtered}
+                  datasetId={datasetId}
+                  busy={busy}
+                  message={message}
+                  select={setDatasetId}
+                  edit={setManage}
+                />
+              )}
           </section>
         ) : editing ? null : result ? (
           <ResearchReport key={result.run_id} report={result} />

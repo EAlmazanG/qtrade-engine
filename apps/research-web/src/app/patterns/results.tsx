@@ -1,6 +1,6 @@
 import { ReplayScope, basisPoints, probability } from './evidence';
 import { marketLabel, matchesSearch } from '../market-name';
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { useLocale } from '../locale';
 import {
   costPercent,
@@ -27,6 +27,20 @@ export function Results({
   const [filter, setFilter] = useState('');
   const [short, setShort] = useState(false);
   const [selected, setSelected] = useState<Row>();
+  const detail = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  function inspect(value: Row, button: HTMLButtonElement) {
+    setSelected(value);
+    trigger.current = button;
+    const target = detail.current;
+    if (
+      target &&
+      target.getBoundingClientRect().top > window.innerHeight - 180
+    ) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    }
+  }
   const c = data.config;
   const names = c.combination ?? [];
   const combo = names.length > 0;
@@ -212,7 +226,7 @@ export function Results({
                 className="signal-line"
                 key={rows[0].pattern + rows[0].comparator}
               >
-                <button onClick={() => setSelected(rows[0])}>
+                <button onClick={(e) => inspect(rows[0], e.currentTarget)}>
                   {heading(rows[0])}
                 </button>
                 {horizons.map((h) => {
@@ -248,7 +262,7 @@ export function Results({
                         ' · ' +
                         t(x.status)
                       }
-                      onClick={() => setSelected(x)}
+                      onClick={(e) => inspect(x, e.currentTarget)}
                     >
                       {signed(x.excess_bps)}
                       {['positive', 'negative'].includes(x.status) ? ' ●' : ''}
@@ -261,7 +275,18 @@ export function Results({
             ))}
           </div>
           {row && (
-            <aside>
+            <aside ref={detail} tabIndex={-1} aria-label={t('Signal details')}>
+              {selected && (
+                <button
+                  className="back-to-signal"
+                  onClick={() => {
+                    trigger.current?.focus();
+                    trigger.current?.scrollIntoView({ block: 'center' });
+                  }}
+                >
+                  ↑ {t('Back to results')}
+                </button>
+              )}
               <small>
                 {t('Horizon')} · {row.horizon}{' '}
                 {t(row.horizon === 1 ? 'bar' : 'bars')}
@@ -278,7 +303,7 @@ export function Results({
                 {' '}
                 · {row.pairs} {t('matched pairs')}
               </span>
-              <p className="study-outcome">
+              <p className="study-outcome" aria-live="polite">
                 {t(
                   qualified
                     ? 'Candidate for independent validation'

@@ -21,7 +21,7 @@ function assetType(item: Dataset) {
         : 'stock')
   );
 }
-function frame(item: Dataset) {
+export function frame(item: Dataset) {
   return item.timeframe ?? baseUnit(item.source_format);
 }
 export function byCoverage(a: Dataset, b: Dataset) {

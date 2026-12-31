@@ -5,7 +5,7 @@ import { MarketSelector, preferred } from '../market-selector';
 import { WorkspaceViews } from '../workspace-views';
 
 import { useLocale } from '../locale';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { selectedFee, feeMarket } from '../fee-profiles';
 import { FeeReference } from '../fee-reference';
@@ -78,6 +78,7 @@ export function ExperimentWorkbench({
 
   const [dataset, setDataset] = useState('');
   const [configuration, setConfiguration] = useState(template);
+  const [historyFilter, setHistoryFilter] = useState('');
   const [browsing, setBrowsing] = useState(initialHistory);
   const [id, setId] = useState(initialId);
   const [generation, setGeneration] = useState(0);
@@ -153,13 +154,19 @@ export function ExperimentWorkbench({
       try {
         const next = readJob(await request('experiments/' + id, options));
         if (controller.signal.aborted) return;
+        if (next.id !== id)
+          throw Error('The response did not match the selected job.');
         setJob(next);
         if (next.status === 'completed') {
           const payload = await request(
             'experiments/' + id + '/report',
             options,
           );
-          if (!controller.signal.aborted) setReport(readReport(payload));
+          if (controller.signal.aborted) return;
+          const saved = readReport(payload);
+          if (saved.experiment_id !== id)
+            throw Error('The response did not match the selected job.');
+          setReport(saved);
         } else if (next.status === 'queued' || next.status === 'running') {
           schedulePoll(controller.signal, 650, poll);
         }
@@ -216,6 +223,11 @@ export function ExperimentWorkbench({
     }
   }
 
+  const drafts = useRef<{
+    thresholds?: unknown;
+    periods?: unknown;
+    threshold?: unknown;
+  }>({});
   function selectStrategy(moving: boolean) {
     try {
       const current: unknown = JSON.parse(configuration);
@@ -229,18 +241,23 @@ export function ExperimentWorkbench({
       const parameters = { ...current.parameters };
       if (moving) {
         if ('period_grid' in current) return;
+        drafts.current.thresholds = current.thresholds;
+        drafts.current.threshold = parameters.threshold;
         delete next.thresholds;
         delete parameters.threshold;
-        next.period_grid = movingTemplate.period_grid;
+        next.period_grid = drafts.current.periods ?? movingTemplate.period_grid;
         next.windows = {
           ...current.windows,
           warmup_bars: Math.max(Number(current.windows.warmup_bars) || 0, 5),
         };
       } else {
         if ('thresholds' in current) return;
+        drafts.current.periods = current.period_grid;
         delete next.period_grid;
-        next.thresholds = thresholdTemplate.thresholds;
-        parameters.threshold = thresholdTemplate.parameters.threshold;
+        next.thresholds =
+          drafts.current.thresholds ?? thresholdTemplate.thresholds;
+        parameters.threshold =
+          drafts.current.threshold ?? thresholdTemplate.parameters.threshold;
       }
       setConfiguration(JSON.stringify({ ...next, parameters }, null, 2));
       setError('');
@@ -267,6 +284,7 @@ export function ExperimentWorkbench({
         return;
       }
     }
+    drafts.current = {};
     setDataset(next);
   }
   async function updateJob(action: 'cancel' | 'retry') {
@@ -289,11 +307,10 @@ export function ExperimentWorkbench({
   const selectedMarket = catalog.find((item) => item.id === dataset);
   const bars = selectedMarket?.candle_count ?? 0;
   const preview = estimate(configuration, bars);
-  const blocked =
-    !preview?.limits ||
-    preview.exceeded ||
-    preview.count < 2 ||
-    preview.requiredWarmup > preview.plan.warmup_bars;
+  const invalidWindow =
+    preview &&
+    (preview.count < 2 || preview.requiredWarmup > preview.plan.warmup_bars);
+  const blocked = !preview?.limits || preview.exceeded || invalidWindow;
   const active = job?.status === 'queued' || job?.status === 'running';
   return (
     <div className="study">
@@ -329,7 +346,13 @@ export function ExperimentWorkbench({
         ]}
       />
       {browsing && (
-        <ExperimentHistory catalog={catalog} current={job} open={open} />
+        <ExperimentHistory
+          query={historyFilter}
+          setQuery={setHistoryFilter}
+          catalog={catalog}
+          current={job}
+          open={open}
+        />
       )}
       <div className="study-setup">
         {!id && !browsing && (
@@ -343,26 +366,35 @@ export function ExperimentWorkbench({
                 change={changeDataset}
               />
             ) : (
-              <p>{t('Select a dataset')}</p>
+              <p>
+                {loading ? (
+                  t('Loading…')
+                ) : (
+                  <a href="/assets">
+                    {t('Select a series in Assets to get started.')}
+                  </a>
+                )}
+              </p>
             )}
-            <div className="preset-row switcher">
-              <button
-                aria-pressed={configuration.includes('"period_grid"')}
-                aria-label={t('Load moving average example')}
-                type="button"
-                onClick={() => selectStrategy(true)}
-              >
-                {t('Moving average')}{' '}
-              </button>
-              <button
-                aria-pressed={configuration.includes('"thresholds"')}
-                aria-label={t('Load threshold example')}
-                type="button"
-                onClick={() => selectStrategy(false)}
-              >
-                {t('Threshold')}{' '}
-              </button>
-            </div>
+            <fieldset className="strategy-choice">
+              <legend>{t('Strategy')}</legend>
+              <div className="preset-row switcher">
+                <button
+                  aria-pressed={configuration.includes('"period_grid"')}
+                  type="button"
+                  onClick={() => selectStrategy(true)}
+                >
+                  {t('Moving average')}{' '}
+                </button>
+                <button
+                  aria-pressed={configuration.includes('"thresholds"')}
+                  type="button"
+                  onClick={() => selectStrategy(false)}
+                >
+                  {t('Threshold')}{' '}
+                </button>
+              </div>
+            </fieldset>
             <h2>{t('2 · Settings to test')}</h2>
             <Candidates
               currency={
@@ -392,6 +424,19 @@ export function ExperimentWorkbench({
                 bars={bars}
                 update={setConfiguration}
               />
+            )}
+            {blocked && dataset && (
+              <a
+                className="blocked-plan"
+                href={invalidWindow ? '#window-settings' : '#workload'}
+              >
+                {t(
+                  invalidWindow
+                    ? 'Review validation windows'
+                    : 'Review configuration and limits',
+                )}{' '}
+                ↑
+              </a>
             )}
             <div className="launch-run">
               {selectedMarket && (
@@ -488,7 +533,7 @@ export function ExperimentWorkbench({
             )}
           </p>
         )}
-        {!loading && !dataset && (
+        {!loading && !dataset && !error && !browsing && !id && (
           <p className="empty">
             {t('Choose a dataset or')} <a href="/assets">{t('add an asset')}</a>
             .

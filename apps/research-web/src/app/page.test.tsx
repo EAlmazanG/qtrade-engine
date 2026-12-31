@@ -11,6 +11,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
   mockFetch.mockReset().mockImplementation(async (url: string) => {
     const resources: Record<string, unknown> = {
+      '/api/local/connections': { alpaca: true, massive: false },
       '/api/research/datasets': {
         items: [
           {
@@ -458,11 +459,23 @@ test('searches stored history by symbol and prepares a version import', async ()
     target: { value: 'invesco' },
   });
   expect(screen.getAllByText('Invesco QQQ Trust')).toHaveLength(2);
+  fireEvent.click(screen.getByText('History details'));
+  expect(screen.getByText('b'.repeat(64))).toBeVisible();
+  expect(screen.getByText('us-equity-daily')).toBeVisible();
+  expect(screen.getByText(/Coverage · .*UTC/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Find a symbol'), {
     target: { value: 'qqq' },
   });
 
   expect(screen.getByLabelText('Base timeframe')).toHaveValue('1d');
+  fireEvent.change(screen.getByLabelText('Timeframe'), {
+    target: { value: '1h' },
+  });
+  expect(screen.getByText('No histories match these filters.')).toBeVisible();
+  expect(screen.queryByText('Import another version')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  expect(screen.getByLabelText('Find a symbol')).toHaveValue('');
+  expect(screen.getByLabelText('Stored symbol')).toHaveValue('QQQ');
   fireEvent.click(
     screen.getByRole('button', { name: 'Import another version' }),
   );
@@ -509,6 +522,18 @@ test('downloads and selects provider history without a manual upload', async () 
   fireEvent.change(screen.getByLabelText('Market symbol'), {
     target: { value: 'spy' },
   });
+  fireEvent.change(screen.getByLabelText('Start date'), {
+    target: { value: '2021-03-31' },
+  });
+  fireEvent.change(screen.getByLabelText('End date'), {
+    target: { value: '2021-03-30' },
+  });
+  expect(
+    screen.getByRole('button', { name: 'Download and save' }),
+  ).toBeDisabled();
+  expect(screen.getByLabelText('End date')).toHaveAccessibleDescription(
+    'End date must be on or after start date.',
+  );
   for (const label of ['Start date', 'End date']) {
     fireEvent.change(screen.getByLabelText(label), {
       target: { value: '2021-03-31' },
@@ -617,7 +642,7 @@ it('resolves a company name to its exact share class before download', async () 
   fireEvent.keyDown(search, { key: 'ArrowDown' });
   fireEvent.keyDown(search, { key: 'Enter' });
   expect(search).toHaveValue('GOOGL');
-  expect(screen.getByText('Alphabet Inc. Class A')).toBeVisible();
+  expect(await screen.findByText('Alphabet Inc. Class A')).toBeVisible();
 });
 
 test('explains empty and invalid uploads in Spanish without leaving the import form', async () => {
@@ -653,4 +678,56 @@ test('explains empty and invalid uploads in Spanish without leaving the import f
   } finally {
     localStorage.removeItem('qtrade-language');
   }
+});
+
+test('explains provider requirements and clears them for public history', async () => {
+  const existing = mockFetch.getMockImplementation();
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) =>
+    url === '/api/local/connections'
+      ? { ok: true, json: async () => ({ alpaca: true, massive: false }) }
+      : existing?.(url, init),
+  );
+  render(<ResearchWorkbench assetsOnly />);
+  await screen.findByLabelText('Stored symbol');
+  fireEvent.click(screen.getByRole('button', { name: 'Download or sync' }));
+  const source = screen.getByLabelText('Market source');
+  fireEvent.change(source, { target: { value: 'massive-sip' } });
+  expect(
+    await screen.findByText(/Connect Massive in Connections/),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Download and save' }),
+  ).toBeDisabled();
+  fireEvent.change(source, { target: { value: 'kraken' } });
+  expect(screen.queryByText(/Connect Massive in Connections/)).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Download and save' }),
+  ).toBeEnabled();
+});
+
+test('rejects a mismatched report and retries the read without resubmitting', async () => {
+  const existing = mockFetch.getMockImplementation();
+  let wrong = true;
+  mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    const response = await existing?.(url, init);
+    if (wrong && url.endsWith('/report')) {
+      wrong = false;
+      return {
+        ok: true,
+        json: async () => ({
+          ...(await response.json()),
+          run_id: 'e'.repeat(64),
+        }),
+      };
+    }
+    return response;
+  });
+  render(<ResearchWorkbench initialRunId={id} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('did not match');
+  expect(screen.queryByText('Run report')).toBeNull();
+  fireEvent.click(screen.getByText('Retry'));
+  expect(await screen.findByText('Run report')).toBeVisible();
+  expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
+    false,
+  );
 });

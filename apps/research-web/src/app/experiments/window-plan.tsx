@@ -103,7 +103,7 @@ export function WindowPlan({
       ['initial_cash', 'order_quantity'].includes(name),
   );
   return (
-    <section className="report plan">
+    <section tabIndex={-1} id="window-settings" className="report plan">
       <div className="section-heading">
         <h2>{t('3 · Validation windows')}</h2>
         <span>

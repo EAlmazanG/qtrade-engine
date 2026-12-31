@@ -177,7 +177,12 @@ export function ExecutionSummary(props: Props) {
     preview.replays <= maximum.max_replays &&
     preview.work <= maximum.max_bar_work;
   return (
-    <section className="execution-summary" aria-label={t('Estimated workload')}>
+    <section
+      tabIndex={-1}
+      id="workload"
+      className="execution-summary"
+      aria-label={t('Estimated workload')}
+    >
       <div className="compute-header">
         <h2>{t('Estimated workload')}</h2>
         {limits && (
