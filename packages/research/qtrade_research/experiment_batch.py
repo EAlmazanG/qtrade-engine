@@ -6,10 +6,11 @@ from hashlib import sha256
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
-from qtrade_adapters.kraken import HOUR, INSTRUMENTS, load_hourly
+from qtrade_adapters.kraken import HOUR, INSTRUMENTS, Dataset, load_hourly
 
 from qtrade_research.experiment import check_budget, digest, identify, run_normalized_experiment
 from qtrade_research.experiment_spec import Budget, ExperimentSpec
+from qtrade_research.pattern_archive import read_history
 
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
 
@@ -68,6 +69,61 @@ def _segments(archive: ZipFile, instrument: str) -> tuple[int, list[Segment]]:
     return (end - start) // HOUR, segments
 
 
+def load_segment(archive: ZipFile, instrument: str, segment: Segment) -> Dataset:
+    if segment.member is None:
+        raise ValueError("Missing execution segment")
+    data = _read(archive, segment.member)
+    if sha256(data).hexdigest() != segment.sha256:
+        raise ValueError("Segment file digest does not match the manifest")
+    dataset = load_hourly(data, instrument, "kraken-ohlcvt")
+    candles = dataset.candles
+    if (
+        len(candles) != segment.bar_count
+        or candles[0].opened_at != segment.opened_at
+        or candles[-1].closed_at != segment.closed_at
+    ):
+        raise ValueError("Segment candles do not match the declared bars and boundaries")
+    return dataset
+
+
+def verify_pattern_history(
+    archive: ZipFile, instrument: str, segments: list[Segment], raw: bytes
+) -> dict[str, object]:
+    history = read_history(raw)
+    manifest = json.loads(_read(archive, "manifest.json"))
+    sources = [x["sha256"] for x in manifest["sources"] if x["instrument"] == instrument]
+    if (
+        history.format != "pattern-hourly"
+        or history.symbol != instrument
+        or sources != [history.source_sha256]
+    ):
+        raise ValueError("Pattern and execution sources differ")
+    index = 0
+    runs = 0
+    for segment in segments:
+        if segment.member is None:
+            continue
+        candles = load_segment(archive, instrument, segment).candles
+        runs += 1
+        for offset, candle in enumerate(candles):
+            if index >= len(history.samples):
+                raise ValueError("Pattern history ends before the execution history")
+            sample = history.samples[index]
+            if sample.bar != candle or (index and sample.reset != (offset == 0)):
+                raise ValueError(
+                    f"Pattern and execution histories differ at {candle.opened_at.isoformat()}"
+                )
+            index += 1
+    if index != len(history.samples):
+        raise ValueError("Pattern history contains unmatched observations")
+    return {
+        "archive_sha256": sha256(raw).hexdigest(),
+        "source_sha256": history.source_sha256,
+        "matched_bars": index,
+        "matched_segments": runs,
+    }
+
+
 def run_prepared_batch(
     raw: bytes,
     instrument: str,
@@ -75,6 +131,7 @@ def run_prepared_batch(
     budget: Budget,
     *,
     workers: int = 1,
+    pattern_archive: bytes | None = None,
     segment_notional: Decimal | None = None,
     minimum_retained_coverage: Decimal | None = None,
 ) -> dict[str, object]:
@@ -141,22 +198,14 @@ def run_prepared_batch(
             if planned_replays > budget.max_replays or planned_bar_work > budget.max_bar_work:
                 raise ValueError("Prepared batch exceeds the aggregate replay or bar budget")
 
+            if pattern_archive is not None:
+                identity["pattern_history"] = verify_pattern_history(
+                    archive, instrument, segments, pattern_archive
+                )
             reports = []
             for segment in planned:
-                assert segment.member is not None
-                member = _read(archive, segment.member)
-                member_digest = sha256(member).hexdigest()
-                if member_digest != segment.sha256:
-                    raise ValueError("Segment file digest does not match the manifest")
-                dataset = load_hourly(member, instrument, "kraken-ohlcvt")
-                if (
-                    len(dataset.candles) != segment.bar_count
-                    or dataset.candles[0].opened_at != segment.opened_at
-                    or dataset.candles[-1].closed_at != segment.closed_at
-                ):
-                    raise ValueError(
-                        "Segment candles do not match the declared bars and boundaries"
-                    )
+                assert segment.sha256 is not None
+                dataset = load_segment(archive, instrument, segment)
                 sized = spec
                 if segment_notional is not None:
                     quantity = (segment_notional / dataset.candles[0].opening).quantize(
@@ -168,7 +217,7 @@ def run_prepared_batch(
                     sized = replace(
                         spec, parameters=replace(spec.parameters, order_quantity=quantity)
                     )
-                experiment = identify(member_digest, instrument, "kraken-ohlcvt", sized)
+                experiment = identify(segment.sha256, instrument, "kraken-ohlcvt", sized)
                 reports.append(
                     {
                         **asdict(segment),
@@ -177,7 +226,7 @@ def run_prepared_batch(
                         ),
                     }
                 )
-                del dataset, member
+                del dataset
     except (BadZipFile, KeyError, NotImplementedError, OverflowError, TypeError) as error:
         raise ValueError("Invalid prepared Kraken development archive") from error
     return {

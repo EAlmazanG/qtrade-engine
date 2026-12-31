@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.modules.datasets.model import DatasetRecord
 from app.modules.datasets.storage import read_dataset, read_equity_bundle
 from app.modules.experiments.model import ExperimentRecord
+from app.modules.jobs import claim
 
 logger = logging.getLogger(__name__)
 
@@ -42,25 +43,15 @@ def recover_experiments(sessions: sessionmaker[Session]) -> None:
 def process_experiment(
     sessions: sessionmaker[Session], market: DuckDBPyConnection | None = None
 ) -> bool:
-    queued = (
-        select(ExperimentRecord.id)
-        .where(ExperimentRecord.status == "queued")
-        .order_by(ExperimentRecord.created_at, ExperimentRecord.id)
-        .limit(1)
-        .scalar_subquery()
-    )
-    with sessions.begin() as database:
-        experiment_id = database.scalar(
-            update(ExperimentRecord)
-            .where(ExperimentRecord.id == queued)
-            .values(status="running")
-            .returning(ExperimentRecord.id)
-        )
-    if experiment_id is None:
+    claimed = claim(sessions, ExperimentRecord)
+    if claimed is None:
         return False
+    experiment_id, generation = claimed
 
     running = update(ExperimentRecord).where(
-        ExperimentRecord.id == experiment_id, ExperimentRecord.status == "running"
+        ExperimentRecord.id == experiment_id,
+        ExperimentRecord.status == "running",
+        ExperimentRecord.generation == generation,
     )
     completed = 0
     next_update = 0.0
@@ -83,7 +74,10 @@ def process_experiment(
         with sessions() as db:
             if (
                 db.scalar(
-                    select(ExperimentRecord.status).where(ExperimentRecord.id == experiment_id)
+                    select(ExperimentRecord.status).where(
+                        ExperimentRecord.id == experiment_id,
+                        ExperimentRecord.generation == generation,
+                    )
                 )
                 != "running"
             ):

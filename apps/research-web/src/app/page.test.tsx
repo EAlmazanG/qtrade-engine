@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { LocaleProvider } from './locale';
 import { ResearchWorkbench } from './research-workbench';
 
 const id = 'a'.repeat(64);
@@ -23,6 +24,15 @@ beforeEach(() => {
         ],
         next_cursor: null,
       },
+      '/api/research/fee-profiles?market=spot-EUR': [
+        {
+          id: 'd'.repeat(64),
+          market: 'spot-EUR',
+          name: 'Kraken Pro · Taker · $0+ · 0.8%',
+          source: 'https://example.com',
+          costs: { commission_bps: '80', minimum_fee: '0' },
+        },
+      ],
       '/api/research/strategies': {
         items: [
           {
@@ -106,7 +116,11 @@ beforeEach(() => {
         },
       },
     };
-    return { ok: true, json: async () => resources[url] };
+    return {
+      ok: true,
+      json: async () =>
+        resources[url.replace('?limit=100&include_patterns=true', '')],
+    };
   });
   jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 });
@@ -127,12 +141,10 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
   expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
     '50',
   );
-  fireEvent.click(screen.getByText('Fee schedule'));
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Apply 80 bps taker commission',
-    }),
-  );
+  await screen.findByText('Kraken Pro · Taker · $0+ · 0.8%');
+  fireEvent.change(screen.getByLabelText('Fee profile'), {
+    target: { value: 'public:Kraken Pro · Taker · $0+ · 0.8%' },
+  });
   expect(screen.getByRole('textbox', { name: /commission/i })).toHaveValue(
     '80',
   );
@@ -182,6 +194,33 @@ test('shows the worker error for a failed run', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'invalid_run_data',
   );
+  mockFetch.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ id, status: 'queued', error_code: null }),
+  });
+  fireEvent.click(screen.getByText('Retry backtest'));
+  expect(await screen.findByText('Run report')).toBeVisible();
+  expect(mockFetch).toHaveBeenCalledWith(
+    '/api/research/runs/' + id + '/retry',
+    { method: 'POST' },
+  );
+});
+
+test('cancels a running backtest and can retry the same job', async () => {
+  let status = 'running';
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => {
+      if (url.endsWith('/cancel')) status = 'cancelled';
+      if (url.endsWith('/retry')) status = 'queued';
+      return { id, status, error_code: null };
+    },
+  }));
+  render(<ResearchWorkbench initialRunId={id} />);
+  fireEvent.click(await screen.findByText('Cancel backtest'));
+  expect(await screen.findByText('Backtest cancelled')).toBeVisible();
+  fireEvent.click(screen.getByText('Retry backtest'));
+  expect(await screen.findByText('Backtest queued…')).toBeVisible();
 });
 
 test('associates a server validation error with its parameter field', async () => {
@@ -382,7 +421,18 @@ test('switches strategy fields and submits the selected strategy', async () => {
 test('searches stored history by symbol and prepares a version import', async () => {
   const existing = mockFetch.getMockImplementation();
   mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === '/api/research/datasets?symbol=QQQ') {
+    if (url === '/api/research/datasets?limit=100&include_patterns=true') {
+      const first = await (await existing?.(url, init)).json();
+      return {
+        ok: true,
+        json: async () => ({ ...first, next_cursor: 'a'.repeat(64) }),
+      };
+    }
+    if (
+      url ===
+      '/api/research/datasets?limit=100&include_patterns=true&after=' +
+        'a'.repeat(64)
+    ) {
       return {
         ok: true,
         json: async () => ({
@@ -403,12 +453,16 @@ test('searches stored history by symbol and prepares a version import', async ()
     return existing?.(url, init);
   });
   render(<ResearchWorkbench assetsOnly />);
-  await screen.findByText(/BTC\/EUR · 2026-01-01/);
+  await screen.findByLabelText('Stored symbol');
+  fireEvent.change(screen.getByLabelText('Find a symbol'), {
+    target: { value: 'invesco' },
+  });
+  expect(screen.getAllByText('Invesco QQQ Trust')).toHaveLength(2);
   fireEvent.change(screen.getByLabelText('Find a symbol'), {
     target: { value: 'qqq' },
   });
 
-  expect(await screen.findByText(/US equity daily · 7 bars/)).toBeVisible();
+  expect(screen.getByLabelText('Base timeframe')).toHaveValue('1d');
   fireEvent.click(
     screen.getByRole('button', { name: 'Import another version' }),
   );
@@ -450,7 +504,7 @@ test('downloads and selects provider history without a manual upload', async () 
     return existing?.(url, init);
   });
   render(<ResearchWorkbench assetsOnly />);
-  await screen.findByText(/BTC\/EUR · 2026-01-01/);
+  await screen.findByLabelText('Stored symbol');
   fireEvent.click(screen.getByRole('button', { name: 'Download or sync' }));
   fireEvent.change(screen.getByLabelText('Market symbol'), {
     target: { value: 'spy' },
@@ -461,8 +515,8 @@ test('downloads and selects provider history without a manual upload', async () 
     });
   }
   fireEvent.click(screen.getByRole('button', { name: 'Download and save' }));
-  expect(await screen.findByText(/US equity minute · 390 bars/)).toBeVisible();
-  expect(screen.getByLabelText('Dataset')).toHaveValue(downloaded.id);
+  expect(await screen.findByLabelText('Base timeframe')).toHaveValue('1m');
+  expect(screen.getByLabelText('Stored symbol')).toHaveValue('SPY');
 });
 
 test('keeps the fixed backtest form separate from completed reports', async () => {
@@ -549,4 +603,54 @@ test('trims a version and requires confirmation before moving it to removed hist
   fireEvent.click(screen.getByText('Removed histories'));
   fireEvent.click(await screen.findByText('Restore'));
   expect(await screen.findByRole('button', edit)).toBeVisible();
+});
+
+it('resolves a company name to its exact share class before download', async () => {
+  render(<ResearchWorkbench assetsOnly />);
+  await screen.findByLabelText('Stored symbol');
+  fireEvent.click(screen.getByRole('button', { name: 'Download or sync' }));
+  const search = screen.getByLabelText('Market symbol');
+  fireEvent.change(search, { target: { value: 'alphabet' } });
+  expect(
+    screen.getByRole('option', { name: /GOOG Alphabet Inc. Class C/ }),
+  ).toBeVisible();
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(search).toHaveValue('GOOGL');
+  expect(screen.getByText('Alphabet Inc. Class A')).toBeVisible();
+});
+
+test('explains empty and invalid uploads in Spanish without leaving the import form', async () => {
+  localStorage.setItem('qtrade-language', 'es');
+  try {
+    render(
+      <LocaleProvider>
+        <ResearchWorkbench assetsOnly />
+      </LocaleProvider>,
+    );
+    expect(await screen.findByText('1 versión')).toBeVisible();
+    fireEvent.click(screen.getByText('Importar archivo'));
+    const input = screen.getByLabelText('Archivo histórico');
+    const form = input.closest('form');
+    if (!form) throw new Error('Missing dataset form');
+    const submit = (content: string) => {
+      fireEvent.change(input, {
+        target: { files: [new File([content], 'history.csv')] },
+      });
+      fireEvent.submit(form);
+    };
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({
+        detail: { message: 'The file is not valid hourly market data' },
+      }),
+    });
+    submit('');
+    expect(screen.getByRole('alert')).toHaveTextContent('no esté vacío');
+    submit('invalid');
+    expect(await screen.findByText(/velas sean de una hora/)).toBeVisible();
+    expect(input).toBeEnabled();
+  } finally {
+    localStorage.removeItem('qtrade-language');
+  }
 });

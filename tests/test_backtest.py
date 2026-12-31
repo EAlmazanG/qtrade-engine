@@ -1,16 +1,34 @@
 import json
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from qtrade_adapters.kraken import load_hourly
-from qtrade_engine.backtest import CloseThreshold, DrawdownTracker, ExecutionCosts, run_backtest
+from qtrade_engine.backtest import (
+    AssessedShareCosts,
+    CloseThreshold,
+    DrawdownTracker,
+    ExecutionCosts,
+    run_backtest,
+)
 from qtrade_engine.reference import Bar, replay
-from qtrade_research.backtest import encode_json, parse_parameters, run_historical
+from qtrade_research.backtest import (
+    encode_json,
+    parse_parameters,
+    run_historical,
+    terminal_valuation,
+    validate_parameters,
+)
+from qtrade_research.strategy_schema import (
+    STRATEGIES,
+    strategy_catalog,
+    strategy_for_protocol,
+    warmup_bars,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CONFIG = FIXTURES / "hourly-backtest-config.json"
@@ -76,6 +94,36 @@ class HistoricalAdapterTest(TestCase):
                 load_hourly(raw, "BTC/EUR", "kraken-ohlcvt")
 
 
+class StrategyRegistryTest(TestCase):
+    def test_catalog_defaults_start_the_registered_strategy(self) -> None:
+        items = strategy_catalog()
+        self.assertEqual([item["id"] for item in items], list(STRATEGIES))
+        for item in items:
+            with self.subTest(strategy=item["id"]):
+                payload = {"costs": {}}
+                for field in item["fields"]:
+                    path = field["path"]
+                    if path.startswith("costs."):
+                        payload["costs"][path.split(".")[1]] = field["default"]
+                    else:
+                        payload[path] = field["default"]
+                parameters = validate_parameters(payload, item["id"])
+                strategy = parameters.start_strategy()
+                self.assertEqual(strategy.identifier, item["id"])
+                self.assertEqual(strategy.version, item["version"])
+                self.assertEqual(
+                    warmup_bars(parameters.strategy), int(payload.get("slow_period", "1")) - 1
+                )
+                for protocol in item["protocols"].values():
+                    self.assertIs(strategy_for_protocol(protocol), STRATEGIES[item["id"]])
+
+    def test_unknown_strategy_and_protocol_never_fall_back_to_threshold(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown strategy"):
+            parse_parameters(CONFIG.read_bytes(), "unsupported")
+        with self.assertRaisesRegex(ValueError, "Unsupported experiment protocol"):
+            strategy_for_protocol("unknown-v1")
+
+
 class BacktestTest(TestCase):
     def test_drawdown_matches_full_scan_through_recoveries_and_new_peaks(self) -> None:
         peak = Decimal(100)
@@ -87,6 +135,37 @@ class BacktestTest(TestCase):
             tracker.observe(equity)
             self.assertEqual(tracker.maximum, worst)
 
+    def test_terminal_estimate_never_books_a_sale(self) -> None:
+        config = json.loads(CONFIG.read_bytes())
+        config["threshold"] = "1"
+        report = run_historical(
+            ARCHIVE.read_bytes(),
+            "BTC/EUR",
+            "kraken-ohlcvt",
+            parse_parameters(json.dumps(config).encode()),
+        )
+        self.assertEqual(len(report.result.fills), 1)
+        self.assertEqual(report.terminal.closed_trades, 0)
+        self.assertEqual(report.terminal.quantity, 2)
+        self.assertEqual(report.terminal.mark, 105)
+        self.assertEqual(report.terminal.exit_cost, Decimal("3.1395"))
+        self.assertEqual(report.terminal.liquidation_return, Decimal("-0.0022398"))
+        self.assertEqual(report.result.net_return, Decimal("0.0008997"))
+
+    def test_exit_assessments_and_unavailable_cash(self) -> None:
+        parameters = parse_parameters(CONFIG.read_bytes())
+        result = run_historical(ARCHIVE.read_bytes(), "BTC/EUR", "kraken-ohlcvt", parameters).result
+        position = replace(result, quantity=Decimal(2), cash=Decimal(0), net_pnl=Decimal(5))
+        costs = AssessedShareCosts(
+            *map(Decimal, ("0", "1", "0", "0", "0.1", "100", "10", "0.02", "0.03"))
+        )
+        valuation = terminal_valuation(position, Decimal(100), replace(parameters, costs=costs))
+        self.assertEqual(valuation.exit_cost, Decimal("1.23"))
+        self.assertEqual(valuation.liquidation_return, Decimal("0.00377"))
+        self.assertIsNone(
+            terminal_valuation(position, Decimal("0.1"), parameters).liquidation_return
+        )
+
     def test_direct_encoding_preserves_report_and_window_bytes(self) -> None:
         from qtrade_research.experiment import Window, candle_window, digest
 
@@ -94,6 +173,9 @@ class BacktestTest(TestCase):
         report = run_historical(
             archive, "BTC/EUR", "kraken-ohlcvt", parse_parameters(CONFIG.read_bytes())
         )
+        self.assertEqual(report.terminal.closed_trades, 1)
+        self.assertEqual(report.terminal.exit_cost, 0)
+        self.assertEqual(report.terminal.liquidation_return, report.result.net_return)
         self.assertEqual(encode_json(report), encode_json(asdict(report)))
         bars = load_hourly(archive, "BTC/EUR", "kraken-ohlcvt").candles
         reference = digest(

@@ -1,4 +1,72 @@
+const marketNames = new Map();
+fetch("/market-names.json")
+  .then(response => response.json())
+  .then(names => {
+    for (const [symbol, name] of Object.entries(names)) {
+      if (typeof name === "string") marketNames.set(symbol, name);
+    }
+  })
+  .catch(() => {});
+
+function marketLabel(symbol) {
+  const name = marketNames.get(symbol);
+  return name ? symbol + " · " + name : symbol;
+}
+
 const translations = new Map(Object.entries({
+  "Asset": "Activo",
+  "Signal": "Señal",
+  "Observation": "Observación",
+  "Feed gap": "Hueco en los datos",
+  "missed open": "apertura omitida",
+  "order id": "ID de orden",
+  "config id": "ID de configuración",
+  "strategy": "estrategia",
+  "strategy version": "versión de estrategia",
+  "cost model version": "versión de costes",
+  "close at": "cierre",
+  "closed at": "cierre",
+  "open at": "apertura",
+  "opening": "precio de apertura",
+  "observed at": "observación",
+  "closing prices": "precios de cierre",
+  "previous close": "cierre anterior",
+  "next close": "cierre siguiente",
+  "notional limit": "límite de exposición",
+  "ready": "listo",
+  "applied": "aplicada",
+  "runner status": "estado del motor",
+  "paper observation": "observación simulada",
+  "feed gap": "hueco en los datos",
+  "command queued": "acción en cola",
+  "command applied": "acción aplicada",
+  "command rejected": "acción rechazada",
+  "action": "acción",
+  "outcome": "resultado",
+  "actor": "usuario",
+  "command id": "ID de acción",
+  "decision": "decisión",
+  "operator required": "se requiere acceso de operador",
+  "command conflict": "conflicto de referencia",
+  "Latest events first": "Más recientes primero",
+  "Last update (UTC)": "Actualización (UTC)",
+  "Last heartbeat (UTC)": "Última respuesta del motor (UTC)",
+  "State unavailable. Showing the last confirmed values.": "Estado sin actualizar. Se muestran los últimos datos confirmados.",
+  "Refresh state": "Actualizar estado",
+  "Waiting for confirmation": "Pendiente de confirmación",
+  "Receipt unknown. Retry with the same reference.": "Recepción sin confirmar. Reintenta con la misma referencia.",
+  "Command status unavailable. Checking again shortly.": "No se pudo confirmar la acción. Se volverá a consultar en breve.",
+  "Pause stops new decisions. It keeps existing orders and positions.": "Pausar detiene las nuevas decisiones y mantiene las órdenes y posiciones.",
+  "Cancel orders not yet submitted? The position stays open.": "¿Cancelar las órdenes aún sin enviar? La posición se mantiene.",
+  "Sell the simulated position? The bot will keep its current mode.": "¿Vender la posición simulada? El bot mantendrá su modo actual.",
+  "Command queued": "Acción en cola",
+  "Command applied": "Acción aplicada",
+  "Command rejected": "Acción rechazada",
+  "Runner status": "Estado del motor",
+  "Loading events…": "Cargando eventos…",
+  "Journal unavailable. Refresh to try again.": "Registro no disponible. Pulsa Actualizar para reintentar.",
+  "Connecting…": "Conectando…",
+  "Download all fills CSV": "Descargar todas las ejecuciones (CSV)",
   "Operations": "Operaciones",
   "Paper operations": "Operaciones simuladas",
   "Monitor the simulated account, control the bot and trace each execution.": "Cuenta simulada y registro de operaciones.",
@@ -10,15 +78,12 @@ const translations = new Map(Object.entries({
   "Disconnect": "Desconectar",
   "Feed and runtime details": "Datos y estado del servicio",
   "Bot controls": "Controles del bot",
-  "Commands are confirmed by the runner.": "El motor confirma las órdenes.",
   "Resume": "Reanudar",
   "Pause": "Pausar",
   "Cancel pending orders": "Cancelar órdenes pendientes",
   "Close paper position": "Cerrar posición simulada",
   "Retry last command": "Reintentar última acción",
   "Audit journal": "Registro de actividad",
-  "Signals, orders, fills and operator commands.": "Señales, órdenes, ejecuciones y acciones.",
-  "Download fills CSV": "Descargar ejecuciones CSV",
   "Order or command reference": "Referencia de orden o acción",
   "All references": "Todas las referencias",
   "Event type": "Tipo de evento",
@@ -65,9 +130,6 @@ const translations = new Map(Object.entries({
   "No events match this view.": "Sin eventos.",
   "events loaded": "eventos cargados",
   "among loaded events": "entre los eventos cargados",
-  "Command received": "Acción recibida",
-  "Close the current simulated position?": "¿Cerrar la posición simulada actual?",
-  "Cancel pending simulated orders?": "¿Cancelar las órdenes simuladas pendientes?",
   "paper": "simulación",
   "running": "activo",
   "paused": "en pausa",
@@ -157,21 +219,24 @@ const panel = `
     <label>Operations access token
       <input data-ui="token" type="password" maxlength="512" autocomplete="off" required>
     </label>
-    <button class="ops-primary">Connect</button>
+    <button data-ui="login" class="ops-primary">Connect</button>
   </form>
   <div data-ui="dashboard" hidden>
     <section class="ops-card" aria-label="Account overview">
       <div class="ops-section"><div><h2>Account overview</h2><p data-ui="role"></p></div>
-        <button data-ui="disconnect" type="button" hidden>Disconnect</button>
+        <div class="ops-refresh"><button data-ui="refresh" type="button">Refresh state</button>
+          <button data-ui="disconnect" type="button" hidden>Disconnect</button></div>
       </div>
+      <p data-ui="stale" class="ops-warning" role="alert" hidden>State unavailable. Showing the last confirmed values.</p>
       <dl class="ops-metrics" data-ui="state"></dl>
+      <p data-ui="updated"></p>
       <p class="ops-warning" data-ui="warning" role="status" hidden></p>
       <details class="ops-diagnostics"><summary>Feed and runtime details</summary>
         <dl data-ui="diagnostics"></dl>
       </details>
     </section>
     <section data-ui="controls" class="ops-card" hidden>
-      <div class="ops-section"><div><h2>Bot controls</h2><p>Commands are confirmed by the runner.</p></div></div>
+      <div class="ops-section"><div><h2>Bot controls</h2><p>Pause stops new decisions. It keeps existing orders and positions.</p></div></div>
       <div class="ops-actions">
         <button class="ops-primary" data-action="resume">Resume</button>
         <button data-action="pause">Pause</button>
@@ -180,10 +245,11 @@ const panel = `
         <button data-ui="retry" hidden>Retry last command</button>
       </div>
       <p data-ui="command" role="status" class="ops-feedback"></p>
+      <button data-ui="receipt" type="button" hidden></button>
     </section>
     <section class="ops-card" aria-label="Audit journal">
-      <div class="ops-section"><div><h2>Audit journal</h2><p>Signals, orders, fills and operator commands.</p></div>
-        <button data-ui="export" type="button">Download fills CSV</button>
+      <div class="ops-section"><div><h2>Audit journal</h2><p>Latest events first</p></div>
+        <button data-ui="export" type="button">Download all fills CSV</button>
       </div>
       <form data-ui="journal-filter" class="ops-actions">
         <label>Order or command reference
@@ -192,6 +258,13 @@ const panel = `
         <label>Event type
           <select data-ui="kind">
             <option value="">All events</option>
+            <option value="command_queued">Command queued</option>
+            <option value="command_applied">Command applied</option>
+            <option value="command_rejected">Command rejected</option>
+            <option value="signal">Signal</option>
+            <option value="paper_observation">Observation</option>
+            <option value="feed_gap">Feed gap</option>
+            <option value="runner_status">Runner status</option>
             <option value="order_intent">Order intents</option>
             <option value="order_filled">Fills</option>
             <option value="order_partial">Partial fills</option>
@@ -204,7 +277,8 @@ const panel = `
         <button>Refresh journal</button>
         <button type="button" data-ui="clear">Clear filters</button>
       </form>
-      <p data-ui="scope"></p>
+      <p data-ui="journal-error" class="ops-error" role="alert" hidden>Journal unavailable. Refresh to try again.</p>
+      <p data-ui="scope" role="status"></p>
       <div class="ops-volume" data-ui="volume"></div>
       <div class="ops-table" tabindex="0" role="region" aria-label="Journal events">
         <table>
@@ -233,6 +307,11 @@ const warnings = new Map([
 
 function label(value) {
   return typeof value === "string" ? translate(value.replaceAll("_", " ")) : "—";
+}
+
+function decimal(value) {
+  return typeof value === "string" && document.documentElement.lang === "es"
+    ? value.replace(".", ",") : value;
 }
 
 function timestamp(value) {
@@ -266,6 +345,11 @@ class BotPanel extends HTMLElement {
     let revision = 0;
     const counts = new Map();
     let lastCommand = null;
+    let snapshot = null;
+    let checked = "";
+    let stateVersion = 0;
+    let commandNote = "";
+    let lastError = "";
     let retry = null;
     let busy = false;
     let connected = false;
@@ -273,8 +357,9 @@ class BotPanel extends HTMLElement {
     let poll;
 
     const showError = (error) => {
-      element("error").hidden = !error;
-      element("error").textContent = translate(error?.message ?? "");
+      lastError = error ? (error instanceof RequestFailure ? error.message : "Operations request failed") : "";
+      element("error").hidden = !lastError;
+      element("error").textContent = translate(lastError);
     };
 
     const showLogin = () => {
@@ -283,7 +368,27 @@ class BotPanel extends HTMLElement {
       token = "";
       connected = false;
       lastCommand = null;
+      stateVersion++;
+      snapshot = null;
+      checked = "";
+      commandNote = "";
       retry = null;
+      busy = false;
+      element("stale").hidden = true;
+      element("journal-error").hidden = true;
+      element("more").hidden = true;
+      element("receipt").hidden = true;
+      element("receipt").textContent = "";
+      element("receipt").title = "";
+      element("login").disabled = false;
+      element("login").textContent = translate("Connect");
+      element("refresh").disabled = false;
+      element("token").value = "";
+      element("state").replaceChildren();
+      element("diagnostics").replaceChildren();
+      element("updated").textContent = "";
+      cursor = null;
+      query = "";
       element("connect").hidden = false;
       element("dashboard").hidden = true;
       element("command").textContent = "";
@@ -307,23 +412,27 @@ class BotPanel extends HTMLElement {
         signal: AbortSignal.any([life.signal, currentSession, AbortSignal.timeout(6000)]),
       });
       currentSession.throwIfAborted();
+      life.signal.throwIfAborted();
       if (response.status === 401) {
         showLogin();
         throw new RequestFailure(401, "Enter a valid operations token to connect.");
       }
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
+        currentSession.throwIfAborted();
         throw new RequestFailure(response.status,
           response.status === 503 ? "Paper service is offline. Start it to connect."
             : typeof payload.error === "string" ? label(payload.error) : "Operations request failed");
       }
       const body = await (path === "fills.csv" ? response.blob() : response.json());
       currentSession.throwIfAborted();
+      life.signal.throwIfAborted();
       return body;
     }
 
-    async function state() {
-      const payload = await request("state");
+    function renderState() {
+      const payload = snapshot;
+      if (!payload) return;
       connected = true;
       element("connect").hidden = true;
       element("dashboard").hidden = false;
@@ -341,26 +450,93 @@ class BotPanel extends HTMLElement {
       renderValues(element("state"), [
         ["Mode", label(current?.mode)], ["Runner", stateCode === "starting" ? "Starting"
           : stateCode === "heartbeat_stale" ? "Heartbeat stale" : label(stateCode)],
-        ["Cash · EUR", current?.cash], ["Position", current?.quantity],
+        ["Cash · EUR", decimal(current?.cash)],
+        ["Position", current?.instrument ? decimal(current.quantity) + " " + current.instrument.split("/")[0]
+          : decimal(current?.quantity)],
       ]);
+      element("updated").textContent = [
+        current?.instrument ? marketLabel(current.instrument) : null,
+        translate("Last update (UTC)") + " · " + checked,
+        translate("Queued commands") + " · " + payload.pending_commands,
+      ].filter(Boolean).join(" · ");
       renderValues(element("diagnostics"), [
+        ["Last heartbeat (UTC)", timestamp(current?.heartbeat)],
         ["Last closed candle (UTC)", timestamp(current?.last_close)],
         ["Last observation (UTC)", timestamp(current?.quote_at)],
         ["Reconciled (UTC)", timestamp(current?.last_reconciled)],
         ["Next-open lag (ms)", current?.next_open_delay_ms],
-        ["Queued commands", payload.pending_commands], ["Runtime version", payload.version],
+        ["Runtime version", payload.version],
       ]);
-      if (lastCommand) {
-        const command = await request("commands/" + lastCommand);
-        element("command").textContent = [command.action, command.status, command.outcome]
-          .filter(Boolean).map(label).join(" · ");
-        if (command.status !== "queued") lastCommand = null;
+      const pending = busy || !!retry || lastCommand?.status === "queued";
+      const unavailable = !element("stale").hidden || payload.role !== "operator";
+      for (const button of element("controls").querySelectorAll("[data-action]")) {
+        const action = button.dataset.action;
+        button.disabled = unavailable || pending ||
+          (action !== "pause" && payload.pending_commands > 0) ||
+          (action === "resume" && (stateCode !== "ready" || current?.mode !== "paused")) ||
+          (action === "pause" && current?.mode === "paused") ||
+          (action === "close_position" && !(Number(current?.quantity) > 0));
+      }
+      if (busy) element("refresh").disabled = true;
+      element("retry").hidden = !retry;
+      element("retry").disabled = unavailable || busy;
+      const receipt = retry ?? lastCommand;
+      element("receipt").hidden = !receipt;
+      element("receipt").textContent = receipt ? translate("Reference") + " · " + receipt.id.slice(0, 12) + "…" : "";
+      element("receipt").title = receipt?.id ?? "";
+      element("receipt").disabled = busy;
+      const result = commandNote ? [translate(commandNote)] :
+        [label(lastCommand?.status), lastCommand?.outcome && lastCommand.outcome !== lastCommand.status && label(lastCommand.outcome)];
+      element("command").textContent = receipt
+        ? [label(receipt.action), ...result].filter(Boolean).join(" · ") : "";
+      element("command").classList.toggle("ops-rejected", lastCommand?.status === "rejected" && !retry);
+    }
+
+    async function state() {
+      const version = ++stateVersion;
+      element("refresh").disabled = true;
+      try {
+        const payload = await request("state");
+        if (version !== stateVersion) return;
+        if (payload?.mode !== "paper" || !["operator", "auditor"].includes(payload.role) ||
+            (payload.state?.instrument != null && typeof payload.state.instrument !== "string") ||
+            !Number.isSafeInteger(payload.pending_commands) || payload.pending_commands < 0 ||
+            !(payload.state === null || ["paused", "running"].includes(payload.state?.mode))) {
+          throw new Error();
+        }
+        snapshot = payload;
+        checked = timestamp(new Date().toISOString());
+        element("stale").hidden = true;
+        renderState();
+        if (lastCommand?.status === "queued") {
+          const id = lastCommand.id;
+          try {
+            const result = await request("commands/" + id);
+            if (version !== stateVersion || id !== lastCommand?.id) return;
+            if (result.id !== id || !["queued", "applied", "rejected"].includes(result.status)) throw new Error();
+            lastCommand = result;
+            commandNote = "";
+          } catch (error) {
+            if (error.status === 401) throw error;
+            if (version !== stateVersion || id !== lastCommand?.id) return;
+            commandNote = "Command status unavailable. Checking again shortly.";
+          }
+          renderState();
+        }
+      } catch (error) {
+        if (error.status === 401) throw error;
+        if (version !== stateVersion) return;
+        if (!snapshot) throw error;
+        element("stale").hidden = false;
+        renderState();
+      } finally {
+        if (version === stateVersion) element("refresh").disabled = false;
       }
     }
 
     let events = [];
     async function journal(reset) {
-      const params = new URLSearchParams({ limit: "50" });
+      const params = new URLSearchParams({ limit: "50", order: "desc" });
       const reference = element("reference").value.trim();
       if (reference) params.set("reference", reference);
       const kind = element("kind").value;
@@ -369,7 +545,33 @@ class BotPanel extends HTMLElement {
       if (filter !== query) reset = true;
       const version = ++revision;
       if (!reset && cursor !== null) params.set("after", String(cursor));
-      const page = await request("journal?" + params);
+      element("journal-error").hidden = true;
+      element("more").disabled = true;
+      element("scope").textContent = translate("Loading events…");
+      if (reset) {
+        events = [];
+        counts.clear();
+        element("journal").replaceChildren();
+        element("volume").replaceChildren();
+        element("more").hidden = true;
+      }
+      let page;
+      try {
+        page = await request("journal?" + params);
+        if (!Array.isArray(page.items) ||
+            !page.items.every(item => item && typeof item.reference === "string" &&
+              typeof item.kind === "string" && item.payload && typeof item.payload === "object") ||
+            !(page.next_cursor === null || Number.isSafeInteger(page.next_cursor))) throw new Error();
+      } catch (error) {
+        if (error.status === 401) throw error;
+        if (version === revision) {
+          element("journal-error").hidden = false;
+          element("scope").textContent = "";
+        }
+        return;
+      } finally {
+        if (version === revision) element("more").disabled = false;
+      }
       if (version !== revision) return;
       query = filter;
       events = reset ? page.items : events.concat(page.items);
@@ -386,21 +588,21 @@ class BotPanel extends HTMLElement {
         row.insertCell().textContent = timestamp(event.time);
         row.insertCell().textContent = label(event.kind);
         const link = document.createElement("button");
-        link.textContent = event.reference;
+        link.textContent = event.reference.length > 18 ? event.reference.slice(0, 12) + "…" : event.reference;
         link.dataset.reference = event.reference;
-        link.title = translate("Show all events with this reference");
+        link.title = translate("Show all events with this reference") + " · " + event.reference;
         row.insertCell().append(link);
         const details = document.createElement("details");
         const summary = document.createElement("summary");
         const data = event.payload;
         summary.textContent = event.kind === "order_filled"
-          ? [label(data.side), data.quantity, data.instrument, "@", data.price, data.fee_currency].join(" ")
-          : label(data.reason ?? data.status ?? "Details");
+          ? [label(data.side), decimal(data.quantity), marketLabel(data.instrument), "@", decimal(data.price), data.fee_currency].join(" ")
+          : label(data.reason ?? data.outcome ?? data.action ?? data.status ?? data.decision ?? "Details");
         details.append(summary);
         details.addEventListener("toggle", () => {
           const values = document.createElement("dl");
           renderValues(values, Object.entries(data).map(([key, value]) => [
-            label(key), typeof value === "object" ? JSON.stringify(value) : value,
+            label(key), key === "instrument" ? marketLabel(value) : typeof value === "object" ? JSON.stringify(value) : value,
           ]));
           const raw = document.createElement("details");
           const title = document.createElement("summary");
@@ -441,7 +643,6 @@ class BotPanel extends HTMLElement {
     async function attempt(task, silentUnauthorized = false) {
       try {
         await task();
-        showError(null);
       } catch (error) {
         if (!life.signal.aborted && error.name !== "AbortError" &&
             !(silentUnauthorized && error.status === 401)) showError(error);
@@ -449,49 +650,89 @@ class BotPanel extends HTMLElement {
     }
 
     async function submit(command) {
-      if (busy) return;
+      if (busy || !connected || snapshot.role !== "operator" || !element("stale").hidden) return;
+      const active = session.signal;
       busy = true;
-      const buttons = Array.from(element("controls").querySelectorAll("button"));
-      buttons.forEach((button) => { button.disabled = true; });
-      await attempt(async () => {
-        try {
-          await request("commands", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(command),
-          });
-        } catch (error) {
-          retry = error.name === "AbortError" || (error.status >= 400 && error.status < 500)
-            ? null : command;
-          element("retry").hidden = !retry;
-          throw error;
+      stateVersion++;
+      showError(null);
+      retry = null;
+      lastCommand = { ...command, status: "queued" };
+      commandNote = "Waiting for confirmation";
+      renderState();
+      try {
+        const receipt = await request("commands", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(command),
+        });
+        if (receipt.id !== command.id || receipt.action !== command.action ||
+            !["queued", "applied", "rejected"].includes(receipt.status)) throw new Error();
+        lastCommand = receipt;
+        commandNote = "";
+      } catch (error) {
+        if (active.aborted || life.signal.aborted) {
+          if (error.status === 401) showError(error);
+          return;
         }
-        retry = null;
-        element("retry").hidden = true;
-        lastCommand = command.id;
-        element("command").textContent = translate("Command received");
-        await state();
-        await journal(true);
-      });
-      busy = false;
-      buttons.forEach((button) => { button.disabled = false; });
+        if (error.status >= 400 && error.status < 500 && error.status !== 408) {
+          lastCommand = { ...command, status: "rejected" };
+          commandNote = "";
+          showError(error);
+        } else {
+          retry = command;
+          lastCommand = null;
+          commandNote = "Receipt unknown. Retry with the same reference.";
+        }
+        return;
+      } finally {
+        if (!active.aborted) {
+          busy = false;
+          element("refresh").disabled = false;
+          renderState();
+        }
+      }
+      await attempt(state);
+      if (!active.aborted) await attempt(() => journal(true));
     }
 
     const on = (target, event, task) => target.addEventListener(event, task, { signal: life.signal });
     on(window, "qtrade-translated", () => {
       renderLabels();
+      element("error").textContent = translate(lastError);
       if (connected) {
         renderJournal(events, true);
-        void attempt(state);
+        renderState();
       }
     });
+    async function connect(silent) {
+      const active = session.signal;
+      showError(null);
+      element("login").disabled = true;
+      element("login").textContent = translate("Connecting…");
+      await attempt(async () => {
+        await state();
+        if (connected && !active.aborted) await journal(true);
+      }, silent);
+      if (active.aborted) return;
+      if (!connected) token = "";
+      element("login").disabled = false;
+      element("login").textContent = translate("Connect");
+    }
     on(element("connect"), "submit", (event) => {
       event.preventDefault();
-      session.abort();
-      session = new AbortController();
+      if (element("login").disabled) return;
       token = element("token").value.trim();
       element("token").value = "";
-      void attempt(async () => { await state(); await journal(true); });
+      if (!token) {
+        showError(new RequestFailure(401, "Enter a valid operations token to connect."));
+        return;
+      }
+      void connect(false);
+    });
+    on(element("refresh"), "click", () => void attempt(state));
+    on(element("receipt"), "click", () => {
+      const receipt = retry ?? lastCommand;
+      if (receipt) filterReference(receipt.id);
     });
     on(element("disconnect"), "click", () => { showLogin(); showError(null); element("token").focus(); });
     on(element("journal-filter"), "submit", (event) => {
@@ -501,10 +742,14 @@ class BotPanel extends HTMLElement {
     on(element("journal"), "click", (event) => {
       const reference = event.target.dataset.reference;
       if (!reference) return;
+      filterReference(reference);
+    });
+    function filterReference(reference) {
       element("kind").value = "";
       element("reference").value = reference;
+      element("reference").focus();
       void attempt(() => journal(true));
-    });
+    }
     on(element("clear"), "click", () => {
       element("journal-filter").reset();
       void attempt(() => journal(true));
@@ -512,6 +757,7 @@ class BotPanel extends HTMLElement {
     on(element("kind"), "change", () => void attempt(() => journal(true)));
     on(element("more"), "click", () => void attempt(() => journal(false)));
     on(element("export"), "click", () => void attempt(async () => {
+      showError(null);
       const url = URL.createObjectURL(await request("fills.csv"));
       const link = document.createElement("a");
       link.href = url;
@@ -523,20 +769,30 @@ class BotPanel extends HTMLElement {
     for (const button of this.querySelectorAll("[data-action]")) {
       on(button, "click", () => {
         const action = button.dataset.action;
-        if (action === "close_position" && !window.confirm(translate("Close the current simulated position?"))) return;
-        if (action === "cancel_pending" && !window.confirm(translate("Cancel pending simulated orders?"))) return;
+        if (action === "close_position" && !window.confirm(translate("Sell the simulated position? The bot will keep its current mode."))) return;
+        if (action === "cancel_pending" && !window.confirm(translate("Cancel orders not yet submitted? The position stays open."))) return;
         const id = Array.from(crypto.getRandomValues(new Uint8Array(32)),
           (value) => value.toString(16).padStart(2, "0")).join("");
         void submit({ id, action });
       });
     }
     const tick = async () => {
-      if (!life.signal.aborted && !document.hidden && connected && !busy) await attempt(state);
+      if (!life.signal.aborted && !document.hidden && connected && !busy && !element("refresh").disabled) await attempt(state);
       if (!life.signal.aborted) poll = setTimeout(tick, 5000);
     };
-    life.signal.addEventListener("abort", () => clearTimeout(poll));
+    on(document, "visibilitychange", () => {
+      if (!connected) return;
+      if (document.hidden) {
+        element("stale").hidden = false;
+        renderState();
+      } else if (!busy) void attempt(state);
+    });
+    life.signal.addEventListener("abort", () => {
+      clearTimeout(poll);
+      showLogin();
+    });
     if (!this.hasAttribute("data-token-required")) {
-      void attempt(async () => { await state(); await journal(true); }, true);
+      void connect(true);
     }
     poll = setTimeout(tick, 5000);
   }

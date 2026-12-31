@@ -91,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/v1/journal":
                 try:
                     query = parse_qs(url.query)
+                    order = query.get("order", ["asc"])[0]
+                    if order not in ("asc", "desc"):
+                        raise ValueError
                     after = int(query.get("after", ["0"])[0])
                     limit = int(query.get("limit", ["50"])[0])
                     reference = query.get("reference", [""])[0]
@@ -104,7 +107,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     self._reply(400, {"error": "invalid_cursor"})
                     return
-                conditions = ["id > ?"]
+                descending = order == "desc"
+                conditions = ["id < ?" if descending and after else "id > ?"]
                 arguments: list[int | str] = [after]
                 for clause, value in (
                     ("reference = ?", reference),
@@ -115,8 +119,10 @@ class Handler(BaseHTTPRequestHandler):
                     if value:
                         conditions.append(clause)
                         arguments.append(value)
+                sort = "id DESC" if descending else "id ASC"
                 rows = db.execute(
-                    f"SELECT * FROM journal WHERE {' AND '.join(conditions)} ORDER BY id LIMIT ?",
+                    f"SELECT * FROM journal WHERE {' AND '.join(conditions)} "
+                    f"ORDER BY {sort} LIMIT ?",
                     (*arguments, limit + 1),
                 ).fetchall()
                 self._reply(

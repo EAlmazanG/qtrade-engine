@@ -4,6 +4,10 @@ import { LocaleProvider, useLocale } from '../locale';
 import messages from '../es.json';
 import { ExperimentWorkbench } from './workbench';
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+}));
+
 const datasetId = 'a'.repeat(64);
 const experimentId = 'b'.repeat(64);
 const jobPath = '/api/research/experiments/' + experimentId;
@@ -39,7 +43,22 @@ beforeAll(() => {
   };
 });
 beforeEach(() => {
-  global.fetch = mockFetch;
+  global.fetch = async (input, init) => {
+    if (String(input).includes('/fee-profiles?'))
+      return {
+        ok: true,
+        json: async () => [
+          {
+            id: 'd'.repeat(64),
+            market: 'spot-EUR',
+            name: 'Kraken Pro · Taker · $0+ · 0.8%',
+            source: 'https://example.com',
+            costs: { commission_bps: '80', minimum_fee: '0' },
+          },
+        ],
+      } as Response;
+    return init ? mockFetch(input, init) : mockFetch(input);
+  };
   mockFetch.mockReset();
   window.history.replaceState(null, '', '/experiments');
 });
@@ -62,7 +81,7 @@ test('submits a batch and compares its persisted result', async () => {
     },
   }));
   render(<ExperimentWorkbench initialId="" />);
-  await screen.findByRole('option', { name: /BTC\/EUR/ });
+  expect(await screen.findByLabelText('Stored symbol')).toHaveValue('BTC/EUR');
   fireEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
   expect(
     await screen.findByRole('heading', { name: 'Experiment report' }),
@@ -84,6 +103,7 @@ test('cancels a running batch and renders its terminal status', async () => {
       if (url.endsWith('/datasets')) return catalog;
       if (url.endsWith('/experiments')) return { items: [] };
       if (url.endsWith('/cancel')) status = 'cancelled';
+      if (url.endsWith('/retry')) status = 'queued';
       return { ...job, status, completed_replays: 1 };
     },
   }));
@@ -97,6 +117,8 @@ test('cancels a running batch and renders its terminal status', async () => {
   expect(
     screen.queryByRole('button', { name: 'Cancel experiment' }),
   ).toBeNull();
+  fireEvent.click(await screen.findByText('Retry experiment'));
+  expect(await screen.findByText('Cancel experiment')).toBeVisible();
 });
 
 test('shows paired return uncertainty for the selected cost scenario', async () => {
@@ -184,16 +206,14 @@ test('loads a moving average configuration and displays the proposed periods', a
     },
   }));
   render(<ExperimentWorkbench initialId="" />);
-  await screen.findByRole('option', { name: /BTC\/EUR/ });
+  expect(await screen.findByLabelText('Stored symbol')).toHaveValue('BTC/EUR');
   fireEvent.click(
     screen.getByRole('button', { name: 'Load moving average example' }),
   );
-  fireEvent.click(screen.getByText('Fee schedule'));
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Apply 80 bps taker commission',
-    }),
-  );
+  await screen.findByText('Kraken Pro · Taker · $0+ · 0.8%');
+  fireEvent.change(screen.getByLabelText('Fee profile'), {
+    target: { value: 'public:Kraken Pro · Taker · $0+ · 0.8%' },
+  });
   fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
   const editor = screen.getByRole('textbox', {
     name: 'Experiment configuration (JSON)',
@@ -210,6 +230,15 @@ test('loads a moving average configuration and displays the proposed periods', a
   fireEvent.click(screen.getByRole('button', { name: 'Run experiment' }));
   expect(await screen.findByText('Proposed periods')).toBeVisible();
   expect(screen.getByText('2 / 4')).toBeVisible();
+  const post = mockFetch.mock.calls.find(
+    ([url, opts]) => url.endsWith('/experiments') && opts?.method === 'POST',
+  );
+  const sent = JSON.parse(post![1].body);
+  expect(sent.fee_profile).toMatchObject({
+    id: 'd'.repeat(64),
+    spread_bps: '10',
+  });
+  expect(sent.configuration.parameters.costs).toBeUndefined();
 });
 
 test('keeps the window preview and submission configuration in sync', async () => {
@@ -303,6 +332,7 @@ test('keeps experiment costs and selection rules when changing language and swit
   fireEvent.click(screen.getByText(messages['Experiment history']));
   expect(screen.queryByText(messages['Run experiment'])).toBeNull();
   fireEvent.click(screen.getByText(messages['+ New experiment']));
+  await screen.findByText('Kraken Pro · Taker · $0+ · 0.8%');
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
   const config = screen.getByLabelText<HTMLTextAreaElement>(
@@ -333,6 +363,22 @@ test('previews work and adjusts the draft budget explicitly', async () => {
   expect(screen.getByLabelText('Bar limit')).toHaveValue(240);
   fireEvent.click(screen.getByText('+ Scenario'));
   expect(screen.getByLabelText('Cost multiplier 2')).toHaveValue('3');
+  fireEvent.change(screen.getByLabelText('Cost multiplier 2'), {
+    target: { value: '2' },
+  });
+  expect(screen.getByText(/Some scenarios repeat/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Stress type 2'), {
+    target: { value: 'spread' },
+  });
+  expect(screen.queryByText(/Some scenarios repeat/)).toBeNull();
+  expect(screen.getByLabelText('Additional bps 2')).toHaveValue('5');
+  fireEvent.change(screen.getByLabelText('Stress type 1'), {
+    target: { value: 'slippage' },
+  });
+  fireEvent.change(screen.getByLabelText('Additional bps 1'), {
+    target: { value: '2,5' },
+  });
+  expect(screen.getByText(/Some scenarios repeat/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Validation policy'), {
     target: { value: 'aggregate' },
   });
@@ -365,4 +411,70 @@ test('isolates JSON changes until applied and rejects invalid drafts', async () 
   expect(
     screen.getByText('3 complete windows · 18 validation bars'),
   ).toBeVisible();
+});
+
+test('fits the selected history without changing the gap and shows both warm-up ranges', async () => {
+  mockFetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => (url.endsWith('/datasets') ? catalog : { items: [] }),
+  }));
+  render(<ExperimentWorkbench initialId="" />);
+  fireEvent.change(await screen.findByLabelText('Warm-up'), {
+    target: { value: '5' },
+  });
+  fireEvent.change(screen.getByLabelText('Gap'), { target: { value: '1' } });
+  fireEvent.click(screen.getByRole('button', { name: '4 windows' }));
+  expect(screen.getByLabelText('Training')).toHaveValue('10');
+  expect(screen.getByLabelText('Validation')).toHaveValue('5');
+  fireEvent.click(screen.getByRole('button', { name: 'Window 4' }));
+  expect(screen.getByText('21–30')).toBeVisible();
+  expect(screen.getByText('32–36')).toBeVisible();
+  expect(screen.getByText(/16–20/)).toBeVisible();
+  expect(screen.getByText(/27–31/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Validation policy'), {
+    target: { value: 'interval' },
+  });
+  expect(screen.getByText(/Too few windows to pass/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '12 windows' }));
+  fireEvent.change(screen.getByLabelText('Inspect window'), {
+    target: { value: '12' },
+  });
+  expect(screen.getByText('35–36')).toBeVisible();
+  expect(screen.queryByText(/Too few windows to pass/)).toBeNull();
+});
+
+test('loads further experiment pages and retries the failed cursor without losing prior rows', async () => {
+  const later = 'd'.repeat(64);
+  const first = {
+    ...job,
+    dataset_id: datasetId,
+    created_at: '2026-03-01T10:00:00Z',
+  };
+  let attempts = 0;
+  mockFetch.mockImplementation(async (url: string) => {
+    if (url.endsWith('/datasets'))
+      return { ok: true, json: async () => catalog };
+    if (url.endsWith('after=' + experimentId)) {
+      if (++attempts === 1) throw Error('offline');
+      return {
+        ok: true,
+        json: async () => ({
+          items: [{ ...first, id: later }],
+          next_cursor: null,
+        }),
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({ items: [first], next_cursor: experimentId }),
+    };
+  });
+  render(<ExperimentWorkbench initialId="" />);
+  fireEvent.click(screen.getByText('Experiment history'));
+  fireEvent.click(await screen.findByText('Load more'));
+  fireEvent.click(await screen.findByText('Retry'));
+  expect(await screen.findByText(later.slice(0, 12))).toBeVisible();
+  expect(screen.getByText(experimentId.slice(0, 12))).toBeVisible();
+  expect(screen.getAllByText(/BTC\/EUR/)).toHaveLength(2);
+  expect(screen.queryByText('Load more')).toBeNull();
 });

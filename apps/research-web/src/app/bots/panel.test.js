@@ -1,0 +1,110 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+
+const reply = (body, status = 200) => ({
+  ok: status < 400,
+  status,
+  json: async () => body,
+});
+const state = {
+  role: 'operator',
+  mode: 'paper',
+  pending_commands: 0,
+  state: {
+    status: 'ready',
+    mode: 'paused',
+    instrument: 'BTC/EUR',
+    quantity: '0.01',
+    cash: '100',
+  },
+};
+let status;
+let journal;
+let commands;
+
+beforeAll(async () => {
+  global.Headers ??= Map;
+  AbortSignal.any ??= (signals) => signals[0];
+  AbortSignal.timeout ??= () => new AbortController().signal;
+  AbortSignal.prototype.throwIfAborted ??= function () {
+    if (this.aborted) throw new DOMException('Aborted', 'AbortError');
+  };
+  global.fetch = jest.fn(async (path, options) => {
+    if (path === '/market-names.json') return reply({});
+    if (path.endsWith('/state'))
+      return reply(
+        {
+          ...state,
+          state: { ...state.state, heartbeat: new Date().toISOString() },
+        },
+        status,
+      );
+    if (path.includes('/journal?'))
+      return reply({ items: [], next_cursor: null }, journal);
+    if (path.endsWith('/commands')) {
+      const command = JSON.parse(options.body);
+      commands.push(command);
+      return commands.length === 1
+        ? reply({}, 503)
+        : reply({ ...command, status: 'queued' }, 202);
+    }
+    if (path.includes('/commands/'))
+      return reply({
+        ...commands.at(-1),
+        status: 'rejected',
+        outcome: 'stale_feed',
+      });
+    throw Error(path);
+  });
+  await import('../../../../ops-web/ops.js');
+});
+
+beforeEach(() => {
+  commands = [];
+  status = 200;
+  journal = 200;
+  document.body.innerHTML =
+    '<qtrade-bot-panel data-token-required></qtrade-bot-panel>';
+  fireEvent.change(screen.getByLabelText('Operations access token'), {
+    target: { value: 'fixture' },
+  });
+  fireEvent.click(screen.getByText('Connect'));
+});
+afterEach(() => document.body.replaceChildren());
+
+test('keeps state and journal errors independent and clears the session on expiry', async () => {
+  await screen.findByText('0.01 BTC');
+  journal = 503;
+  fireEvent.click(screen.getByText('Refresh journal'));
+  const unavailable = screen.getByText(/Journal unavailable/);
+  await waitFor(() => expect(unavailable).toBeVisible());
+  status = 503;
+  fireEvent.click(screen.getByText('Refresh state'));
+  const stale = screen.getByText(/State unavailable/);
+  await waitFor(() => expect(stale).toBeVisible());
+  expect(screen.getByText('Resume')).toBeDisabled();
+  status = 200;
+  fireEvent.click(screen.getByText('Refresh state'));
+  await waitFor(() => expect(stale).not.toBeVisible());
+  expect(unavailable).toBeVisible();
+  expect(screen.getByText('Resume')).toBeEnabled();
+  status = 401;
+  fireEvent.click(screen.getByText('Refresh state'));
+  await waitFor(() => expect(screen.getByText('Connect')).toBeVisible());
+  expect(screen.queryByText('0.01 BTC')).toBeNull();
+});
+
+test('retries an uncertain command with the original ID and traces a confirmed rejection', async () => {
+  await screen.findByText('0.01 BTC');
+  fireEvent.click(screen.getByText('Resume'));
+  const retry = screen.getByText('Retry last command');
+  await waitFor(() => expect(retry).toBeVisible());
+  expect(screen.getByText('Resume')).toBeDisabled();
+  fireEvent.click(retry);
+  await screen.findByText('resume · rejected · stale feed');
+  expect(commands).toHaveLength(2);
+  expect(commands[0]).toEqual(commands[1]);
+  fireEvent.click(screen.getByRole('button', { name: /Reference ·/ }));
+  expect(screen.getByLabelText('Order or command reference')).toHaveValue(
+    commands[0].id,
+  );
+});

@@ -1,18 +1,24 @@
-import { useState } from 'react';
+import { PeriodComparison, ReplayScope, basisPoints, probability } from './evidence';
+import { marketLabel, matchesSearch } from '../market-name';
+import { MarketSelector, preferred } from '../market-selector';
+import { useState, useEffect } from 'react';
 import { useLocale } from '../locale';
-import type { Dataset } from '../research-contract';
+import { finding } from './robustness';
+import { request, type Dataset } from '../research-contract';
 import { useLabel } from './picker';
 import type {
   Draft,
   Finding,
+  Signal,
   Asset,
   Options,
   Panel,
   Effect,
 } from './robustness';
-import { baseUnit, costPercent, resolution, type Report } from './contract';
+import { baseUnit, costPercent, type Report } from './contract';
 
 export function RobustSetup({
+  linked,
   value,
   change,
   library,
@@ -21,6 +27,7 @@ export function RobustSetup({
   work,
   issue,
 }: {
+  linked: boolean;
   value: Draft;
   change: (v: Draft) => void;
   library: Dataset[];
@@ -31,30 +38,28 @@ export function RobustSetup({
 }) {
   const { t, language } = useLocale();
   const patch = (v: Partial<Draft>) => change({ ...value, ...v });
-  const block = { minute: 7800, hourly: 720, daily: 252 }[
-    resolution(current.source_format)
-  ];
-  const tooShort = library.filter(
-    (x) =>
-      (current.id === x.id || value.additional.includes(x.id)) &&
-      Math.ceil((x.candle_count - Math.floor(x.candle_count * 0.7)) / block) <
-        12,
-  );
-  const [find, setFind] = useState('');
+  const [candidate, setCandidate] = useState('');
   const others = library.filter(
     (x) =>
       x.instrument !== current.instrument &&
       x.source_format === current.source_format,
   );
+  const chosenAssets = others.filter((x) => value.additional.includes(x.id));
+  const available = others.filter(
+    (x) => !chosenAssets.some((y) => y.instrument === x.instrument),
+  );
+  const next =
+    available.find((x) => x.id === candidate) ??
+    preferred(
+      available.filter((x) => x.instrument === available[0]?.instrument),
+    );
   return (
     <section className="robust-setup">
-      <h2>
-        <i>04</i>
-        {t('Validation')}
-      </h2>
+      <h2>4 · {t('Validation')}</h2>
       <label className="rb-check">
         <input
           type="checkbox"
+          disabled={linked}
           checked={value.enabled}
           onChange={(e) => patch({ enabled: e.target.checked })}
         />
@@ -114,66 +119,56 @@ export function RobustSetup({
             </label>
           </div>
           <small>{t('Exit and cost scenarios are diagnostics only.')}</small>
-          <details className="study-list">
-            <summary>
-              {t('Compare other assets')} · {value.additional.length}/3
-            </summary>
-            {!others.length && (
-              <p>{t('No other histories with this format.')}</p>
-            )}
-            {others.length > 8 && (
-              <input
-                type="search"
-                aria-label={t('Find a symbol')}
-                placeholder={t('Find a symbol')}
-                value={find}
-                onChange={(e) => setFind(e.target.value)}
-              />
-            )}
-            {others
-              .filter(
-                (x) =>
-                  value.additional.includes(x.id) ||
-                  x.instrument.includes(find.trim().toUpperCase()),
-              )
-              .map((x) => (
-                <label key={x.id} className="rb-check">
-                  <input
-                    type="checkbox"
-                    checked={value.additional.includes(x.id)}
-                    disabled={
-                      !value.additional.includes(x.id) &&
-                      (value.additional.length >= 3 ||
-                        others.some(
-                          (y) =>
-                            y.instrument === x.instrument &&
-                            value.additional.includes(y.id),
-                        ))
-                    }
-                    onChange={(e) =>
+          {!linked && (
+            <details className="study-list">
+              <summary>
+                {t('Compare other assets')} · {value.additional.length}/3
+              </summary>
+              {!others.length && (
+                <p>{t('No other histories with this format.')}</p>
+              )}
+              {chosenAssets.map((x) => (
+                <div key={x.id} className="asset-tools">
+                  <span>
+                    {marketLabel(x.instrument)} · {baseUnit(x.source_format)} ·{' '}
+                    {x.id.slice(0, 8)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
                       patch({
-                        additional: e.target.checked
-                          ? [...value.additional, x.id]
-                          : value.additional.filter((id) => id !== x.id),
+                        additional: value.additional.filter(
+                          (id) => id !== x.id,
+                        ),
                       })
                     }
-                  />
-                  {x.instrument} · {x.first_opened_at.slice(0, 10)} –{' '}
-                  {x.last_closed_at.slice(0, 10)} · {x.id.slice(0, 6)}
-                </label>
+                  >
+                    {t('Remove')} {x.instrument}
+                  </button>
+                </div>
               ))}
-          </details>
+              {next && value.additional.length < 3 && (
+                <>
+                  <MarketSelector
+                    items={available}
+                    selected={next}
+                    change={setCandidate}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patch({ additional: [...value.additional, next.id] })
+                    }
+                  >
+                    {t('Add asset')} · {next.instrument}
+                  </button>
+                </>
+              )}
+            </details>
+          )}
           <p>
             {t('Estimated bar visits')} · {work.toLocaleString(language)}
           </p>
-          {tooShort.length > 0 && (
-            <p className="rb-warning">
-              {tooShort.map((x) => x.instrument).join(', ')} ·{' '}
-              {t(
-                'Validation cannot reach 12 blocks. Results will be descriptive only.',
-              )}
-            </p>
-          )}
           {issue && <p role="alert">{t(issue)}</p>}
         </>
       )}
@@ -181,9 +176,19 @@ export function RobustSetup({
   );
 }
 
-type Entry = { asset: Asset; panel: Panel; item: Finding };
-const grades = ['stable', 'sensitive', 'unconfirmed', 'insufficient'];
-function weakest(items: Effect[]) {
+type Entry = { asset: Asset; panel: Panel; item: Signal };
+function evidence(item: Signal) {
+  return item.review_ready ? 'For review' : item.grade;
+}
+const grades = [
+  'For review',
+  'stable',
+  'sensitive',
+  'unconfirmed',
+  'limited',
+  'insufficient',
+];
+function weakest(items: Pick<Effect, 'excess'>[]) {
   return items.reduce((a, b) =>
     (b.excess ?? -Infinity) < (a.excess ?? -Infinity) ? b : a,
   );
@@ -209,15 +214,15 @@ export function RobustResults({
   const [horizon, setHorizon] = useState('');
   const [query, setQuery] = useState('');
   const [grade, setGrade] = useState('');
-  const [chosen, setChosen] = useState<Finding>();
+  const [chosen, setChosen] = useState<Signal>();
   const [limit, setLimit] = useState(40);
   const unit = baseUnit(report.config.source);
-  const fmt = (n: number | null) =>
-    n === null ? '—' : n.toLocaleString(language, { maximumFractionDigits: 2 });
+  const fmt = (n: number | null) => basisPoints(n, language);
   const clock = (s: string) => (s === 'base' ? unit : s);
-  const title = (x: Finding) =>
+  const title = (x: Signal) =>
     label(x.pattern, report.config.combination?.length ? unit : undefined);
   const entries: Entry[] = [];
+  const counts = new Map<string, number>();
   for (const asset of assets)
     for (const panel of asset.reports)
       for (const item of panel.rows)
@@ -226,19 +231,23 @@ export function RobustResults({
           (!frame || panel.frame === frame) &&
           (!symbol || symbol === asset.id) &&
           (!horizon || Number(horizon) === item.horizon) &&
-          (!grade || grade === item.grade) &&
-          (!query || title(item).toLowerCase().includes(query.toLowerCase()))
-        )
-          entries.push({ asset, panel, item });
+          (!query || matchesSearch(title(item) + ' ' + item.pattern, query))
+        ) {
+          const rating = evidence(item);
+          counts.set(rating, (counts.get(rating) ?? 0) + 1);
+          if (!grade || grade === rating) entries.push({ asset, panel, item });
+        }
   entries.sort(
     (a, b) =>
-      grades.indexOf(a.item.grade) - grades.indexOf(b.item.grade) ||
+      grades.indexOf(evidence(a.item)) - grades.indexOf(evidence(b.item)) ||
       b.item.validation[0].pairs - a.item.validation[0].pairs ||
       a.item.pattern.localeCompare(b.item.pattern),
   );
   const shown = entries.slice(0, limit);
   const current = shown.find((x) => x.item === chosen) ?? shown[0];
-  const activePanel = assets.find((a) => a.id === symbol) ?? assets[0];
+  const frames = [
+    ...new Set(assets.flatMap((a) => a.reports.map((p) => p.frame))),
+  ];
   const select = (
     name: string,
     value: string,
@@ -269,7 +278,8 @@ export function RobustResults({
     <section className="rb-results">
       <div className="lab-tools">
         <h2>
-          {t('Robustness')} · {assets.map((a) => a.instrument).join(' / ')}
+          {t('Robustness')} ·{' '}
+          {assets.map((a) => marketLabel(a.instrument)).join(' / ')}
         </h2>
         <a href={'/api/research/patterns/' + id + '/report'} download>
           {t('Download JSON')} ↓
@@ -277,14 +287,31 @@ export function RobustResults({
       </div>
       <p>
         {t('Development split')} 70 / 30 · {t('Cost')}{' '}
-        {costPercent(report.config.cost_bps, language)} % ·{' '}
-        {t('Correction factor')} × {report.family_size.toLocaleString(language)}
+        {report.config.additional_costs
+          ? assets
+              .map(
+                (asset) =>
+                  asset.instrument +
+                  ' ' +
+                  costPercent(
+                    report.config.additional_costs?.[asset.id] ??
+                      report.config.cost_bps,
+                    language,
+                  ) +
+                  ' %',
+              )
+              .join(' · ')
+          : costPercent(report.config.cost_bps, language) + ' %'}{' '}
+        · {t('Correction factor')} ×{' '}
+        {report.family_size.toLocaleString(language)}
       </p>
-      {side === 'short' && (
-        <p>
-          {t('Short simulation excludes borrowing availability and financing.')}
-        </p>
-      )}
+      {report.config.calendars &&
+        Object.values(report.config.calendars).includes(null) && (
+          <p>
+            {t('Findings using unverified calendars are excluded from review.')}
+          </p>
+        )}
+      <ReplayScope source={report.config.source} short={side === 'short'} />
       <div className="rb-filters">
         {select(
           'Direction',
@@ -298,14 +325,14 @@ export function RobustResults({
           symbol,
           setSymbol,
           ['', ...assets.map((x) => x.id)],
-          [t('All'), ...assets.map((x) => x.instrument)],
+          [t('All'), ...assets.map((x) => marketLabel(x.instrument))],
         )}
         {select(
           'Timeframe',
           frame,
           setFrame,
-          ['', ...activePanel.reports.map((p) => p.frame)],
-          [t('All'), ...activePanel.reports.map((p) => clock(p.frame))],
+          ['', ...frames],
+          [t('All'), ...frames.map(clock)],
         )}
         {select(
           'Horizon',
@@ -319,7 +346,7 @@ export function RobustResults({
           grade,
           setGrade,
           ['', ...grades],
-          [t('All'), ...grades.map((g) => t(g))],
+          [t('All'), ...grades.map((g) => t(g) + ' · ' + (counts.get(g) ?? 0))],
         )}
         <input
           aria-label={t('Find pattern')}
@@ -328,6 +355,7 @@ export function RobustResults({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setLimit(40);
             setChosen(undefined);
           }}
         />
@@ -338,8 +366,9 @@ export function RobustResults({
           a.reports.map((p) => (
             <section key={a.id + p.frame}>
               <strong>
-                {a.instrument} · {clock(p.frame)} · {t('Validation from')}{' '}
-                {p.split.slice(0, 16).replace('T', ' ')} UTC
+                {marketLabel(a.instrument)} · {clock(p.frame)} ·{' '}
+                {t('Validation from')} {p.split.slice(0, 16).replace('T', ' ')}{' '}
+                UTC
               </strong>
               <small>
                 {t('Block size')} {p.block} · {t('Separation')} {p.gap}{' '}
@@ -363,10 +392,30 @@ export function RobustResults({
         )}
       </details>
       <p>
-        {t(
-          'Validation results in bps. Only signals with matched observations in either period are shown.',
-        )}{' '}
-        · {entries.length}
+        <strong role="status">
+          {t('Results')} · {entries.length.toLocaleString(language)}
+        </strong>
+        {(query || grade || horizon || symbol || frame) && (
+          <button
+            className="rb-reset"
+            onClick={() => {
+              setFrame('');
+              setSymbol('');
+              setHorizon('');
+              setQuery('');
+              setGrade('');
+              setChosen(undefined);
+              setLimit(40);
+            }}
+          >
+            {t('Clear filters')}
+          </button>
+        )}
+        <small>
+          {t(
+            'Validation in bps. Net uses the baseline control sample. Excess shows the weakest comparison.',
+          )}
+        </small>
       </p>
       <div className="rb-layout">
         <div className="rb-list">
@@ -385,13 +434,13 @@ export function RobustResults({
               <span>
                 {title(x)}
                 <small>
-                  {asset.instrument} · {clock(panel.frame)} → {x.horizon} ×{' '}
-                  {unit}
+                  {marketLabel(asset.instrument)} · {clock(panel.frame)} →{' '}
+                  {x.horizon} × {unit}
                 </small>
               </span>
               <span>{fmt(x.validation[0].net)}</span>
               <span>{fmt(weakest(x.validation).excess)}</span>
-              <span className={'rb-' + x.grade}>{t(x.grade)}</span>
+              <span className={'rb-' + x.grade}>{t(evidence(x))}</span>
             </button>
           ))}
           {!entries.length && (
@@ -405,6 +454,15 @@ export function RobustResults({
         </div>
         {current && (
           <Evidence
+            id={id}
+            key={[
+              current.asset.id,
+              current.panel.frame,
+              current.item.side,
+              current.item.pattern,
+              current.item.horizon,
+            ].join('/')}
+            family={report.family_size}
             entry={current}
             entries={assets}
             options={options}
@@ -420,6 +478,8 @@ export function RobustResults({
 }
 
 function Evidence({
+  id,
+  family,
   entry,
   entries,
   options,
@@ -428,6 +488,8 @@ function Evidence({
   reuse,
   manual,
 }: {
+  id: string;
+  family: number;
   entry: Entry;
   entries: Asset[];
 
@@ -439,91 +501,190 @@ function Evidence({
 }) {
   const { t, language } = useLocale();
   const label = useLabel();
-  const { item: x, asset, panel } = entry;
+  const { item, asset, panel } = entry;
+  const [detail, setDetail] = useState<Finding>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    if (!('detail' in item)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void request('patterns/' + id + '/report?finding=' + item.detail, {
+      signal,
+    })
+      .then((value) => {
+        if (
+          !finding(value) ||
+          value.pattern !== item.pattern ||
+          value.side !== item.side ||
+          value.horizon !== item.horizon ||
+          value.grade !== item.grade ||
+          value.review_ready !== item.review_ready
+        )
+          throw Error('Mismatched study evidence');
+        if (!signal.aborted) setDetail(value);
+      })
+      .catch(() => {
+        if (!signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [id, item, attempt]);
+  const x = 'detail' in item ? detail : item;
+  if (!x)
+    return (
+      <aside>
+        {failed ? (
+          <p role="alert">
+            {t('Failed to load data')}{' '}
+            <button
+              onClick={() => {
+                setFailed(false);
+                retry((n) => n + 1);
+              }}
+            >
+              {t('Retry')}
+            </button>
+          </p>
+        ) : (
+          <p role="status">{t('Loading…')}</p>
+        )}
+      </aside>
+    );
+  const reference = x.validation[0];
 
-  const fmt = (n: number | null) =>
-    n === null ? '—' : n.toLocaleString(language, { maximumFractionDigits: 2 });
+  const fmt = (n: number | null) => basisPoints(n, language);
   const frame = panel.frame === 'base' ? unit : panel.frame;
   return (
     <aside>
       <small>
-        {asset.instrument} · {frame} → {x.horizon} × {unit} ·{' '}
+        {marketLabel(asset.instrument)} · {frame} → {x.horizon} × {unit} ·{' '}
         {t(x.side === 'long' ? 'Long' : 'Short')}
       </small>
       <h3>{title}</h3>
-      <strong className={'rb-' + x.grade}>{t(x.grade)}</strong>
+      <strong className={'rb-' + x.grade}>{t(evidence(x))}</strong>
+      {x.grouped_adjusted !== undefined &&
+        (x.grade === 'stable' || x.grade === 'sensitive') && (
+          <p>
+            {t('Grouped sign check')} ·{' '}
+            <strong>
+              {x.grouped_adjusted === null
+                ? t('Too few groups')
+                : probability(x.grouped_adjusted, language)}
+            </strong>
+            <br />
+            <small>
+              {t(
+                x.grouped_adjusted === null
+                  ? 'A longer sample is needed to check dependence.'
+                  : x.grouped_adjusted > 0.05
+                    ? 'The effect does not hold across groups of five blocks.'
+                    : 'The effect also passes across groups of five blocks.',
+              )}
+            </small>
+          </p>
+        )}
+      {x.joint_adjusted !== undefined && (
+        <>
+          <p>
+            {t('Adjusted joint p')} ·{' '}
+            <strong>{probability(x.joint_adjusted, language)}</strong>
+          </p>
+          <small>
+            {t('The weakest comparison across both periods must pass 0.05.')}
+          </small>
+          <p>
+            {t('Aligned closes')} · {panel.aligned?.join(' / ')}
+            <br />
+            {t('Joint signals')} · {panel.joint_hits?.join(' / ')}
+            <br />
+            <small>
+              {t('Discovery')} / {t('Validation')}
+            </small>
+          </p>
+        </>
+      )}
       <p>
         {t(
-          x.grade === 'insufficient'
-            ? 'Each period needs 30 pairs and 12 non-tied blocks per comparison.'
-            : x.grade === 'stable'
-              ? 'Both periods passed. Validation stayed profitable at the highest cost.'
-              : x.grade === 'sensitive'
-                ? 'Both periods passed, but the highest cost erased the validation gain.'
-                : 'Not all comparisons had positive net returns and adjusted evidence in both periods.',
+          x.grade === 'limited'
+            ? 'Even unanimous blocks cannot pass the multiple testing correction.'
+            : x.grade === 'insufficient'
+              ? 'At least one comparison lacks enough pairs or blocks for the sign test.'
+              : x.grade === 'stable'
+                ? 'Both periods passed. Validation stayed profitable at the highest cost.'
+                : x.grade === 'sensitive'
+                  ? 'Both periods passed, but the highest cost erased the validation gain.'
+                  : 'Not all comparisons had positive net returns and adjusted evidence in both periods.',
         )}
       </p>
+      <p>
+        {t('Validation net after costs')} ·{' '}
+        <strong>
+          {fmt(reference.net)} {t('bps')}
+        </strong>
+      </p>
+      <small>
+        {t(
+          'Excess compares matched returns. Equal costs cancel. Correlated blocks can overstate evidence.',
+        )}
+      </small>
+      <details className="rb-guide">
+        <summary>{t('How to read the checks')}</summary>
+        <small>
+          {t(
+            'Each control needs positive net and excess, a majority of positive blocks and adjusted p ≤ 0.05 in both periods.',
+          )}
+        </small>
+        <small>
+          {t(
+            'The sign test needs 30 pairs and 12 non-tied blocks. The table shows the minimum blocks needed to pass after correction, even with unanimous signs.',
+          )}
+        </small>
+        <small>
+          {t(
+            'A dash means unavailable. An exclamation mark flags a missed threshold. 100 bps = 1%.',
+          )}
+        </small>
+      </details>
       {x.controls.map((c, i) => (
         <section key={c}>
           <h4>
-            {t('Against')}{' '}
-            {c === 'none' ? t('No conditions met') : label(c, frame)}
+            {c === 'none'
+              ? t('Baseline · no conditions met')
+              : t('Against') + ' ' + label(c, frame)}
           </h4>
+          <PeriodComparison
+            discovery={x.discovery[i]}
+            validation={x.validation[i]}
+            family={family}
+          />
+          <small>{t('Validation')}</small>
           <dl>
-            {[x.discovery[i], x.validation[i]].map((v, j) => (
-              <div key={j}>
-                <dt>
-                  {t(j ? 'Validation' : 'Discovery')} · {v.pairs} {t('Pairs')}
-                </dt>
-                <dd>
-                  {fmt(v.excess)} {t('bps')}
-                </dd>
-              </div>
-            ))}
-            <div>
-              <dt>{t('positive blocks')}</dt>
-              <dd>
-                {x.validation[i].wins}/{x.validation[i].blocks}
-              </dd>
-            </div>
-            <div>
-              <dt>{t('Adjusted p-value')}</dt>
-              <dd>
-                {x.validation[i].adjusted?.toLocaleString(language, {
-                  maximumSignificantDigits: 3,
-                }) ?? '—'}
-              </dd>
-            </div>
             <div>
               <dt>{t('Block median (bps)')}</dt>
               <dd>{fmt(x.validation[i].median_block)}</dd>
             </div>
             <div>
-              <dt>{t('95% interval')}</dt>
+              <dt>{t('Median 95% interval · unadjusted')}</dt>
               <dd>{x.validation[i].interval?.map(fmt).join(' … ') ?? '—'}</dd>
             </div>
+            {x.validation[i].grouped && (
+              <div>
+                <dt>
+                  {t('Positive groups of')} {x.validation[i].grouped.width}{' '}
+                  {t('blocks')}
+                </dt>
+                <dd>
+                  {x.validation[i].grouped.blocks
+                    ? x.validation[i].grouped.wins +
+                      '/' +
+                      x.validation[i].grouped.blocks
+                    : '—'}
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
       ))}
-      <details>
-        <summary>{t('Discovery evidence')}</summary>
-        <dl>
-          {x.discovery.map((v, i) => (
-            <div key={x.controls[i]}>
-              <dt>
-                {i === 0 ? t('No conditions met') : label(x.controls[i], frame)}{' '}
-                · {v.wins}/{v.blocks}
-              </dt>
-              <dd>
-                {t('Adjusted p-value')}{' '}
-                {v.adjusted?.toLocaleString(language, {
-                  maximumSignificantDigits: 3,
-                }) ?? '—'}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </details>
       <details open>
         <summary>{t('Net by cost (bps)')}</summary>
         <dl>
@@ -588,9 +749,11 @@ function Evidence({
                 );
               return (
                 <div key={a.id}>
-                  <dt>{a.instrument}</dt>
+                  <dt>{marketLabel(a.instrument)}</dt>
                   <dd>
-                    {y ? t(y.grade) + ' · ' + fmt(y.validation[0].net) : '—'}
+                    {y
+                      ? t(evidence(y)) + ' · ' + fmt(y.validation[0].net)
+                      : '—'}
                   </dd>
                 </div>
               );

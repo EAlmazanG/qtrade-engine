@@ -1,24 +1,32 @@
+import { EntryPreview } from '../entry-preview';
+import type { Dataset } from '../research-contract';
+import { FeePicker } from '../fee-picker';
+import { feeModel, feeMarket } from '../fee-profiles';
 import { SelectionRules } from './selection-rules';
 import { CommissionModel } from '../commission-model';
 import { CostScenarios } from './cost-scenarios';
 import { useRef, type ReactNode } from 'react';
 import { useLocale } from '../locale';
 import { Parameter } from '../parameter';
-import { labels, type Estimate } from './estimate';
+import { WindowPreview } from './window-preview';
+import { fitWindows, labels, type Estimate } from './estimate';
 export function WindowPlan({
+  dataset,
   preview,
-  currency,
   children,
   bars,
   update,
 }: {
+  dataset?: Dataset;
   preview: Estimate;
   bars: number;
   children?: ReactNode;
-  currency: 'EUR' | 'USD';
   update: (text: string) => void;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const market = dataset && feeMarket(dataset);
+  const equity = market === 'us';
+  const currency = equity || market === 'spot-USD' ? 'USD' : 'EUR';
   const previousFees = useRef<Record<string, unknown>>({});
   const { value, plan, count, requiredWarmup, stress } = preview;
   const {
@@ -27,7 +35,11 @@ export function WindowPlan({
     gap_bars: gap,
     warmup_bars: warm,
   } = plan;
-  const width = warm + train + gap + Math.min(count, 5) * test;
+  const required = preview.requiredFolds;
+  const suggested = [...new Set([2, 4, 12, required])]
+    .filter((n) => n >= required)
+    .sort((a, b) => a - b);
+  const preparation = Math.max(warm, requiredWarmup);
   const parameters =
     'parameters' in value &&
     value.parameters &&
@@ -44,12 +56,7 @@ export function WindowPlan({
     'rules' in value && value.rules && typeof value.rules === 'object'
       ? value.rules
       : {};
-  const model =
-    'sell_assessment_bps' in costs
-      ? 'assessed'
-      : 'commission_per_share' in costs
-        ? 'shares'
-        : 'notional';
+  const model = feeModel(costs);
   function edit(patch: object) {
     update(JSON.stringify({ ...value, ...patch }, null, 2));
   }
@@ -101,8 +108,46 @@ export function WindowPlan({
       <div className="section-heading">
         <h2>{t('3 · Validation windows')}</h2>
         <span>
-          {bars.toLocaleString()} {t('bars')}
+          {bars.toLocaleString(language)} {t('bars')}
         </span>
+      </div>
+      <p className="window-intro">
+        {t(
+          'Each window selects settings on earlier bars and tests them on the next period. Validation periods never overlap.',
+        )}
+      </p>
+      <div className="window-fit">
+        <span>{t('Fit to history')}</span>
+        {suggested.map((n) => {
+          const fit = fitWindows(bars, preparation, gap, n);
+          return (
+            fit && (
+              <button
+                key={n}
+                type="button"
+                onClick={() =>
+                  edit({
+                    windows: { ...plan, ...fit, warmup_bars: preparation },
+                  })
+                }
+                aria-pressed={
+                  test === fit.test_bars &&
+                  train === fit.training_bars &&
+                  warm === preparation
+                }
+              >
+                {n} {t('windows')}
+              </button>
+            )
+          );
+        })}
+        {!fitWindows(bars, preparation, gap, required) && (
+          <span className="field-error">
+            {t('Minimum history')} ·{' '}
+            {(preparation + gap + 2 + 2 * required).toLocaleString(language)}{' '}
+            {t('bars')}
+          </span>
+        )}
       </div>
       <div className="plan-fields">
         {Object.entries(labels).map(([key, label]) => (
@@ -142,51 +187,21 @@ export function WindowPlan({
         </div>
       )}
       {count >= 2 ? (
-        <>
-          <p>
-            {count} {t('complete windows ·')} {count * test}{' '}
-            {t('validation bars')}{' '}
-          </p>
-          <div className="folds" aria-label={t('First validation windows')}>
-            {Array.from({ length: Math.min(count, 5) }, (_, index) => (
-              <div key={index}>
-                <span>{index + 1}</span>
-                <div
-                  style={{
-                    gridTemplateColumns: [
-                      index * test,
-                      warm,
-                      train,
-                      gap,
-                      test,
-                      width - warm - train - gap - (index + 1) * test,
-                    ]
-                      .map((n) => n + 'fr')
-                      .join(' '),
-                  }}
-                >
-                  <i />
-                  <i className="warm" />
-                  <i className="train" />
-                  <i className="gap" />
-                  <i className="test" />
-                  <i />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="legend">
-            <span>{t('Warm-up')}</span>
-            <span>{t('Training')}</span>
-            <span>{t('Gap')}</span>
-            <span>{t('Validation')}</span>
-          </div>
-        </>
+        <WindowPreview
+          key={[train, test, gap, warm, dataset?.id].join('/')}
+          preview={preview}
+          bars={bars}
+        />
       ) : (
         <p className="error">
           {t('Two windows need at least')}{' '}
-          {warm + Math.max(train, 2) + gap + 2 * Math.max(test, 2)}{' '}
-          {t('bars. Training and validation each require at least two.')}{' '}
+          {(
+            warm +
+            Math.max(train, 2) +
+            gap +
+            2 * Math.max(test, 2)
+          ).toLocaleString(language)}{' '}
+          {t('bars. Training and validation each require at least two.')}
         </p>
       )}
       {settings.length > 0 && (
@@ -203,12 +218,12 @@ export function WindowPlan({
                 unit={
                   key === 'initial_cash'
                     ? currency
-                    : currency === 'USD'
+                    : equity
                       ? 'whole shares'
                       : 'units'
                 }
                 value={String(current)}
-                min={key === 'order_quantity' && currency === 'USD' ? 1 : 0}
+                min={key === 'order_quantity' && equity ? 1 : 0}
                 change={(raw) =>
                   update(
                     JSON.stringify(
@@ -221,11 +236,23 @@ export function WindowPlan({
               />
             ))}
           </div>
+          <EntryPreview dataset={dataset} parameters={parameters} />
         </>
       )}
       <div>
         <h2>{t('5 · Execution costs')}</h2>
-        {(currency === 'USD' || model !== 'notional') && (
+        {market && (
+          <FeePicker
+            market={market}
+            costs={costs}
+            apply={(fees) => {
+              if (!fees) return;
+              previousFees.current = {};
+              edit({ parameters: { ...parameters, costs: fees } });
+            }}
+          />
+        )}
+        {(equity || model !== 'notional') && (
           <CommissionModel model={model} change={switchFees} />
         )}
         <div className="plan-fields">
@@ -255,7 +282,11 @@ export function WindowPlan({
           })}
         </div>
         {children}
-        <CostScenarios items={stress} change={(stress) => edit({ stress })} />
+        <CostScenarios
+          costs={costs}
+          items={stress}
+          change={(stress) => edit({ stress })}
+        />
       </div>
       <SelectionRules
         rules={{ ...rules }}

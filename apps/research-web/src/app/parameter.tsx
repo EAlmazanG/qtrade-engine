@@ -106,7 +106,7 @@ export function Parameter({
   max,
   min = 0,
 }: Props) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const id = useId();
   const key = name.replace('costs.', '');
   const amount = Number(value);
@@ -164,11 +164,13 @@ export function Parameter({
             onChange={(event) => change(event.target.value.replace(',', '.'))}
           />
           <small>
-            {unit === 'whole shares'
-              ? t('shares')
-              : unit === 'bps per side'
-                ? t('bps/side')
-                : t(unit)}
+            {unit === 'bars' && amount === 1
+              ? t('bar')
+              : unit === 'whole shares'
+                ? t('shares')
+                : unit === 'bps per side'
+                  ? t('bps/side')
+                  : t(unit)}
           </small>
           {whole && (
             <button
@@ -195,7 +197,10 @@ export function Parameter({
 
       {quantitative && Number.isFinite(amount) && value && (
         <small className="conversion">
-          {Number((amount / 100).toFixed(8))}%
+          {(amount / 10000).toLocaleString(language, {
+            style: 'percent',
+            maximumFractionDigits: 8,
+          })}
         </small>
       )}
       {key === 'initial_cash' && (

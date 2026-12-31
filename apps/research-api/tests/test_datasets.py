@@ -46,6 +46,7 @@ async def test_register_retry_and_read(client: AsyncClient) -> None:
     assert created.json() == repeated.json() == retrieved.json()
     assert retrieved.json()["candle_count"] == 3
     assert retrieved.json()["instrument"] == "BTC/EUR"
+    assert retrieved.json()["fee_market"] == "spot-EUR"
     assert "payload" not in retrieved.json()
 
     listed = await client.get(COLLECTION)
@@ -145,3 +146,154 @@ async def test_extend_from_rest_only_uses_closed_consistent_hours(client: AsyncC
             assert response.json()["candle_count"] == 4
             body["stop"] = "2026-01-01T14:00:00Z"
             assert (await client.post(path, json=body)).status_code == 422
+
+
+def test_relationship_uses_only_closed_fresh_context_once() -> None:
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    from qtrade_engine.backtest import Candle
+    from qtrade_research.pattern_lab import Sample
+
+    from app.modules.market_relationship import aligned_pairs
+
+    def bar(hour: int, duration: int = 1, reset: bool = False) -> Sample:
+        start = datetime(2020, 1, 1, hour, tzinfo=UTC)
+        candle = Candle(start, start + timedelta(hours=duration), *map(Decimal, [2, 3, 1, 2, 4]))
+        return Sample(candle, reset=reset)
+
+    target = [bar(1), bar(2), bar(3), bar(5), bar(6, reset=True)]
+    context = [bar(0, 2), bar(3), bar(5)]
+    assert list(aligned_pairs(target, context, timedelta(0))) == [(context[0], target[1])]
+    assert list(aligned_pairs(target, context, timedelta(hours=1))) == [
+        (context[0], target[1]),
+        (context[1], target[3]),
+    ]
+    assert not list(aligned_pairs(target, [bar(0, 2, reset=True)], timedelta(hours=1)))
+    with pytest.raises(ValueError):
+        list(aligned_pairs(target, context, timedelta(minutes=-1)))
+
+
+def test_catalog_resolves_versions_by_timeframe_and_excludes_archived(tmp_path: Path) -> None:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from app.modules.datasets.model import DatasetRecord
+    from app.modules.datasets.series_catalog import describe, resolve
+    from app.modules.pattern_archive import register
+
+    def archive(count: int) -> bytes:
+        raw = BytesIO()
+        with ZipFile(raw, "w") as archive:
+            archive.writestr(
+                "metadata.json",
+                json.dumps(
+                    {
+                        "format": "pattern-daily",
+                        "symbol": "TEST",
+                        "kind": "ETF",
+                        "source": "fixture",
+                        "sha256": "a" * 64,
+                    }
+                ),
+            )
+            archive.writestr(
+                "bars.csv",
+                "".join(
+                    f"{i * 86400},{i * 86400 + 3600},10,12,8,11,30,0\n" for i in range(4, 4 + count)
+                ),
+            )
+        return raw.getvalue()
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'catalog.sqlite3'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        with pytest.raises(ValueError, match="require a calendar"):
+            register(db, archive(2))
+        short = register(db, archive(2), allow_legacy_calendar=True)
+        long = register(db, archive(3), allow_legacy_calendar=True)
+        selected = resolve(db, "us:TEST@1d")
+        assert selected.id == long
+        view = describe(db, [selected])[0]
+        assert view.asset_type == "etf" and view.research_only
+        assert resolve(db, short).id == short
+        with pytest.raises(ValueError):
+            resolve(db, "us:TEST@1m")
+        db.get_one(DatasetRecord, long).archived = True
+        db.flush()
+        assert resolve(db, "us:TEST@1d").id == short
+        with pytest.raises(ValueError):
+            resolve(db, long)
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("fmt", "symbol", "reference", "start", "step"),
+    [
+        ("pattern-minute", "TEST", "us:TEST@1m", 4 * 86400 + 52200, 60),
+        ("pattern-spot-daily", "BTC/EUR", "spot:BTC/EUR@1d", 2 * 86400, 86400),
+    ],
+)
+def test_pattern_only_clocks(
+    tmp_path: Path, fmt: str, symbol: str, reference: str, start: int, step: int
+) -> None:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from app.modules.datasets.series_catalog import describe, resolve
+    from app.modules.pattern_archive import register, unpack
+    from app.modules.pattern_worker import load_samples
+
+    def bundle(offset: int) -> bytes:
+        raw = BytesIO()
+        with ZipFile(raw, "w") as archive:
+            archive.writestr(
+                "metadata.json",
+                json.dumps(
+                    {
+                        "symbol": symbol,
+                        "format": fmt,
+                        "source": "fixture",
+                        "sha256": "a" * 64,
+                        "kind": "ETF" if step == 60 else "SPOT",
+                    }
+                ),
+            )
+            archive.writestr(
+                "bars.csv",
+                "".join(
+                    f"{t},{t + step},10,12,8,11,30,0\n"
+                    for t in (start + offset + i * step for i in [0, 1, 3])
+                ),
+            )
+        return raw.getvalue()
+
+    with pytest.raises(ValueError):
+        unpack(bundle(1))
+    engine = create_engine(f"sqlite:///{tmp_path / 'clock.sqlite3'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        register(db, bundle(0), allow_legacy_calendar=True)
+        row = resolve(db, reference)
+        view = describe(db, [row])[0]
+        assert view.research_only and view.asset_type == ("etf" if step == 60 else "crypto")
+        assert view.fee_market == ("us" if step == 60 else "spot-EUR")
+        with pytest.raises(ValueError):
+            _ = row.replay_format
+        samples = load_samples(db, row)
+        assert [x.reset for x in samples] == [False, False, True]
+        assert samples[0].session_open == (step == 60)
+        assert samples[1].slot == (1 if step == 60 else 0)
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("symbol", "expected"),
+    [("BTC/USD", "spot-USD"), ("BTC/EUR", "spot-EUR"), ("BTC/USDT", None), ("EUR", None)],
+)
+def test_spot_profile_market_is_explicit(symbol: str, expected: str | None) -> None:
+    from app.modules.datasets.model import DatasetRecord
+
+    for source in ("pattern-hourly", "pattern-spot-daily"):
+        dataset = DatasetRecord(instrument=symbol, source_format=source)
+        assert dataset.fee_market == expected

@@ -1,3 +1,4 @@
+import { Capabilities } from '../capabilities';
 import { PageTitle } from '../locale';
 import { ExperimentWorkbench } from './workbench';
 
@@ -15,6 +16,7 @@ export default async function ExperimentsPage({
     <main className="research">
       <header className="research-header">
         <PageTitle name="Experiments" />
+        <Capabilities />
       </header>
       <ExperimentWorkbench initialId={initialId} />
     </main>

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from datetime import date, datetime
-from decimal import Decimal, DecimalException
+from decimal import ROUND_HALF_EVEN, Context, Decimal, DecimalException, localcontext
 from hashlib import sha256
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -12,7 +12,6 @@ from qtrade_engine.backtest import (
     AssessedShareCosts,
     BacktestResult,
     Candle,
-    CloseThreshold,
     EquityPoint,
     ExecutionCosts,
     ShareExecutionCosts,
@@ -20,7 +19,19 @@ from qtrade_engine.backtest import (
     run_backtest,
 )
 from qtrade_engine.equity_replay import EquitySession, replay_equity
-from qtrade_engine.moving_average import MAX_AVERAGE_PERIOD, MovingAverage
+
+from qtrade_research.strategy_schema import (
+    ParameterValidationError as ParameterValidationError,
+)
+from qtrade_research.strategy_schema import (
+    StrategyId as StrategyId,
+)
+from qtrade_research.strategy_schema import (
+    StrategyModel,
+    decimal_parameter,
+    definition,
+    start_strategy,
+)
 
 if TYPE_CHECKING:
     from qtrade_research.alpaca_evidence import SnapshotFeed, SnapshotProvider
@@ -34,20 +45,17 @@ EQUITY_SERIES_FORMAT: Final = "us-equity-series"
 EQUITY_MODEL_VERSION = "us-equity-minute-next-open-v1"
 EquitySourceFormat = Literal["us-equity-session", "us-equity-series", "us-equity-daily"]
 ResearchSourceFormat = SourceFormat | EquitySourceFormat
-StrategyId = Literal["close-threshold", "moving-average"]
 
 
 @dataclass(frozen=True)
 class Parameters:
-    strategy: CloseThreshold | MovingAverage
+    strategy: StrategyModel
     costs: ExecutionCosts
     initial_cash: Decimal
     order_quantity: Decimal
 
     def start_strategy(self) -> Strategy:
-        if isinstance(self.strategy, MovingAverage):
-            return self.strategy.start()
-        return self.strategy
+        return start_strategy(self.strategy)
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,39 @@ class EquityManifest(Manifest):
 
 
 @dataclass(frozen=True)
+class TerminalValuation:
+    version: int
+    closed_trades: int
+    quantity: Decimal
+    mark: Decimal
+    exit_cost: Decimal
+    liquidation_return: Decimal | None
+
+
+def terminal_valuation(
+    result: BacktestResult, mark: Decimal, parameters: Parameters
+) -> TerminalValuation:
+    closed = sum(fill.signal.side == "sell" for fill in result.fills)
+    quantity = result.quantity
+    if not quantity:
+        return TerminalValuation(1, closed, quantity, mark, Decimal(0), result.net_return)
+    costs = parameters.costs
+    with localcontext(Context(prec=34)):
+        price = costs.execution_price(mark, "sell")
+        proceeds = quantity * price
+        fees = costs.commission(proceeds, quantity=quantity)
+        if isinstance(costs, AssessedShareCosts):
+            fees += costs.assess_sale(price, quantity)
+        exit_cost = quantity * (mark - price) + fees
+        liquidation_return = (
+            (result.net_pnl - exit_cost) / parameters.initial_cash
+            if result.cash + proceeds >= fees
+            else None
+        )
+        return TerminalValuation(1, closed, quantity, mark, exit_cost, liquidation_return)
+
+
+@dataclass(frozen=True)
 class Report:
     schema_version: int
     run_id: str
@@ -79,6 +120,7 @@ class Report:
     last_closed_at: datetime
     skipped_open_candles: int
     result: BacktestResult
+    terminal: TerminalValuation
 
 
 def parse_parameters(raw: bytes, strategy: StrategyId = "close-threshold") -> Parameters:
@@ -86,10 +128,69 @@ def parse_parameters(raw: bytes, strategy: StrategyId = "close-threshold") -> Pa
 
 
 def validate_parameters(value: object, strategy: StrategyId = "close-threshold") -> Parameters:
-    strategy_keys = (
-        {"fast_period", "slow_period"} if strategy == "moving-average" else {"threshold"}
+    spec = definition(strategy)
+    payload = _read_object(
+        value, {"initial_cash", "order_quantity", "costs"} | {field[0] for field in spec.fields}
     )
-    payload = _read_object(value, {"initial_cash", "order_quantity", "costs"} | strategy_keys)
+    initial_cash = decimal_parameter(payload["initial_cash"], "initial_cash", positive=True)
+    order_quantity = decimal_parameter(payload["order_quantity"], "order_quantity", positive=True)
+    model = spec.parse(payload)
+    return Parameters(model, validate_costs(payload["costs"]), initial_cash, order_quantity)
+
+
+@dataclass(frozen=True)
+class EntryQuote:
+    reference_price: Decimal
+    execution_price: Decimal
+    commission: Decimal
+    required_cash: Decimal
+    shortfall: Decimal
+
+
+def quote_entry(
+    costs: ExecutionCosts, reference: Decimal, quantity: Decimal, cash: Decimal, *, equity: bool
+) -> EntryQuote:
+    if not all(value.is_finite() and value > 0 for value in (reference, quantity, cash)):
+        raise ValueError("Price, order quantity and starting cash must be positive")
+    if equity and quantity != quantity.to_integral_value():
+        raise ValueError("Equity orders require whole shares")
+    if not equity and isinstance(costs, ShareExecutionCosts):
+        raise ValueError("Per-share fees require US equities")
+    with localcontext(Context(prec=34)):
+        price = costs.execution_price(reference, "buy")
+        notional = price * quantity
+        fee = costs.commission(notional, quantity=quantity)
+        required = notional + fee
+        return EntryQuote(reference, price, fee, required, max(Decimal(0), fee - (cash - notional)))
+
+
+def estimate_study_cost(
+    model: ExecutionCosts, reference_price: str | None, quantity_input: str | None, *, equity: bool
+) -> Decimal:
+    if isinstance(model, ShareExecutionCosts) and not equity:
+        raise ValueError("Per-share fees require US equities")
+    with localcontext() as context:
+        context.prec = 256
+        context.rounding = ROUND_HALF_EVEN
+        if (quantity_input is None) != (reference_price is None) or (
+            quantity_input is None and (isinstance(model, ShareExecutionCosts) or model.minimum_fee)
+        ):
+            raise ValueError("Provide reference_price and quantity")
+        price = Decimal(reference_price or "1")
+        quantity = Decimal(quantity_input or "1")
+        if price <= 0 or quantity <= 0 or (equity and quantity != quantity.to_integral_value()):
+            raise ValueError("Expected a positive reference order and whole equity shares")
+        amount = price * quantity
+        fees = 2 * model.commission(amount, quantity=quantity)
+        if isinstance(model, AssessedShareCosts):
+            fees += model.assess_sale(price, quantity)
+        total = fees * 10000 / amount + model.spread_bps + 2 * model.slippage_bps
+        if total >= Decimal("9999.99995"):
+            raise ValueError("Estimated cost must be below 10000 bps")
+        return total.quantize(Decimal("0.0001"), rounding=ROUND_HALF_EVEN)
+
+
+def validate_costs(cost_input: object) -> ExecutionCosts:
     base_cost_fields = {"commission_bps", "minimum_fee", "spread_bps", "slippage_bps"}
     share_cost_fields = {"commission_per_share", "maximum_fee_bps"}
     assessment_fields = {
@@ -97,7 +198,6 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
         "sell_assessment_per_share",
         "maximum_sell_share_assessment",
     }
-    cost_input = payload["costs"]
     assessments = isinstance(cost_input, dict) and bool(cost_input.keys() & assessment_fields)
     per_share = assessments or (
         isinstance(cost_input, dict) and bool(cost_input.keys() & share_cost_fields)
@@ -106,21 +206,10 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
     costs = _read_object(
         cost_input, expected_costs | assessment_fields if assessments else expected_costs
     )
-    initial_cash = _number(payload["initial_cash"], "initial_cash", positive=True)
-    order_quantity = _number(payload["order_quantity"], "order_quantity", positive=True)
-    model: CloseThreshold | MovingAverage
-    if strategy == "moving-average":
-        fast = _period(payload["fast_period"], "fast_period")
-        slow = _period(payload["slow_period"], "slow_period")
-        if fast >= slow:
-            raise ParameterValidationError("slow_period", "Slow period must exceed fast period")
-        model = MovingAverage(fast, slow)
-    else:
-        model = CloseThreshold(_number(payload["threshold"], "threshold", positive=True))
-    commission = _number(costs["commission_bps"], "costs.commission_bps")
-    minimum = _number(costs["minimum_fee"], "costs.minimum_fee")
-    spread = _number(costs["spread_bps"], "costs.spread_bps")
-    slippage = _number(costs["slippage_bps"], "costs.slippage_bps")
+    commission = decimal_parameter(costs["commission_bps"], "costs.commission_bps")
+    minimum = decimal_parameter(costs["minimum_fee"], "costs.minimum_fee")
+    spread = decimal_parameter(costs["spread_bps"], "costs.spread_bps")
+    slippage = decimal_parameter(costs["slippage_bps"], "costs.slippage_bps")
     execution: ExecutionCosts
     try:
         execution = ExecutionCosts(commission, minimum, spread, slippage)
@@ -133,8 +222,8 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
             raise ParameterValidationError(
                 "costs.commission_bps", "Use zero bps with per-share fees"
             )
-        share_fee = _number(costs["commission_per_share"], "costs.commission_per_share")
-        maximum_fee = _number(costs["maximum_fee_bps"], "costs.maximum_fee_bps")
+        share_fee = decimal_parameter(costs["commission_per_share"], "costs.commission_per_share")
+        maximum_fee = decimal_parameter(costs["maximum_fee_bps"], "costs.maximum_fee_bps")
         if assessments:
             execution = AssessedShareCosts(
                 commission,
@@ -143,17 +232,19 @@ def validate_parameters(value: object, strategy: StrategyId = "close-threshold")
                 slippage,
                 share_fee,
                 maximum_fee,
-                _number(costs["sell_assessment_bps"], "costs.sell_assessment_bps"),
-                _number(costs["sell_assessment_per_share"], "costs.sell_assessment_per_share"),
-                _number(
+                decimal_parameter(costs["sell_assessment_bps"], "costs.sell_assessment_bps"),
+                decimal_parameter(
+                    costs["sell_assessment_per_share"], "costs.sell_assessment_per_share"
+                ),
+                decimal_parameter(
                     costs["maximum_sell_share_assessment"], "costs.maximum_sell_share_assessment"
                 ),
             )
-            return Parameters(model, execution, initial_cash, order_quantity)
+            return execution
         execution = ShareExecutionCosts(
             commission, minimum, spread, slippage, share_fee, maximum_fee
         )
-    return Parameters(model, execution, initial_cash, order_quantity)
+    return execution
 
 
 def run_historical(
@@ -187,6 +278,7 @@ def run_normalized(dataset: Dataset, manifest: Manifest) -> Report:
         dataset.candles[-1].closed_at,
         dataset.skipped_open_candles,
         result,
+        terminal_valuation(result, dataset.candles[-1].closing, parameters),
     )
 
 
@@ -241,6 +333,7 @@ def run_equity_sessions(sessions: tuple[EquitySession, ...], manifest: Manifest)
         sessions[-1].candles[-1].closed_at,
         0,
         result,
+        terminal_valuation(result, sessions[-1].candles[-1].closing, parameters),
     )
 
 
@@ -327,30 +420,3 @@ def _read_object(value: object, keys: set[str]) -> dict[str, object]:
     if not isinstance(value, dict) or value.keys() != keys:
         raise ValueError(f"Expected configuration fields: {', '.join(sorted(keys))}")
     return {key: value[key] for key in keys}
-
-
-class ParameterValidationError(ValueError):
-    def __init__(self, field: str, message: str) -> None:
-        self.field = field
-        super().__init__(message)
-
-
-def _number(value: object, name: str, *, positive: bool = False) -> Decimal:
-    if not isinstance(value, str):
-        raise ParameterValidationError(name, "Enter a decimal string")
-    try:
-        number = Decimal(value)
-    except DecimalException as error:
-        raise ParameterValidationError(name, "Enter a valid decimal") from error
-    if not number.is_finite() or number < 0 or (positive and number == 0):
-        message = "Enter a positive decimal" if positive else "Enter a non-negative decimal"
-        raise ParameterValidationError(name, message)
-    return number
-
-
-def _period(value: object, field: str) -> int:
-    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 5:
-        period = int(value)
-        if 1 <= period <= MAX_AVERAGE_PERIOD:
-            return period
-    raise ParameterValidationError(field, f"Enter a whole number from 1 to {MAX_AVERAGE_PERIOD}")

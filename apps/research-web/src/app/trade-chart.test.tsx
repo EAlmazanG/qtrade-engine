@@ -92,3 +92,56 @@ test('pans and zooms locally while preserving split prices and restoring the tra
     global.fetch = original;
   }
 });
+
+test('retries missing prices, inspects the selected sale and hides trade overlays', async () => {
+  const original = global.fetch;
+  const fetch = jest
+    .fn()
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        start: 0,
+        stop: 15,
+        step: 1,
+        items: points.map(() => ['10', '12', '8', '11']),
+        splits: [],
+      }),
+    });
+  global.fetch = fetch;
+  try {
+    render(
+      <TradeChart
+        trade={{ entry, exit }}
+        side="sell"
+        points={points}
+        runId="fixture"
+        currency="USD"
+      />,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Historical prices unavailable',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const chart = await screen.findByRole('slider');
+    expect(chart.getAttribute('aria-valuetext')).toContain('00:09 UTC');
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+    expect(chart.getAttribute('aria-valuetext')).toContain('00:08 UTC');
+    fireEvent.keyDown(chart, { key: 'Home' });
+    expect(chart.getAttribute('aria-valuetext')).toContain('00:09 UTC');
+    fireEvent.click(screen.getByRole('button', { name: 'Focus entry' }));
+    expect(chart.getAttribute('aria-valuetext')).toContain('00:06 UTC');
+    fireEvent.click(screen.getByLabelText('Candles only'));
+    expect(
+      screen
+        .getByRole('img')
+        .querySelectorAll('circle, line[stroke-dasharray="5 4"]'),
+    ).toHaveLength(0);
+    expect(
+      screen.getByRole('img').querySelectorAll('rect').length,
+    ).toBeGreaterThan(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    global.fetch = original;
+  }
+});

@@ -58,6 +58,20 @@ class PaperRunnerTest(TestCase):
         self.runner = Runner(self.path, self.config, self.venue)
         self.candles = load_hourly(FIXTURE.read_bytes(), "BTC/EUR", "kraken-ohlcvt").candles
 
+    def test_existing_account_recovers_instrument_only_from_verified_configuration(self) -> None:
+        with connect(self.path) as db, db:
+            db.execute("ALTER TABLE bot DROP COLUMN instrument")
+            db.execute("UPDATE bot SET cash='966', quantity='1'")
+        migrate(self.path)
+        with self.assertRaises(ValueError):
+            Runner(self.path, replace(self.config, instrument="ETH/EUR"), self.venue)
+        with connect(self.path) as db:
+            self.assertIsNone(db.execute("SELECT instrument FROM bot").fetchone()[0])
+        Runner(self.path, self.config, self.venue)
+        with connect(self.path) as db:
+            account = db.execute("SELECT instrument,cash,quantity FROM bot").fetchone()
+        self.assertEqual(tuple(account), ("BTC/EUR", "966", "1"))
+
     def command(self, action: str, number: int) -> str:
         identifier = f"{number:064x}"
         with connect(self.path) as db, db:

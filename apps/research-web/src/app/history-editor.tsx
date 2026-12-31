@@ -1,3 +1,4 @@
+import { marketLabel } from './market-name';
 import { useEffect, useRef, useState } from 'react';
 import { type Dataset, datasets, request } from './research-contract';
 import { useLocale } from './locale';
@@ -152,7 +153,7 @@ export function HistoryEditor({
       aria-label={t(item ? 'Edit history' : 'Removed histories')}
     >
       <div className="section-heading">
-        <h2>{item ? item.instrument : t('Removed histories')}</h2>
+        <h2>{item ? marketLabel(item.instrument) : t('Removed histories')}</h2>
         <button disabled={busy} onClick={close}>
           {t('Close ×')}
         </button>
@@ -309,7 +310,8 @@ export function HistoryEditor({
           {removed.map((row) => (
             <div className="section-heading" key={row.id}>
               <span>
-                {row.instrument} · {row.first_opened_at.slice(0, 10)} –{' '}
+                {marketLabel(row.instrument)} ·{' '}
+                {row.first_opened_at.slice(0, 10)} –{' '}
                 {row.last_closed_at.slice(0, 10)} · {row.id.slice(0, 8)}
               </span>
               <button

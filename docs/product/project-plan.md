@@ -1,8 +1,6 @@
 # qtrade-engine
 
-Propuesta para revisar en la rama de definición. El objetivo es investigar estrategias con datos reales, evaluar su robustez en local y operar bots supervisados en un servicio independiente instalado en el VPS del portal anfitrión.
-
-Para los riesgos, las condiciones de viabilidad y las pruebas recomendadas, consulta la [revisión de viabilidad](feasibility-review.md).
+Use the [generated format and strategy matrix](../architecture/backend.md#generated-research-capabilities) for current support and the [research review](research-audit.md) for measured limitations. The historical roadmap below describes planned scope. See the [feasibility review](feasibility-review.md) for operating risks.
 
 ## Alcance y criterios de aceptación
 

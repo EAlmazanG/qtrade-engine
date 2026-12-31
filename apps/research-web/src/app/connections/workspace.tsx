@@ -1,5 +1,6 @@
 'use client';
 
+import { marketLabel } from '../market-name';
 import { useLocale } from '../locale';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
@@ -83,6 +84,7 @@ function previousWeekdayInNewYork() {
 export function Connections() {
   const { t } = useLocale();
   const [editing, setEditing] = useState<Provider>();
+  const [attempt, setAttempt] = useState(0);
   const [connections, setConnections] = useState<ConnectionStatus>();
   const [pending, setPending] = useState<Provider | 'history'>();
   const [message, setMessage] = useState('');
@@ -123,18 +125,13 @@ export function Connections() {
           setDay(previousWeekdayInNewYork());
         }
       })
-      .catch((failure: unknown) => {
-        if (current)
-          setError(
-            failure instanceof Error
-              ? failure.message
-              : 'Connection status unavailable',
-          );
+      .catch(() => {
+        if (current) setError('Cannot reach the local market data service.');
       });
     return () => {
       current = false;
     };
-  }, []);
+  }, [attempt]);
 
   async function act(action: Provider | 'history', task: () => Promise<void>) {
     setPending(action);
@@ -197,6 +194,22 @@ export function Connections() {
     <div className="connections-grid">
       <div className="connection-list">
         <h2>{t('Market data providers')}</h2>
+        {!connections && error && (
+          <div className="connection-retry">
+            <span className="error" role="alert">
+              {t(error)}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setAttempt((n) => n + 1);
+              }}
+            >
+              {t('Retry')}
+            </button>
+          </div>
+        )}
         {providers.map((provider) => (
           <section className="connection-card" key={provider.id}>
             <div className="connection-heading">
@@ -215,10 +228,13 @@ export function Connections() {
                   ? t('Saved for this session')
                   : connections
                     ? t('Not connected')
-                    : t('Status unavailable')}
+                    : error
+                      ? t('Status unavailable')
+                      : t('Checking…')}
               </span>
               <button
                 type="button"
+                disabled={!connections || locked}
                 aria-expanded={editing === provider.id}
                 onClick={() =>
                   setEditing(editing === provider.id ? undefined : provider.id)
@@ -382,13 +398,18 @@ export function Connections() {
                 disabled={locked}
                 required
               />
+              {symbols.length > 0 && !issue && (
+                <small aria-hidden="true">
+                  {symbols.map(marketLabel).join(', ')}
+                </small>
+              )}
             </label>
             <div className="export-action" aria-live="polite">
               {evidence ? (
                 <>
                   <span title={evidence.snapshot_id}>
                     {evidence.observations.toLocaleString()} {t('minute bars')}{' '}
-                    · {symbols.join(', ')}
+                    · {symbols.map(marketLabel).join(', ')}
                   </span>
                   <a download href={'/api/local/history/' + evidence.bundle}>
                     ↓ {t('Download ZIP')}
@@ -419,7 +440,7 @@ export function Connections() {
           {t(message)}
         </p>
       )}
-      {error && (
+      {connections && error && (
         <p className="error connection-feedback" role="alert">
           {t(error)}
         </p>

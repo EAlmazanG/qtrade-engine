@@ -19,13 +19,14 @@ from qtrade_research.backtest import (
     run_equity_sessions,
     run_normalized,
 )
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.session import SessionLocal, engine
 from app.modules.datasets.model import DatasetRecord
 from app.modules.datasets.storage import open_market_reader, read_dataset, read_equity_bundle
 from app.modules.experiments.worker import process_experiment, recover_experiments
+from app.modules.jobs import claim
 from app.modules.pattern_worker import process_pattern, recover_patterns
 from app.modules.runs.model import RunRecord, RunSummaryRecord
 
@@ -44,22 +45,10 @@ def recover_interrupted(sessions: sessionmaker[Session]) -> None:
 
 
 def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | None = None) -> bool:
-    queued = (
-        select(RunRecord.id)
-        .where(RunRecord.status == "queued")
-        .order_by(RunRecord.created_at, RunRecord.id)
-        .limit(1)
-        .scalar_subquery()
-    )
-    with sessions.begin() as database:
-        run_id = database.scalar(
-            update(RunRecord)
-            .where(RunRecord.id == queued)
-            .values(status="running")
-            .returning(RunRecord.id)
-        )
-    if run_id is None:
+    claimed = claim(sessions, RunRecord)
+    if claimed is None:
         return False
+    run_id, generation = claimed
 
     summary = None
     report = None
@@ -126,16 +115,21 @@ def process_next(sessions: sessionmaker[Session], market: DuckDBPyConnection | N
         error_code = "run_failed"
 
     with sessions.begin() as database:
-        database.execute(
+        saved = database.scalar(
             update(RunRecord)
-            .where(RunRecord.id == run_id)
+            .where(
+                RunRecord.id == run_id,
+                RunRecord.status == "running",
+                RunRecord.generation == generation,
+            )
+            .returning(RunRecord.id)
             .values(
                 status="completed" if report is not None else "failed",
                 report=report,
                 error_code=error_code,
             )
         )
-        if report is not None and summary is not None:
+        if saved is not None and report is not None and summary is not None:
             database.add(RunSummaryRecord(run_id=run_id, payload=summary))
     return True
 

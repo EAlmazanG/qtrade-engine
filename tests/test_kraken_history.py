@@ -15,6 +15,9 @@ from qtrade_research.experiment_batch import run_prepared_batch
 from qtrade_research.experiment_spec import Budget, parse_experiment
 from qtrade_research.kraken_history import partition_history
 from qtrade_research.kraken_rolling import merge_snapshots
+from qtrade_research.pattern_coverage import coverage, segmented_samples
+from qtrade_research.pattern_pipeline import market
+from qtrade_research.pattern_robustness import scan_frame
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -36,6 +39,23 @@ def _rest_snapshot(*offsets: int, count: int = 2, price: str = "100") -> bytes:
 
 
 class KrakenHistoryTest(TestCase):
+    def test_coverage_excludes_short_runs_and_restarts_at_each_gap(self) -> None:
+        raw = _rows(*range(720), *range(721, 1440), *range(1441, 2162))
+        samples = segmented_samples("BTC/EUR", raw, START, START + 2161 * HOUR)
+        self.assertEqual(len(samples), 1440)
+        self.assertEqual([i for i, x in enumerate(samples) if x.reset], [0, 720])
+        self.assertEqual(samples[720].bar.opened_at, START + 1441 * HOUR)
+        for frame in ("base", "2h"):
+            events = scan_frame(samples, "kraken-ohlcvt", frame, (), lambda: None)
+            self.assertNotEqual(events[719].segment, events[720].segment)
+            self.assertEqual(events[720].context[1], "unknown")
+
+    def test_matched_patterns_can_fail_the_block_requirement(self) -> None:
+        checks = coverage(market(0, "null", 1440), 21)
+        self.assertEqual(len(checks), 35)
+        self.assertTrue(all(row["both_periods"] == 0 for row in checks))
+        self.assertGreater(checks[0]["discovery"]["matched"], 0)
+
     def test_rest_extension_preserves_exact_overlap_and_excludes_current_bar(self) -> None:
         first = _rest_snapshot(0, 1, 2)
         second = _rest_snapshot(1, 2, 3)
@@ -55,6 +75,56 @@ class KrakenHistoryTest(TestCase):
             merge_snapshots([first, _rest_snapshot(2, 3, 4)], "BTC/EUR")
         with self.assertRaisesRegex(ValueError, "No observed trades"):
             merge_snapshots([first, _rest_snapshot(1, 2, 3, count=0)], "BTC/EUR")
+
+    def test_batch_matches_all_pattern_bars_and_resets_before_replay(self) -> None:
+        raw = _rows(*range(30), 32, 33, *range(36, 66))
+        output = BytesIO()
+        with ZipFile(output, "w") as archive:
+            partition_history({"BTC/EUR": raw}, START, START + 66 * HOUR, 1, archive)
+        spec = parse_experiment(json.loads(CONFIG.read_bytes()))
+
+        digest = sha256(raw).hexdigest()
+
+        def replay(*, volume=12, extra_reset=False, source=digest):
+            patterns = BytesIO()
+            with ZipFile(patterns, "w") as archive:
+                archive.writestr(
+                    "metadata.json",
+                    json.dumps(
+                        {
+                            "format": "pattern-hourly",
+                            "symbol": "BTC/EUR",
+                            "source": "fixture",
+                            "sha256": source,
+                        }
+                    ),
+                )
+                rows = []
+                for line in raw.decode().splitlines():
+                    stamp = int(line.split(",")[0])
+                    offset = (stamp - int(START.timestamp())) // 3600
+                    reset = offset in (0, 32, 36) or (extra_reset and offset == 2)
+                    size = volume if offset == 32 else 12
+                    rows.append(f"{stamp},{stamp + 3600},100,105,95,101,{size},{int(reset)}")
+                archive.writestr("bars.csv", "\n".join(rows))
+            return run_prepared_batch(
+                output.getvalue(),
+                "BTC/EUR",
+                spec,
+                Budget(42, 10000),
+                pattern_archive=patterns.getvalue(),
+            )
+
+        result = replay()
+        verified = result["identity"]["pattern_history"]
+        self.assertEqual((verified["matched_bars"], verified["matched_segments"]), (62, 3))
+        self.assertEqual(len(result["segments"]), 2)
+        with self.assertRaisesRegex(ValueError, "sources differ"):
+            replay(source="0" * 64)
+        with self.assertRaisesRegex(ValueError, "histories differ"):
+            replay(volume=11)
+        with self.assertRaisesRegex(ValueError, "histories differ"):
+            replay(extra_reset=True)
 
     def test_batch_checks_total_budget_and_resets_at_each_segment(self) -> None:
         interval = BytesIO()

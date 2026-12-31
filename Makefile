@@ -14,7 +14,7 @@ SCOPE ?= all
 PAPER ?= 0
 LIVE ?= 0
 
-.PHONY: help setup up down logs status demo benchmark benchmark-parallel ci lint typecheck format test \
+.PHONY: help setup up down logs status demo benchmark benchmark-charts benchmark-parallel ci lint typecheck format test \
 	docs-check docs-suggest compose-check stage ops-config ops-up ops-down ops-logs migrate worker backfill
 
 help:
@@ -26,6 +26,7 @@ help:
 	  'make down          Stop local services' \
 	  'make setup         Install locked dependencies and Git hooks' \
 	  'make demo          Run the hourly backtest fixture' \
+	  'make benchmark-charts  Measure verified chart reads and zoom' \
 	  'make benchmark-parallel  Compare serial and parallel fold reports' \
 	  'make benchmark     Measure synthetic replay and reporting' \
 	  'make ci            Run all repository checks' \
@@ -116,6 +117,9 @@ endif
 ifneq ($(filter all web,$(SCOPE)),)
 	@$(WEB) test -- --runInBand
 endif
+
+benchmark-charts:
+	@$(PY_API) python ../../scripts/benchmark_charts.py $(BENCH_ARGS)
 
 benchmark-parallel:
 	@PYTHONPATH=$(RESEARCH_PYTHONPATH) $(PYTHON) scripts/benchmark_parallel.py

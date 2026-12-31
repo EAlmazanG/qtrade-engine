@@ -1,6 +1,10 @@
+import { terminal, type Terminal } from '../research-contract';
+
 type Status = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export type Job = {
+  dataset_id?: string;
+  created_at?: string;
   id: string;
   status: Status;
   completed_replays: number;
@@ -24,6 +28,8 @@ export type Trial = {
     total_cost: string;
     fills: number;
     rejected_orders?: number;
+    terminal?: Terminal;
+    pending_side?: 'buy' | 'sell' | null;
   } | null;
 };
 
@@ -44,7 +50,42 @@ export type Rules = {
   maximum_drawdown: string;
   aggregate?: { folds: number; fills: number; wins: number; lower?: string };
 };
+const codes = [
+  'missing',
+  'simulation',
+  'tie',
+  'fills',
+  'drawdown',
+  'orders',
+  'return',
+  'benchmark',
+  'windows',
+  'wins',
+  'compound',
+  'excess',
+  'lower',
+] as const;
+export type Failure = {
+  code: (typeof codes)[number];
+  actual: string | number | null;
+  limit: string | number | null;
+  scenario: string | null;
+  block_length: number | null;
+  upper_95: string | null;
+};
+export type WindowChecks = {
+  window: number;
+  training: Record<string, Failure[]>;
+  validation: Record<string, Failure[]>;
+};
+type Decision = {
+  duplicate_scenarios?: Record<string, string>;
+  version: 1;
+  windows: WindowChecks[];
+  failures: Failure[];
+};
 export type ExperimentReport = {
+  decision?: Decision;
   instrument?: string;
   rules?: Rules;
   currency: 'EUR' | 'USD';
@@ -55,6 +96,7 @@ export type ExperimentReport = {
   proposed_periods?: Periods | null;
   folds: Fold[];
   scenarios: string[];
+  shocks?: Record<string, { component: 'spread' | 'slippage'; bps: string }>;
   multipliers?: Record<string, string>;
 };
 
@@ -99,6 +141,8 @@ function job(value: unknown): value is Job {
   return (
     record(value) &&
     typeof value.id === 'string' &&
+    (value.dataset_id === undefined || typeof value.dataset_id === 'string') &&
+    (value.created_at === undefined || typeof value.created_at === 'string') &&
     ['queued', 'running', 'completed', 'failed', 'cancelled'].some(
       (item) => item === value.status,
     ) &&
@@ -122,6 +166,10 @@ function trial(value: unknown): value is Trial {
     metrics === null ||
     (record(metrics) &&
       typeof metrics.fills === 'number' &&
+      (metrics.terminal === undefined || terminal(metrics.terminal)) &&
+      (metrics.pending_side == null ||
+        metrics.pending_side === 'buy' ||
+        metrics.pending_side === 'sell') &&
       (metrics.rejected_orders === undefined ||
         typeof metrics.rejected_orders === 'number') &&
       [
@@ -170,10 +218,75 @@ export function readJob(value: unknown): Job {
   if (job(value)) return value;
   throw new Error('The API returned an invalid experiment');
 }
-export function readHistory(value: unknown): Job[] {
-  if (record(value) && Array.isArray(value.items) && value.items.every(job))
-    return value.items;
+export function readHistory(value: unknown) {
+  if (
+    record(value) &&
+    Array.isArray(value.items) &&
+    value.items.every(job) &&
+    (value.next_cursor == null ||
+      (typeof value.next_cursor === 'string' &&
+        /^[a-f0-9]{64}$/.test(value.next_cursor)))
+  )
+    return { items: value.items as Job[], next: value.next_cursor ?? '' };
   throw new Error('The API returned an invalid experiment catalog');
+}
+function failures(value: unknown): value is Failure[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item: unknown) => {
+      if (
+        !record(item) ||
+        !codes.some((code) => code === item.code) ||
+        !optionalText(item.scenario)
+      )
+        return false;
+      const operand = (v: unknown) =>
+        decimal(v) || (typeof v === 'number' && Number.isSafeInteger(v));
+      if (item.code === 'lower')
+        return (
+          decimal(item.actual) &&
+          decimal(item.limit) &&
+          decimal(item.upper_95) &&
+          Number.isSafeInteger(item.block_length)
+        );
+      if (item.block_length !== null || item.upper_95 !== null) return false;
+      return item.code === 'tie' ||
+        item.code === 'simulation' ||
+        item.code === 'benchmark'
+        ? item.actual === null && item.limit === null
+        : operand(item.actual) && operand(item.limit);
+    })
+  );
+}
+function decision(value: unknown, folds: Fold[]): value is Decision {
+  return (
+    record(value) &&
+    value.version === 1 &&
+    (value.duplicate_scenarios === undefined ||
+      (record(value.duplicate_scenarios) &&
+        !Array.isArray(value.duplicate_scenarios) &&
+        Object.values(value.duplicate_scenarios).every(
+          (x) => typeof x === 'string',
+        ))) &&
+    failures(value.failures) &&
+    Array.isArray(value.windows) &&
+    value.windows.length === folds.length &&
+    value.windows.every((row: unknown, index: number) => {
+      if (!record(row) || row.window !== index + 1) return false;
+      const { training, validation } = row;
+      return (
+        record(training) &&
+        !Array.isArray(training) &&
+        Object.values(training).every(failures) &&
+        record(validation) &&
+        !Array.isArray(validation) &&
+        Object.values(validation).every(failures) &&
+        folds[index].validation.every((pair) =>
+          Object.hasOwn(validation, pair.scenario),
+        )
+      );
+    })
+  );
 }
 export function readReport(value: unknown): ExperimentReport {
   if (
@@ -185,7 +298,8 @@ export function readReport(value: unknown): ExperimentReport {
     optionalText(value.proposed_threshold) &&
     (value.proposed_periods == null || periods(value.proposed_periods)) &&
     Array.isArray(value.folds) &&
-    value.folds.every(fold)
+    value.folds.every(fold) &&
+    (value.decision === undefined || decision(value.decision, value.folds))
   ) {
     const identity = record(value.identity) ? value.identity : {};
     const source = identity.source_format;
@@ -215,11 +329,21 @@ export function readReport(value: unknown): ExperimentReport {
         : undefined;
     const stress = record(specification) ? specification.stress : undefined;
     const scenarios = ['base'];
-    const multipliers: Record<string, string> = {};
+    const shocks: NonNullable<ExperimentReport['shocks']> = Object.create(null);
+    const multipliers: Record<string, string> = Object.create(null);
     if (Array.isArray(stress)) {
       for (const row of stress) {
         if (record(row) && typeof row.name === 'string') {
           scenarios.push(row.name);
+          if (row.component !== undefined) {
+            if (
+              (row.component !== 'spread' && row.component !== 'slippage') ||
+              !decimal(row.add_bps) ||
+              row.multiplier !== undefined
+            )
+              throw Error('Invalid cost scenario');
+            shocks[row.name] = { component: row.component, bps: row.add_bps };
+          }
           if (decimal(row.multiplier)) multipliers[row.name] = row.multiplier;
         }
       }
@@ -242,8 +366,10 @@ export function readReport(value: unknown): ExperimentReport {
       proposed_threshold: value.proposed_threshold,
       proposed_periods: value.proposed_periods,
       folds: value.folds,
+      decision: value.decision,
       scenarios,
       multipliers,
+      shocks,
     };
   }
   throw new Error('The API returned an invalid experiment report');

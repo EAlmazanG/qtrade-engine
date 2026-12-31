@@ -1,3 +1,4 @@
+import { scenario } from './cost-scenarios';
 import { useRef, useState } from 'react';
 import { useLocale } from '../locale';
 import { estimate, type Estimate } from './estimate';
@@ -41,12 +42,7 @@ function checkDraft(text: string, bars: number) {
     'thresholds' in value === 'period_grid' in value ||
     !Array.isArray(stress) ||
     !stress.length ||
-    !stress.every(
-      (row) =>
-        object(row) &&
-        typeof row.name === 'string' &&
-        typeof row.multiplier === 'string',
-    ) ||
+    !stress.every(scenario) ||
     !metrics.every(
       ([key]) =>
         Number.isSafeInteger(limits[key]) &&

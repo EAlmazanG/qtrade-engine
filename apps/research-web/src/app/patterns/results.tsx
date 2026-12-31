@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { ReplayScope, basisPoints, probability } from './evidence';
+import { marketLabel, matchesSearch } from '../market-name';
+import { useState, type CSSProperties } from 'react';
 import { useLocale } from '../locale';
 import {
   costPercent,
@@ -42,34 +44,42 @@ export function Results({
     if (!tests.has(test)) tests.set(test, []);
     tests.get(test)?.push(x);
   }
-  const candidates = [...tests.values()].filter(candidate);
-  const horizons = [1, 5, 10, 20];
+  const unverified =
+    (c.source === 'pattern-minute' || c.source === 'pattern-daily') &&
+    !c.calendar_sha256;
+  const candidates = unverified ? [] : [...tests.values()].filter(candidate);
+  const horizons = [...new Set(data.results.map((row) => row.horizon))].sort(
+    (a, b) => a - b,
+  );
+
   const accepted = new Set(candidates.flat());
   const groupsShown = [...groups.values()]
     .map((rows) => (short ? rows.filter((x) => accepted.has(x)) : rows))
     .filter(
       (rows) =>
         rows.length > 0 &&
-        heading(rows[0]).toLowerCase().includes(filter.toLowerCase()),
+        matchesSearch(
+          heading(rows[0]) + ' ' + (rows[0].comparator ?? rows[0].pattern),
+          filter,
+        ),
     );
   const scale = Math.max(
     1,
     ...groupsShown.flat().map((x) => Math.abs(x.excess_bps ?? 0)),
   );
-  const fmt = (x: number | null) =>
-    x === null ? '—' : x.toLocaleString(language, { maximumFractionDigits: 2 });
+  const fmt = (x: number | null) => basisPoints(x, language);
   const signed = (x: number | null) =>
     (x !== null && x > 0 ? '+' : '') + fmt(x);
   const row = selected ?? groupsShown[0]?.[0];
   const comparable = row
     ? (tests.get(row.pattern + ':' + row.horizon) ?? [])
     : [];
-  const qualified = candidate(comparable);
+  const qualified = !unverified && candidate(comparable);
   return (
     <section>
       <div className="lab-tools">
         <h2>
-          {c.instrument} ·{' '}
+          {marketLabel(c.instrument)} ·{' '}
           {combo ? t('Combined signal') : t('Scan all patterns')}
         </h2>
         <a
@@ -79,6 +89,10 @@ export function Results({
           {t('Download JSON')} ↓
         </a>
       </div>
+      <ReplayScope source={c.source} />
+      {unverified && (
+        <p>{t('Unverified calendar. Exploratory results only.')}</p>
+      )}
       {combo && (
         <div className="study-conditions">
           {names.map((name, i) => (
@@ -92,8 +106,8 @@ export function Results({
       <p>
         {c.first.slice(0, 10)} – {c.last.slice(0, 10)} · {c.bars} {t('bars')} ·{' '}
         {t('Cost')} {costPercent(c.cost_bps, language)} % ·{' '}
-        {t('Total attempts')} {c.studies} · {data.family_size}{' '}
-        {t('comparisons')}
+        {t(c.research_plan ? 'Attempt limit' : 'Total attempts')} {c.studies} ·{' '}
+        {data.family_size} {t('comparisons')}
       </p>
       {c.clock && names.some((x) => x.includes('@')) && (
         <p>
@@ -158,12 +172,19 @@ export function Results({
       {!groupsShown.length ? (
         <p>
           {t(
-            short ? 'No candidates meet the criteria.' : 'No matching patterns',
+            short && !candidates.length
+              ? 'No candidates meet the criteria.'
+              : combo
+                ? 'No matching comparisons'
+                : 'No matching patterns',
           )}
         </p>
       ) : (
         <div className="signal-review">
-          <div className="signal-grid">
+          <div
+            className="signal-grid"
+            style={{ '--horizons': horizons.length } as CSSProperties}
+          >
             <div className="signal-line signal-head">
               <span>{t(combo ? 'Against' : 'Pattern')}</span>
               {horizons.map((h) => (
@@ -242,11 +263,13 @@ export function Results({
                 {t(
                   qualified
                     ? 'Candidate for independent validation'
-                    : row.status === 'insufficient'
-                      ? 'Minimum 30 pairs and 12 non-tied blocks.'
-                      : combo
-                        ? 'The combination does not clear all controls.'
-                        : 'No positive net result with adjusted evidence.',
+                    : row.status === 'limited'
+                      ? 'Even unanimous blocks cannot pass the multiple testing correction.'
+                      : row.status === 'insufficient'
+                        ? 'Minimum 30 pairs and 12 non-tied blocks.'
+                        : combo
+                          ? 'The combination does not clear all controls.'
+                          : 'No positive net result with adjusted evidence.',
                 )}
               </p>
               <dl>
@@ -258,14 +281,7 @@ export function Results({
                     'Net hit rate',
                     row.hit_rate === null ? '—' : fmt(row.hit_rate * 100) + '%',
                   ],
-                  [
-                    'Adjusted p-value',
-                    row.adjusted_p === null
-                      ? '—'
-                      : row.adjusted_p.toLocaleString(language, {
-                          maximumSignificantDigits: 3,
-                        }),
-                  ],
+                  ['Adjusted p-value', probability(row.adjusted_p, language)],
                   ['events', row.occurrences],
                   ['censored', row.censored],
                   ...(combo

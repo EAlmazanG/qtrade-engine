@@ -1,3 +1,4 @@
+import { marketLabel, matchesSearch } from '../market-name';
 import { useState } from 'react';
 import { useLocale } from '../locale';
 import { type Catalog, decode, encode } from './contract';
@@ -7,15 +8,21 @@ export function useLabel() {
   return (id: string, unit?: string) =>
     id
       .split('+')
-      .map((key) => {
+      .map((token) => {
+        const [symbol, native, condition] = token.split('|');
+        const key = condition ?? token;
+        const interval = condition ? native : unit;
         const { event, frame, n, lag } = decode(key);
-        const name = t(event.replaceAll('_', ' '));
-        if (!key.includes('@')) return unit ? name + ' · ' + unit : name;
+        const name =
+          (condition ? marketLabel(symbol) + ' · ' : '') +
+          t(event.replaceAll('_', ' '));
+        if (!key.includes('@'))
+          return interval ? name + ' · ' + interval : name;
         const look = n > 1 ? ' · ' + t('Last') + ' ' + n : '';
         return (
           name +
           ' · ' +
-          (frame === 'base' ? (unit ?? t('Native')) : frame) +
+          (frame === 'base' ? (interval ?? t('Native')) : frame) +
           look +
           (lag ? ' · ' + t('Skip') + ' ' + lag : '')
         );
@@ -24,6 +31,7 @@ export function useLabel() {
 }
 
 type Props = {
+  limit: number;
   catalog: Catalog;
   frames: string[];
   unit: string;
@@ -34,6 +42,7 @@ type Props = {
   setCombine: (v: boolean) => void;
 };
 export function Picker({
+  limit,
   catalog,
   frames,
   unit,
@@ -48,12 +57,10 @@ export function Picker({
   const [filter, setFilter] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [states, setStates] = useState(false);
-  const list = states ? catalog.states : catalog.events;
-  const shown = list.filter((x) =>
-    (label(x) + ' ' + x).toLowerCase().includes(filter.toLowerCase()),
-  );
+  const list = combine && states ? catalog.states : catalog.events;
+  const shown = list.filter((x) => matchesSearch(label(x) + ' ' + x, filter));
   function add(event: string) {
-    if (selection.length >= 4) return;
+    if (selection.length >= limit) return;
     const options = catalog.nativeOnly.includes(event) ? ['base'] : frames;
     const available = options.find(
       (frame) =>
@@ -71,10 +78,7 @@ export function Picker({
   }
   return (
     <section className="lab-picker">
-      <h2>
-        <i>02</i>
-        {t('What do you want to test?')}
-      </h2>
+      <h2>2 · {t('What do you want to test?')}</h2>
       <div className="study-modes">
         <button
           type="button"
@@ -109,8 +113,19 @@ export function Picker({
           <summary>
             {t('Included patterns')} · {catalog.events.length}
           </summary>
+          <input
+            type="search"
+            aria-label={t('Find in list')}
+            placeholder={t('Find in list')}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.preventDefault();
+            }}
+          />
+          {!shown.length && <p role="status">{t('No matching patterns')}</p>}
           <ul>
-            {catalog.events.map((x) => (
+            {shown.map((x) => (
               <li key={x}>{label(x)}</li>
             ))}
           </ul>
@@ -188,7 +203,7 @@ export function Picker({
                   type="button"
                   aria-label={t('Repeat') + ' ' + label(rule.event)}
                   title={t('Repeat')}
-                  disabled={selection.length >= 4}
+                  disabled={selection.length >= limit}
                   onClick={() => add(rule.event)}
                 >
                   {t('Repeat')}
@@ -214,7 +229,7 @@ export function Picker({
               </p>
             </details>
           )}
-          {!expanded && selection.length < 4 && (
+          {!expanded && selection.length < limit && (
             <button
               type="button"
               className="add-rule"
@@ -272,7 +287,7 @@ export function Picker({
                 type="button"
                 key={x}
                 title={x}
-                disabled={selection.length >= 4}
+                disabled={selection.length >= limit}
                 onClick={() => add(x)}
               >
                 <span aria-hidden="true">＋ </span>

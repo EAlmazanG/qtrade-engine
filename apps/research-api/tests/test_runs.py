@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.base import Base
 from app.db.session import get_session
 from app.main import create_app
+from app.modules.runs.chart import _equity_prices
 from app.modules.runs.model import RunRecord
 from app.modules.runs.worker import process_next, recover_interrupted
 
@@ -63,6 +64,33 @@ async def submission(api: AsyncClient) -> dict[str, object]:
         "strategy": "close-threshold",
         "parameters": json.loads(CONFIG.read_bytes()),
     }
+
+
+@pytest.mark.asyncio
+async def test_entry_preview_at_exact_cash_boundary(environment: Environment) -> None:
+    api, sessions = environment
+    data = await submission(api)
+    path = "/api/v1/fee-profiles/entry"
+    order = {
+        "dataset_id": data["dataset_id"],
+        "initial_cash": "205.0401",
+        "order_quantity": "2",
+        "costs": json.loads(CONFIG.read_bytes())["costs"],
+    }
+    response = await api.post(path, json=order)
+    quote = {key: Decimal(value) for key, value in response.json().items()}
+    assert quote == {
+        "reference_price": 101,
+        "execution_price": Decimal("102.01"),
+        "commission": Decimal("1.0201"),
+        "required_cash": Decimal("205.0401"),
+        "shortfall": 0,
+    }
+    short = await api.post(path, json={**order, "initial_cash": "205.04"})
+    assert Decimal(short.json()["shortfall"]) == Decimal("0.0001")
+    assert (await api.post(path, json={**order, "order_quantity": "0"})).status_code == 422
+    assert (await api.post(path, json={**order, "dataset_id": "b" * 64})).status_code == 404
+    assert not process_next(sessions)
 
 
 @pytest.mark.asyncio
@@ -158,6 +186,9 @@ async def test_recover_running_job_and_store_typed_failure(environment: Environm
     failed = (await api.get(f"{RUNS}/{run_id}")).json()
     assert (failed["status"], failed["error_code"]) == ("failed", "run_identity_changed")
     assert (await api.get(f"{RUNS}/{run_id}/report")).status_code == 409
+    retried = (await api.post(f"{RUNS}/{run_id}/retry")).json()
+    assert retried["status"] == "queued" and retried["error_code"] is None
+    assert retried["retries"][0]["error_code"] == "run_identity_changed"
 
 
 @pytest.mark.asyncio
@@ -202,6 +233,23 @@ async def experiment_submission(api: AsyncClient) -> dict[str, object]:
 
 
 @pytest.mark.asyncio
+async def test_failed_selection_cannot_start_a_fixed_replay(environment: Environment) -> None:
+    from app.modules.experiments.worker import process_experiment
+
+    api, sessions = environment
+    submission = await experiment_submission(api)
+    configuration = submission["configuration"]
+    assert isinstance(configuration, dict)
+    configuration["rules"]["minimum_fills"] = 20
+    job = await api.post("/api/v1/experiments", json=submission)
+    assert process_experiment(sessions)
+    response = await api.post(job.headers["Location"] + "/replay")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "candidate_unavailable"
+    assert not process_next(sessions)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("moving", [False, True])
 async def test_persisted_experiment_matches_offline_cli(
     environment: Environment, tmp_path: Path, moving: bool, monkeypatch: pytest.MonkeyPatch
@@ -229,6 +277,8 @@ async def test_persisted_experiment_matches_offline_cli(
     assert first.json()["id"] == duplicate.json()["id"]
     location = first.headers["Location"]
     experiment_id = first.json()["id"]
+    replay = location + "/replay"
+    assert (await api.post(replay)).status_code == 409
     uncertainty = location + "/report/uncertainty"
     assert (await api.get(uncertainty)).status_code == 409
     with sessions.begin() as database:
@@ -266,6 +316,21 @@ async def test_persisted_experiment_matches_offline_cli(
     )
     assert report.content == cli.rstrip(b"\n")
     assert ("proposed_periods" in report.json()) == moving
+    replayed = await api.post(replay)
+    proposal = report.json().get("proposed_periods" if moving else "proposed_threshold")
+    assert proposal is not None
+    assert replayed.status_code == 202
+    assert replayed.json()["dataset_id"] == submission["dataset_id"]
+    assert process_next(sessions)
+    fixed = (await api.get(replayed.headers["Location"] + "/report")).json()
+    assert fixed["terminal"]["version"] == 1
+    assert fixed["candle_count"] == len(
+        (FIXTURES / "walk-forward-hourly.csv").read_bytes().splitlines()
+    )
+    settings = fixed["manifest"]["parameters"]
+    assert settings["strategy"] == (proposal if moving else {"threshold": proposal})
+    assert settings["costs"] == configuration["parameters"]["costs"]
+    assert (await api.post(replay)).json()["id"] == replayed.json()["id"]
     report_path = tmp_path / "report.json"
     report_path.write_bytes(report.content)
     diagnostic = await api.get(uncertainty)
@@ -438,6 +503,15 @@ async def test_equity_report_matches_cli(
         assert stored.status_code == status
     dataset = stored.json()
     assert dataset["candle_count"] == (600 if series else 210)
+    entry = {
+        "dataset_id": dataset["id"],
+        "initial_cash": "1000",
+        "order_quantity": "2",
+        "costs": configuration["costs"],
+    }
+    preview = "/api/v1/fee-profiles/entry"
+    assert (await api.post(preview, json=entry)).status_code == 200
+    assert (await api.post(preview, json={**entry, "order_quantity": "0.5"})).status_code == 422
     if not series:
         other_folder = tmp_path / "other-feed"
         other_folder.mkdir()
@@ -514,7 +588,9 @@ async def test_equity_report_matches_cli(
         ).is_success
         path = queued.headers["Location"] + "/candles?start=1&stop=600"
         original = (await api.get(path)).json()
+        hits = _equity_prices.cache_info().hits
         adjusted = (await api.get(path + "&adjusted=true")).json()
+        assert _equity_prices.cache_info().hits == hits + 1
         assert original["step"] == 2
         assert original["splits"] == [210]
         assert adjusted["adjustments"] == [{"index": 210, "factor": "0.5"}]
@@ -897,7 +973,14 @@ async def test_pattern_job_isolated_cancel_retry_and_report(environment: Environ
     api, sessions = environment
     data = await submission(api)
     path = "/api/v1/patterns"
-    payload = {"dataset_id": data["dataset_id"], "cost_bps": "8", "studies": 2}
+    design = {"dataset_id": data["dataset_id"], "studies": 2}
+    check = (await api.post(path + "/capacity", json=design)).json()
+    assert check["family_size"] == 632
+    assert check["minimum_blocks"] == 15
+    assert len(check["checks"]) == 4
+    assert not any(row["feasible"] for row in check["checks"])
+    assert (await api.get(path)).json() == []
+    payload = {**design, "cost_bps": "8"}
     assert (await api.post(path, json={**payload, "studies": 0})).status_code == 422
     created = (await api.post(path, json=payload)).json()
     url = path + "/" + created["id"]
@@ -974,6 +1057,11 @@ async def test_context_job_preserves_time_and_validates_frames(environment: Envi
     path = "/api/v1/patterns"
     body = {"dataset_id": (await submission(api))["dataset_id"], "cost_bps": "8"}
     meta = (await api.get(path + "/catalog")).json()
+    assert meta["horizons"] == [1, 5, 10, 20]
+    assert meta["robust_defaults"]["horizons"] == [1, 5, 10, 20, 50]
+    assert (
+        await api.post(path + "/capacity", json={**body, "robustness": meta["robust_defaults"]})
+    ).is_success
     assert "trend_up" in meta["states"]
     assert meta["frames"]["hourly"]["4h"] == 4
     invalid = await api.post(path, json={**body, "combination": ["doji", "doji@5m:3:0"]})
@@ -1012,6 +1100,7 @@ async def test_robustness_contract(environment: Environment) -> None:
     assert process_pattern(sessions)
     report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
     assert report["config"]["version"] == 4
+    assert report["config"]["evidence_version"] == 3
     assert report["config"]["robustness"]["horizons"] == [1, 50]
     assert len(report["assets"][0]["reports"]) == 7
     assert report["assets"][0]["reports"][0]["rows"] == []
@@ -1032,6 +1121,19 @@ async def test_multiple_pattern_histories(environment: Environment) -> None:
     )
     assert second.status_code == 201
     options = {"horizons": [1], "additional": [second.json()["id"]]}
+    saved = await api.post(
+        "/api/v1/fee-profiles",
+        json=dict(
+            name="Minimum",
+            market="spot-EUR",
+            costs=dict(commission_bps="1", minimum_fee="1", spread_bps="0", slippage_bps="0"),
+        ),
+    )
+    sized = dict(id=saved.json()["id"], reference_price="100", quantity="10")
+    unsafe = await api.post(
+        path, json={"dataset_id": key, "robustness": options, "fee_profile": sized}
+    )
+    assert unsafe.status_code == 422
     response = await api.post(
         path, json={"dataset_id": key, "robustness": options, "cost_bps": "8"}
     )
@@ -1039,6 +1141,47 @@ async def test_multiple_pattern_histories(environment: Environment) -> None:
     assert process_pattern(sessions)
     report = (await api.get(path + "/" + response.json()["id"] + "/report")).json()
     assert [a["instrument"] for a in report["assets"]] == ["BTC/EUR", "ETH/EUR"]
+
+    other = second.json()["id"]
+    base = {"dataset_id": key, "robustness": options, "fee_profile": sized}
+    for invalid in [{}, {key: "10"}, {other: "-1"}, {other: "10000"}, {other: {"id": sized["id"]}}]:
+        assert (await api.post(path, json={**base, "additional_costs": invalid})).status_code == 422
+    separate = await api.post(
+        path, json={**base, "additional_costs": {other: {**sized, "quantity": "5"}}}
+    )
+    assert separate.status_code == 200
+    job_id = separate.json()["id"]
+    manual = await api.post(
+        path,
+        json={
+            "dataset_id": key,
+            "robustness": options,
+            "cost_bps": "20.00",
+            "additional_costs": {other: "40.0"},
+        },
+    )
+    assert manual.json()["id"] == job_id != response.json()["id"]
+    from unittest.mock import patch
+
+    from app.modules import pattern_worker
+
+    with patch.object(pattern_worker, "evaluate", wraps=pattern_worker.evaluate) as evaluate:
+        assert process_pattern(sessions)
+        assert [call.args[4] for call in evaluate.call_args_list] == [20, 40]
+    config = (await api.get(f"{path}/{job_id}/report")).json()["config"]
+    assert config["additional_costs"] == {other: "40"}
+    assert config["cost_bps"] == "20"
+    origins = f"/api/v1/fee-profiles/origins/patterns/{job_id}"
+    entries = (await api.get(origins)).json()
+    assert len(entries) == 1
+    assert entries[0]["profiles"][key]["choice"] == sized
+    assert entries[0]["profiles"][other]["cost_bps"] == "40.0000"
+    shared = dict(dataset_id=key, robustness=options, rate_reference=sized)
+    assert (await api.post(path, json={**shared, "cost_bps": "19"})).status_code == 422
+    common = (await api.post(path, json={**shared, "cost_bps": "20"})).json()
+    audit = (await api.get(f"/api/v1/fee-profiles/origins/patterns/{common['id']}")).json()
+    assert audit[0]["profiles"][key]["shared_with"] == [other]
+    assert other not in audit[0]["profiles"]
 
 
 @pytest.mark.asyncio
@@ -1088,3 +1231,729 @@ async def test_pattern_only_archive_is_isolated(environment: Environment) -> Non
     assert process_pattern(sessions)
     report = (await api.get(path + "/" + job["id"] + "/report")).json()
     assert report["config"]["bars"] == 3
+
+
+@pytest.mark.asyncio
+async def test_linked_context_submission_and_report(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    target = (await submission(api))["dataset_id"]
+    path = "/api/v1/patterns"
+    external = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "ETH/EUR", "source_format": "kraken-ohlcvt"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=DATA.read_bytes(),
+    )
+    rule = {"dataset_id": external.json()["id"], "condition": "trend_up@4h:1:0"}
+    body = {
+        "dataset_id": target,
+        "combination": ["doji"],
+        "contexts": [rule],
+        "cost_bps": "8",
+        "robustness": {"horizons": [1]},
+    }
+    for invalid in [
+        {"contexts": [rule, rule]},
+        {"combination": []},
+        {"robustness": None},
+        {"contexts": [{**rule, "dataset_id": target}]},
+        {"contexts": [{**rule, "max_age_minutes": -1}]},
+        {"contexts": [{**rule, "condition": "doji@5m:1:0"}]},
+        {"robustness": {"horizons": [1], "additional": [rule["dataset_id"]]}},
+    ]:
+        assert (await api.post(path, json={**body, **invalid})).status_code == 422
+    response = await api.post(path, json=body)
+    assert response.status_code == 200
+    key = response.json()["id"]
+    assert (
+        key == (await api.post(path, json={**body, "combination": ["doji@base:1:0"]})).json()["id"]
+    )
+    assert process_pattern(sessions)
+    report = (await api.get(path + "/" + key + "/report")).json()
+    preview = (await api.post(path + "/capacity", json=body)).json()
+    (context,) = preview["contexts"]
+    assert context["instrument"] == "ETH/EUR"
+    assert (
+        context["additional_bars"] == context["minimum_bars"] - external.json()["candle_count"] > 0
+    )
+    assert not preview["checks"][0]["review_feasible"]
+    panel_limits = report["assets"][0]["reports"][0]
+    assert preview["family_size"] == report["family_size"]
+    assert preview["checks"][0]["embargo"] == panel_limits["gap"]
+    assert preview["checks"][0]["block"] == panel_limits["block"]
+    assert report["config"]["version"] == 5
+    assert report["config"]["context_sources"][0]["id"] == rule["dataset_id"]
+    assert report["family_size"] == 328
+    panel = report["assets"][0]["reports"][0]
+    assert panel["aligned"] == [0, 0]
+    row = panel["rows"][0]
+    assert row["joint_adjusted"] is None and row["grade"] == "insufficient"
+    assert set(row["controls"]) == {"none", "doji", "ETH/EUR|1h|trend_up@4h:1:0"}
+
+
+@pytest.mark.asyncio
+async def test_study_quote_matches_decimal_agent_submission(environment: Environment) -> None:
+    api, _ = environment
+    path = "/api/v1/fee-profiles"
+    costs = dict(commission_bps="0", minimum_fee="1", spread_bps="0", slippage_bps="0")
+    order = dict(reference_price="100", quantity="6400")
+    profile = dict(market="spot-EUR", costs=costs)
+    quote = await api.post(path + "/estimate", json={**profile, **order})
+    assert quote.json() == {"cost_bps": "0.0312"}
+    assert (await api.get(path)).json() == []
+    saved = (await api.post(path, json={**profile, "name": "Rounding"})).json()
+    run = await submission(api)
+    study = (
+        await api.post(
+            "/api/v1/patterns",
+            json={"dataset_id": run["dataset_id"], "fee_profile": {"id": saved["id"], **order}},
+        )
+    ).json()
+    assert json.loads(study["configuration"])["cost_bps"] == quote.json()["cost_bps"]
+    costs.update(
+        commission_per_share="0.005",
+        maximum_fee_bps="100",
+        sell_assessment_bps="0.206",
+        sell_assessment_per_share="0.000195",
+        maximum_sell_share_assessment="9.79",
+        spread_bps="10",
+        slippage_bps="5",
+    )
+    shares = dict(market="us", costs=costs, reference_price="100", quantity="10")
+    assert (await api.post(path + "/estimate", json=shares)).json() == {"cost_bps": "40.2255"}
+    for invalid in (
+        {"quantity": "0"},
+        {"quantity": "1.5"},
+        {"market": "spot-USD"},
+        {"reference_price": None},
+    ):
+        assert (await api.post(path + "/estimate", json={**shares, **invalid})).status_code == 422
+    spot = dict(commission_bps="80", minimum_fee="0", spread_bps="10", slippage_bps="5")
+    assert (
+        await api.post(path + "/estimate", json={"market": "spot-EUR", "costs": spot})
+    ).json() == {"cost_bps": "180.0000"}
+
+
+@pytest.mark.asyncio
+async def test_profile_jobs_freeze_costs_before_queueing(environment: Environment) -> None:
+    from app.modules.experiments.worker import process_experiment
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/fee-profiles"
+    costs = dict(commission_bps="20", minimum_fee="0", spread_bps="4", slippage_bps="3")
+    saved = dict(name="Sample", market="spot-EUR", costs=costs)
+    record = (await api.post(path, json=saved)).json()
+    key = record["id"]
+    assert (await api.post(path, json=saved)).json() == record
+    assert (await api.get(path + "?market=us")).json() == []
+    assert (await api.get(path)).json() == [record]
+    profile = {"id": key}
+    run = await submission(api)
+    params = run["parameters"]
+    assert isinstance(params, dict)
+    assert (await api.post(RUNS, json={**run, "fee_profile": profile})).status_code == 422
+    params.pop("costs")
+    created = (await api.post(RUNS, json={**run, "fee_profile": profile})).json()
+    params["costs"] = costs
+    assert (await api.post(RUNS, json=run)).json()["id"] == created["id"]
+    experiment = await experiment_submission(api)
+    config = experiment["configuration"]
+    assert isinstance(config, dict)
+    config["parameters"].pop("costs")
+    experiments = "/api/v1/experiments"
+    batch = (await api.post(experiments, json={**experiment, "fee_profile": profile})).json()
+    config["parameters"]["costs"] = costs
+    assert (await api.post(experiments, json=experiment)).json()["id"] == batch["id"]
+    patterns = "/api/v1/patterns"
+    base = {"dataset_id": run["dataset_id"]}
+    linked = {**base, "fee_profile": profile}
+    study = (await api.post(patterns, json=linked)).json()
+    assert (await api.post(patterns, json={**base, "cost_bps": "50"})).json()["id"] == study["id"]
+    assert (await api.post(patterns, json={**linked, "cost_bps": "50"})).status_code == 422
+    assert (await api.post(patterns, json=base)).status_code == 422
+    changed = {**saved, "costs": {**costs, "minimum_fee": "1"}}
+    assert (await api.post(path, json=changed)).status_code == 409
+    updated = (await api.post(path, json={**changed, "replace_id": key})).json()
+    assert updated["id"] != key
+    assert (await api.post(patterns, json=linked)).status_code == 422
+    assert (await api.post(path, json={**changed, "replace_id": key})).status_code == 409
+    newer = {"id": updated["id"]}
+    assert (await api.post(patterns, json={**base, "fee_profile": newer})).status_code == 422
+    sized = {**newer, "reference_price": "100", "quantity": "1"}
+    estimate = (await api.post(patterns, json={**base, "fee_profile": sized})).json()
+    assert json.loads(estimate["configuration"])["cost_bps"] == "210"
+    assert (await api.post(path + "/" + newer["id"] + "/delete", json=newer)).status_code == 200
+    assert (await api.get(path)).json() == []
+    for kind, job in [("runs", created), ("experiments", batch), ("patterns", study)]:
+        records = (await api.get(f"{path}/origins/{kind}/{job['id']}")).json()
+        assert len(records) == 1
+        target = experiment if kind == "experiments" else run
+        snapshot = records[0]["profiles"][target["dataset_id"]]
+        assert snapshot["profile"] == record
+        assert snapshot["effective_costs"] == costs
+    audit = (await api.get(f"{path}/origins/patterns/{estimate['id']}")).json()
+    assert audit[0]["profiles"][run["dataset_id"]]["choice"] == sized
+    other = (await api.post(path, json={**saved, "name": "Identical costs"})).json()
+    equivalent = {**base, "fee_profile": {"id": other["id"]}}
+    for _ in range(2):
+        assert (await api.post(patterns, json=equivalent)).json()["id"] == study["id"]
+    origins = (await api.get(f"{path}/origins/patterns/{study['id']}")).json()
+    assert len(origins) == 2
+    assert {s["profiles"][run["dataset_id"]]["profile"]["id"] for s in origins} == {
+        key,
+        other["id"],
+    }
+    assert (await api.get(f"{path}/origins/experiments/{study['id']}")).json() == []
+    assert process_pattern(sessions)
+    assert process_next(sessions)
+    assert process_experiment(sessions)
+    for endpoint, job in [(RUNS, created), (experiments, batch)]:
+        assert (await api.get(endpoint + "/" + job["id"])).json()["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_profile_import_preserves_conflicts_and_rejects_bad_costs(
+    environment: Environment,
+) -> None:
+    api, _ = environment
+    path = "/api/v1/fee-profiles"
+    costs = dict(commission_bps="20", minimum_fee="0", spread_bps="4", slippage_bps="3")
+    data = dict(name="Broker", market="us", costs=costs)
+    first = (await api.post(path, json=data)).json()
+    incoming = {**data, "legacy": True, "costs": {**costs, "spread_bps": "6"}}
+    imported = (await api.post(path, json=incoming)).json()
+    assert first["name"] != imported["name"]
+    assert (await api.post(path, json=incoming)).json() == imported
+    assert len((await api.get(path)).json()) == 2
+    for extra in [{"spread_bps": "-1"}, {"slippage_bps": "10000"}, {"bad": "1"}]:
+        assert (await api.post(path, json={**data, "costs": {**costs, **extra}})).status_code == 422
+    request = await submission(api)
+    request["fee_profile"] = {"id": first["id"]}
+    params = request["parameters"]
+    assert isinstance(params, dict)
+    params.pop("costs")
+    assert (await api.post(RUNS, json=request)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_registered_attempt_budget_is_atomic_and_retries_are_free(
+    environment: Environment,
+) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    key = (await submission(api))["dataset_id"]
+    plan = {"question": "  BTC    breakout ", "budget": 3, "external": 1}
+    body = {"dataset_id": key, "cost_bps": "8", "research_plan": plan}
+    preview = await api.post(path + "/capacity", json=body)
+    assert preview.json()["family_size"] == 316 * 3
+    assert (await api.get(path + "/plans")).json() == []
+    assert (await api.post(path, json={**body, "studies": 1})).status_code == 422
+    assert (
+        await api.post(path, json={**body, "research_plan": {**plan, "external": 3}})
+    ).status_code == 422
+    first, duplicate = await asyncio.gather(
+        api.post(path, json=body), api.post(path, json={**body, "cost_bps": "8.0"})
+    )
+    assert first.json()["id"] == duplicate.json()["id"]
+    assert process_pattern(sessions)
+    parent = first.json()["id"]
+    report = (await api.get(path + "/" + parent + "/report")).json()
+    assert report["config"]["research_plan"]["question"] == "btc breakout"
+    assert report["family_size"] == 948
+    assert (await api.post(path, json={**body, "parent_id": parent})).json()["id"] == parent
+    assert (
+        await api.post(
+            path, json={**body, "parent_id": parent, "research_plan": None, "studies": 4}
+        )
+    ).status_code == 422
+    variant = {**body, "parent_id": parent, "research_plan": {**plan, "question": "BTC breakout"}}
+    contenders = [{**variant, "cost_bps": cost} for cost in ("9", "10")]
+    results = await asyncio.gather(*(api.post(path, json=x) for x in contenders))
+    assert sorted(x.status_code for x in results) == [200, 409]
+    winner = next(i for i, x in enumerate(results) if x.status_code == 200)
+    job = results[winner].json()["id"]
+    assert (await api.post(path + "/" + job + "/cancel")).json()["status"] == "cancelled"
+    assert (await api.post(path, json=contenders[winner])).json()["id"] == job
+    assert (
+        await api.post(path, json={**body, "research_plan": {**plan, "budget": 4}})
+    ).status_code == 409
+    assert (await api.get(path + "/plans")).json() == [
+        dict(question="btc breakout", budget=3, external=1, local=2, remaining=0)
+    ]
+    assert len((await api.get(path)).json()) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["runs", "experiments", "patterns"])
+async def test_job_actions_preserve_retries_and_archived_reports(
+    environment: Environment, kind: str
+) -> None:
+    from app.modules.experiments.worker import process_experiment
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    payload = await (experiment_submission(api) if kind == "experiments" else submission(api))
+    if kind == "patterns":
+        payload = {"dataset_id": payload["dataset_id"], "cost_bps": "7"}
+    route = f"/api/v1/{kind}"
+    visibility = f"/api/v1/datasets/{payload['dataset_id']}/visibility"
+    first, duplicate = await asyncio.gather(*(api.post(route, json=payload) for _ in range(2)))
+    key = first.json()["id"]
+    assert key == duplicate.json()["id"]
+    job = route + "/" + key
+    assert (await api.post(job + "/cancel")).json()["status"] == "cancelled"
+    assert (await api.post(visibility, json={"archived": True})).is_success
+    assert (await api.post(job + "/retry")).status_code in (404, 409)
+    assert (await api.post(route, json=payload)).status_code == 404
+    assert (await api.post(visibility, json={"archived": False})).is_success
+    for response in await asyncio.gather(*(api.post(job + "/retry") for _ in range(2))):
+        assert response.json()["status"] == "queued"
+        assert len(response.json()["retries"]) == 1
+        assert response.json()["retries"][0]["status"] == "cancelled"
+    worker = {"runs": process_next, "experiments": process_experiment, "patterns": process_pattern}[
+        kind
+    ]
+    assert worker(sessions)
+    assert not worker(sessions)
+    recorded = await api.get(job + "/report")
+    assert recorded.is_success
+    assert (await api.post(visibility, json={"archived": True})).is_success
+    for action in ("cancel", "retry"):
+        result = (await api.post(job + "/" + action)).json()
+        assert result["status"] == "completed"
+        assert len(result["retries"]) == 1
+    assert (await api.get(job + "/report")).content == recorded.content
+
+
+@pytest.mark.asyncio
+async def test_late_run_cannot_publish_after_cancellation_and_reclaim(
+    environment: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.jobs import claim, retry
+    from app.modules.runs import worker
+    from app.modules.runs.model import RunSummaryRecord
+
+    api, sessions = environment
+    key = (await api.post(RUNS, json=await submission(api))).json()["id"]
+    original = worker.run_normalized
+
+    def race(*args):
+        with sessions.begin() as db:
+            db.execute(update(RunRecord).where(RunRecord.id == key).values(status="cancelled"))
+            retry(db, db.get_one(RunRecord, key))
+        assert claim(sessions, RunRecord) is not None
+        return original(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "run_normalized", race)
+        assert process_next(sessions)
+    with sessions() as db:
+        row = db.get_one(RunRecord, key)
+        assert row.status == "running" and row.report is None
+        assert db.get(RunSummaryRecord, key) is None
+    recover_interrupted(sessions)
+    assert process_next(sessions)
+    assert (await api.get(f"{RUNS}/{key}/report")).is_success
+
+
+@pytest.mark.asyncio
+async def test_study_cursor_survives_ties_completions_and_new_jobs(
+    environment: Environment,
+) -> None:
+    from app.modules.pattern_model import PatternJob
+
+    api, sessions = environment
+    key = (await submission(api))["dataset_id"]
+    path = "/api/v1/patterns"
+
+    def study(i: int) -> PatternJob:
+        return PatternJob(
+            id=f"{i:064x}",
+            dataset_id=key,
+            created_at="2025-01-01",
+            configuration="{}",
+            status="queued",
+        )
+
+    with sessions.begin() as db:
+        db.add_all(study(i) for i in range(60, 113))
+    first = (await api.get(path)).json()
+    assert [r["id"] for r in first] == [study(i).id for i in range(60, 110)]
+    with sessions.begin() as db:
+        db.add_all(study(i) for i in range(60))
+        db.get_one(PatternJob, study(70).id).status = "completed"
+
+    async def ids(**params: str) -> list[str]:
+        return [r["id"] for r in (await api.get(path, params=params)).json()]
+
+    assert await ids(before=first[-1]["id"]) == [study(i).id for i in range(110, 113)]
+    fresh = await ids(after=first[0]["id"])
+    assert fresh == [study(i).id for i in range(10, 60)]
+    assert await ids(after=fresh[0]) == [study(i).id for i in range(10)]
+    assert await ids(offset="50") == [study(i).id for i in range(50, 100)]
+    changes = (await api.get(path, params={"watch": [study(70).id, study(110).id]})).json()
+    assert [x["status"] for x in changes] == ["completed", "queued"]
+    assert (await api.get(path, params={"before": "unknown"})).status_code == 404
+    assert (await api.get(path, params={"after": fresh[0], "offset": 1})).status_code == 422
+    assert (await api.get(path, params={"watch": [fresh[0]] * 51})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_study_preview_preserves_full_evidence_and_coordinates(
+    environment: Environment,
+) -> None:
+    from app.modules.pattern_model import PatternJob
+
+    api, sessions = environment
+    key = (await submission(api))["dataset_id"]
+    effect = dict(net=2.4, excess=-0.08, pairs=61, blocks=36)
+    row = dict(
+        pattern="doji",
+        horizon=5,
+        side="long",
+        grade="unconfirmed",
+        validation=[effect],
+        discovery=[effect],
+        review_ready=False,
+        grouped_adjusted=None,
+    )
+    other = {**row, "pattern": "pin_bar"}
+    full = json.dumps({"assets": [{"reports": [{"rows": []}, {"rows": [row, other]}]}]})
+    with sessions.begin() as db:
+        db.add(
+            PatternJob(
+                id=key,
+                dataset_id=key,
+                status="completed",
+                created_at="2025-01-01",
+                configuration="{}",
+                report=full,
+            )
+        )
+    path = f"/api/v1/patterns/{key}/report"
+    preview = (await api.get(path + "?summary=true")).json()["assets"][0]["reports"][1]["rows"][1]
+    assert preview["detail"] == "0.1.1"
+    assert preview["validation"] == [dict(net=2.4, excess=-0.08, pairs=61)]
+    assert "discovery" not in preview
+    assert (await api.get(path + "?finding=" + preview["detail"])).json() == other
+    assert (await api.get(path + "?finding=0.1.2")).status_code == 404
+    assert (await api.get(path + "?finding=0.1.-1")).status_code == 422
+    assert (await api.get(path + "?finding=0.1.0&summary=true")).status_code == 422
+    assert (await api.get(path)).text == full
+
+
+@pytest.mark.asyncio
+async def test_equity_pattern_calendar_provenance(environment: Environment) -> None:
+    from hashlib import sha256
+
+    from app.modules.pattern_archive import register
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    days = ["2024-07-02", "2024-07-03", "2024-07-05"]
+    hours = {
+        day: [day + "T13:30Z", day + ("T17:00Z" if day == days[1] else "T20:00Z")] for day in days
+    }
+    calendar = json.dumps(
+        dict(
+            series=dict(
+                schema_version=1,
+                symbol="TEST",
+                sessions=days,
+                calendar_source="synthetic",
+                corporate_actions=dict(source="fixture", splits=[], dividends=[]),
+            ),
+            market_hours=hours,
+        )
+    ).encode()
+    digest = sha256(calendar).hexdigest()
+    bars = "".join(
+        f"{int(datetime.fromisoformat(a).timestamp())},{int(datetime.fromisoformat(b).timestamp())},10,12,8,11,30,0\n"
+        for a, b in hours.values()
+    )
+    for checked in (False, True):
+        raw = BytesIO()
+        meta = dict(
+            symbol="TEST", kind="EQUITY", format="pattern-daily", sha256="a" * 64, source="fixture"
+        )
+        with ZipFile(raw, "w") as archive:
+            if checked:
+                archive.writestr("calendar.json", calendar)
+                meta.update(
+                    schema_version=2,
+                    calendar_sha256=digest,
+                    adjustment="raw",
+                    availability="assumed_at_bar_close",
+                )
+            archive.writestr("metadata.json", json.dumps(meta))
+            archive.writestr("bars.csv", bars)
+        with sessions.begin() as db:
+            key = register(db, raw.getvalue(), allow_legacy_calendar=not checked)
+            assert register(db, raw.getvalue()) == key
+        path = "/api/v1/patterns"
+        for options in ({}, {"robustness": {"horizons": [1]}}):
+            job = (
+                await api.post(path, json={"dataset_id": key, "cost_bps": "8", **options})
+            ).json()
+            assert process_pattern(sessions)
+            report = (await api.get(path + "/" + job["id"] + "/report")).json()
+            config = report["config"]
+            assert config["evidence_version"] == 4
+            expected = digest if checked else None
+            if options:
+                assert config["calendars"] == {key: expected}
+            else:
+                assert config["calendar_sha256"] == expected
+
+
+@pytest.mark.asyncio
+async def test_pattern_progress_and_sanitized_retry(
+    environment: Environment, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.modules import pattern_worker
+    from app.modules.pattern_model import PatternJob
+
+    api, sessions = environment
+    payload = {"dataset_id": (await submission(api))["dataset_id"], "cost_bps": "7"}
+    key = (await api.post("/api/v1/patterns", json=payload)).json()["id"]
+    path = f"/api/v1/patterns/{key}"
+    observed = []
+
+    def fail(*args, **kwargs):
+        with sessions() as reader:
+            observed.append(reader.get_one(PatternJob, key).progress)
+        raise ValueError("private sentinel")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pattern_worker, "study", fail)
+        assert pattern_worker.process_pattern(sessions)
+    failed = await api.get(path)
+    assert "private sentinel" not in failed.text + caplog.text
+    assert observed == [{"phase": "scanning", "completed": 0, "total": 1}]
+    assert failed.json()["error_code"] == "scanning_failed"
+    retry = (await api.post(path + "/retry")).json()
+    assert retry["progress"] is None and retry["error_code"] is None
+    assert retry["retries"][0]["progress"] == observed[0]
+    assert retry["retries"][0]["error_code"] == "scanning_failed"
+    assert pattern_worker.process_pattern(sessions)
+    assert (await api.get(path)).json()["progress"] == {
+        "phase": "completed",
+        "completed": 1,
+        "total": 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_exact_pattern_family_is_atomic_and_immutable(environment: Environment) -> None:
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    path = "/api/v1/patterns"
+    freeze = path + "/preregister"
+    key = (await submission(api))["dataset_id"]
+    plan = {"question": "price stress", "budget": 3, "external": 1}
+    base = {"dataset_id": key, "research_plan": plan}
+    first, second, third = [{**base, "cost_bps": rate} for rate in ("8", "9", "10")]
+    for invalid in ([first], [first, {**first, "cost_bps": "8.00"}], [first, base]):
+        assert (await api.post(freeze, json=invalid)).status_code == 422
+    assert (await api.get(path)).json() == []
+    families = [[first, second], [first, third]]
+    results = await asyncio.gather(*(api.post(freeze, json=family) for family in families))
+    assert sorted(x.status_code for x in results) == [200, 409]
+    i = next(i for i, x in enumerate(results) if x.status_code == 200)
+    original = results[i].json()
+    ids = [row["id"] for row in original]
+    assert len((await api.get(path)).json()) == 2
+    (saved,) = (await api.get(path + "/plans")).json()
+    digest = saved["preregistration"]
+    assert saved["remaining"] == 0
+    assert (await api.post(path, json=third)).status_code == 409
+    forged = {**first, "research_plan": {**plan, "preregistration": digest}}
+    assert (await api.post(path, json=forged)).status_code == 422
+    job = path + "/" + ids[0]
+    await api.post(job + "/cancel")
+    replay = (await api.post(freeze, json=families[i][::-1])).json()
+    assert [row["id"] for row in replay] == ids[::-1]
+    assert replay[-1]["status"] == "cancelled"
+    assert (await api.post(job + "/retry")).json()["status"] == "queued"
+    for _ in ids:
+        assert process_pattern(sessions)
+    for identifier in ids:
+        report = (await api.get(path + "/" + identifier + "/report")).json()
+        assert report["config"]["research_plan"]["preregistration"] == digest
+        assert report["family_size"] == 316 * 3
+    assert (
+        await api.post(
+            path, json={**first, "parent_id": ids[0], "research_plan": None, "studies": 3}
+        )
+    ).status_code == 422
+    assert (
+        await api.post(
+            path, json={**first, "parent_id": ids[0], "research_plan": None, "studies": 4}
+        )
+    ).is_success
+
+
+@pytest.mark.asyncio
+async def test_capabilities_cover_the_replay_and_research_catalogs(
+    environment: Environment,
+) -> None:
+    from typing import get_args
+
+    from qtrade_adapters.kraken import PAIR_KEYS, PAPER_MAX_LOOKBACK, SourceFormat
+    from qtrade_research.backtest import EquitySourceFormat
+    from qtrade_research.pattern_archive import PatternFormat
+
+    from app.modules.datasets.model import DatasetRecord, FeeMarket
+
+    api, _ = environment
+    catalog = (await api.get("/api/v1/datasets/capabilities")).json()
+    strategies = (await api.get("/api/v1/strategies")).json()["items"]
+    names = [entry["id"] for entry in strategies]
+    assert [entry["id"] for entry in catalog["strategies"]] == names
+    assert catalog["paper_max_lookback"] == PAPER_MAX_LOOKBACK
+    assert catalog["positions"] == ["flat", "long"]
+    assert set(catalog["fee_markets"]) == set(get_args(FeeMarket))
+    observed = []
+    for row in catalog["histories"]:
+        assert row["patterns"] and set(row["fee_markets"]) <= set(catalog["fee_markets"])
+        for fmt in row["formats"]:
+            observed.append(fmt)
+            dataset = DatasetRecord(source_format=fmt)
+            if fmt in get_args(PatternFormat):
+                with pytest.raises(ValueError):
+                    _ = dataset.replay_format
+                assert not row["experiments"] and not row["backtests"]
+            else:
+                assert dataset.replay_format == fmt
+                assert row["experiments"] == row["backtests"] == names
+            if fmt in get_args(SourceFormat):
+                assert set(row["instruments"]) == set(PAIR_KEYS)
+                assert "BTC/USD" not in row["instruments"]
+                assert row["paper"] == [x["id"] for x in strategies if x["paper_hourly"]]
+            else:
+                assert not row["paper"]
+    assert sorted(observed) == sorted(
+        (*get_args(SourceFormat), *get_args(EquitySourceFormat), *get_args(PatternFormat))
+    )
+
+
+def selection(*rows: dict[str, str]) -> dict[str, object]:
+    return {"confirm": "delete", "revisions": {r["id"]: r["revision"] for r in rows}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["runs", "experiments", "patterns"])
+async def test_storage_checks_versions_and_releases_snapshots(
+    environment: Environment, kind: str, tmp_path: Path
+) -> None:
+    from app.modules.experiments.worker import process_experiment
+    from app.modules.pattern_worker import process_pattern
+    from app.modules.runs.model import RunSummaryRecord
+
+    api, sessions = environment
+    data = await (experiment_submission(api) if kind == "experiments" else submission(api))
+    if kind == "patterns":
+        data = {"dataset_id": data["dataset_id"], "cost_bps": "7"}
+    url = "/api/v1/storage/" + kind
+    library = "/api/v1/storage/datasets"
+    history = (await api.get(library)).json()[0]
+    key = (await api.post("/api/v1/" + kind, json=data)).json()["id"]
+    queued = (await api.get(url)).json()[0]
+    assert queued["blocked"] == "Cancel first"
+    assert (await api.post(url + "/delete", json=selection(queued))).status_code == 409
+    worker = {"runs": process_next, "experiments": process_experiment, "patterns": process_pattern}[
+        kind
+    ]
+    assert worker(sessions)
+    done = (await api.get(url)).json()[0]
+    assert not done["blocked"]
+    assert (await api.post(url + "/delete", json=selection(queued))).status_code == 409
+    assert (await api.post(library + "/delete", json=selection(history))).status_code == 409
+    invalid = {"revisions": selection(done)["revisions"]}
+    assert (await api.post(url + "/delete", json=invalid)).status_code == 422
+    removed = await api.post(url + "/delete", json=selection(done))
+    assert removed.json() == {"deleted": 1, "pending_files": 0}
+    assert (await api.get(url)).json() == []
+    with sessions() as db:
+        assert db.get(RunSummaryRecord, key) is None
+    folder = tmp_path / "research.sqlite3.market" / history["id"]
+    assert folder.exists()
+    assert (await api.post(library + "/delete", json=selection(history))).json()[
+        "pending_files"
+    ] == 0
+    assert not folder.exists()
+    assert (await api.get(library)).json() == []
+
+
+@pytest.mark.asyncio
+async def test_history_audit_and_registered_context_protection(environment: Environment) -> None:
+    from app.modules.datasets.model import DatasetRecord
+    from app.modules.history_audit import audit
+    from app.modules.pattern_worker import process_pattern
+
+    api, sessions = environment
+    target = (await submission(api))["dataset_id"]
+    other = await api.post(
+        "/api/v1/datasets",
+        params={"instrument": "ETH/EUR", "source_format": "kraken-ohlcvt"},
+        headers={"Content-Type": "application/octet-stream"},
+        content=DATA.read_bytes(),
+    )
+    with sessions() as db:
+        row = db.get_one(DatasetRecord, target)
+        result = audit(db, row)
+        assert len(result["checks"]) == 35
+        assert result["longest_segment"] == row.candle_count
+        row.candle_count += 1
+        with pytest.raises(ValueError):
+            audit(db, row)
+    body = {
+        "dataset_id": target,
+        "combination": ["doji"],
+        "cost_bps": "8",
+        "contexts": [{"dataset_id": other.json()["id"], "condition": "trend_up@4h:1:0"}],
+        "robustness": {"horizons": [1]},
+        "research_plan": {"question": "context test", "budget": 1},
+    }
+    assert (await api.post("/api/v1/patterns", json=body)).is_success
+    assert process_pattern(sessions)
+    url = "/api/v1/storage/patterns"
+    job = (await api.get(url)).json()[0]
+    assert job["blocked"] == "Registered attempt"
+    assert (await api.post(url + "/delete", json=selection(job))).status_code == 409
+    histories = (await api.get("/api/v1/storage/datasets")).json()
+    assert len(histories) == 2 and all(r["blocked"] for r in histories)
+
+
+@pytest.mark.asyncio
+async def test_storage_batch_rejects_recreated_job_without_partial_deletion(
+    environment: Environment,
+) -> None:
+    from app.modules.jobs import claim
+
+    api, sessions = environment
+    payload = await submission(api)
+    key = (await api.post(RUNS, json=payload)).json()["id"]
+    original = claim(sessions, RunRecord)
+    assert original and original[0] == key
+    await api.post(f"{RUNS}/{key}/cancel")
+    url = "/api/v1/storage/runs"
+    old = (await api.get(url)).json()[0]
+    assert (await api.post(url + "/delete", json=selection(old))).is_success
+    assert (await api.post(RUNS, json=payload)).json()["id"] == key
+    assert claim(sessions, RunRecord) != original
+    await api.post(f"{RUNS}/{key}/cancel")
+    payload["parameters"]["threshold"] = "101"
+    second = (await api.post(RUNS, json=payload)).json()["id"]
+    await api.post(f"{RUNS}/{second}/cancel")
+    items = (await api.get(url)).json()
+    other = next(item for item in items if item["id"] == second)
+    assert (await api.post(url + "/delete", json=selection(old, other))).status_code == 409
+    assert len((await api.get(url)).json()) == 2
+    assert (await api.post(url + "/delete", json=selection(*items))).json()["deleted"] == 2

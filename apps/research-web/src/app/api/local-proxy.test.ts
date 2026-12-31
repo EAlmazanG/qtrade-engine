@@ -110,6 +110,8 @@ test('applies the local origin guard to the entire research proxy', async () => 
       'runs',
       'experiments',
       'experiments/' + 'a'.repeat(64) + '/cancel',
+      'runs/' + 'a'.repeat(64) + '/retry',
+      'patterns/' + 'a'.repeat(64) + '/retry',
     ]) {
       const response = await POST(
         request(

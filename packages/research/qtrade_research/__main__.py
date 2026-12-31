@@ -13,6 +13,7 @@ from qtrade_research.backtest import (
     parse_parameters,
     run_historical,
 )
+from qtrade_research.strategy_schema import STRATEGIES, THRESHOLD
 
 
 class BacktestArguments(argparse.ArgumentParser):
@@ -34,9 +35,7 @@ def main() -> int:
         ),
         required=True,
     )
-    parser.add_argument(
-        "--strategy", choices=("close-threshold", "moving-average"), default="close-threshold"
-    )
+    parser.add_argument("--strategy", choices=tuple(STRATEGIES), default=THRESHOLD.identifier)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
     args = parser.parse_args()

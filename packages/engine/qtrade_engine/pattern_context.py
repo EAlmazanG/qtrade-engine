@@ -19,6 +19,7 @@ STATES = (
 MINUTES = {"base": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "1d": 390}
 HOURS = {"base": 1, "2h": 2, "4h": 4, "6h": 6, "12h": 12, "1d": 24, "1w": 168}
 DAILY = {"base": 1, "1w": 5, "1mo": 23}
+SPOT_DAILY = {"base": 1, "1w": 7, "1mo": 31}
 SESSION_EVENTS = {
     "opening_range_up",
     "opening_range_down",
@@ -30,9 +31,11 @@ SESSION_EVENTS = {
 
 
 def frames(source: str) -> dict[str, int]:
+    if source == "pattern-spot-daily":
+        return SPOT_DAILY
     if source in ("us-equity-daily", "pattern-daily"):
         return DAILY
-    if source in ("us-equity-session", "us-equity-series"):
+    if source in ("us-equity-session", "us-equity-series", "pattern-minute"):
         return MINUTES
     return HOURS
 
@@ -72,7 +75,9 @@ class Condition:
         return condition
 
 
-def validate_conditions(keys: tuple[str, ...], source: str) -> tuple[Condition, ...]:
+def validate_conditions(
+    keys: tuple[str, ...], source: str, *, require_trigger: bool = True
+) -> tuple[Condition, ...]:
     sizes = frames(source)
     rules = tuple(Condition.parse(key) for key in keys)
     if not rules:
@@ -81,7 +86,7 @@ def validate_conditions(keys: tuple[str, ...], source: str) -> tuple[Condition, 
         if rule.frame not in sizes or (rule.frame != "base" and rule.event in SESSION_EVENTS):
             raise ValueError("Unsupported timeframe for this event or history")
     fastest = min(sizes[r.frame] for r in rules)
-    if not any(
+    if require_trigger and not any(
         sizes[r.frame] == fastest and r.event in EVENTS and r.window == 1 and r.lag == 0
         for r in rules
     ):
@@ -157,7 +162,7 @@ class ClosedFrame:
         return completed
 
     def update(self, bar: Candle, slot: int | None, session_end: bool) -> bool:
-        if self.sizes is DAILY:
+        if self.sizes is DAILY or self.sizes is SPOT_DAILY:
             complete = self._calendar(bar)
             if complete is None:
                 return False
@@ -191,13 +196,14 @@ class ContextMatch:
     ready: bool
     names: frozenset[str]
     observed_at: tuple[tuple[str, datetime], ...] = ()
+    tick: bool = True
 
 
 class ContextScanner:
     """Evaluate trailing predicates only at closes of the shortest selected frame."""
 
-    def __init__(self, source: str, keys: tuple[str, ...]) -> None:
-        self.rules = validate_conditions(keys, source)
+    def __init__(self, source: str, keys: tuple[str, ...], *, require_trigger: bool = True) -> None:
+        self.rules = validate_conditions(keys, source, require_trigger=require_trigger)
         if not self.rules:
             raise ValueError("Expected at least one condition")
         self.source = source
@@ -234,7 +240,7 @@ class ContextScanner:
                 if bucket.update(bar, slot, session_end) and frame == self.clock:
                     tick = True
         if not tick:
-            return ContextMatch(False, frozenset())
+            return ContextMatch(False, frozenset(), tick=False)
         matched = []
         for rule in self.rules:
             bucket_for_rule = self.higher.get(rule.frame)

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from qtrade_engine.backtest import Candle
+from qtrade_engine.backtest import BacktestResult, Candle, ExecutionCosts, Position, run_backtest
 from qtrade_engine.formations import formations
 from qtrade_engine.scanner import EVENTS, PatternScanner, Setup
 from qtrade_research.backtest import encode_json
@@ -18,7 +18,57 @@ def bar(i: int, o: int = 100, c: int = 100, h: int = 101, low: int = 99) -> Cand
     )
 
 
+class OneBarDoji:
+    identifier = "test-one-bar-doji"
+    version = 1
+
+    def __init__(self) -> None:
+        self.scanner = PatternScanner()
+
+    def target_position(self, candle: Candle) -> Position:
+        return 1 if "doji" in self.scanner.update(candle, slot=candle.opened_at.hour).events else 0
+
+
 class PatternStudyTests(TestCase):
+    def test_scanner_and_costed_replay_share_one_closed_signal(self) -> None:
+        candles = [bar(i, c=101 + i % 2) for i in range(400)]
+        candles[350] = bar(350)
+        candles[352] = bar(352, o=110, c=101)
+        report = study(
+            [Sample(candle, candle.opened_at.hour) for candle in candles],
+            "BTC/EUR",
+            "kraken-ohlcvt",
+            "a" * 64,
+            horizons=(1,),
+            cost_bps=Decimal(200),
+        )
+        result = next(row for row in report["results"] if row.pattern == "doji")
+        self.assertEqual((result.occurrences, result.pairs), (1, 1))
+        self.assertEqual(result.examples[0]["signal"], candles[350].closed_at.isoformat())
+
+        def replay() -> BacktestResult:
+            return run_backtest(
+                candles,
+                OneBarDoji(),
+                ExecutionCosts(*map(Decimal, (0, 1, 0, 0))),
+                initial_cash=Decimal(1000),
+                order_quantity=Decimal(1),
+            )
+
+        trade = replay()
+        entry, exit_fill = trade.fills
+        self.assertEqual(entry.signal.available_at, candles[350].closed_at)
+        self.assertEqual(entry.filled_at, candles[351].opened_at)
+        self.assertEqual(exit_fill.filled_at, candles[352].opened_at)
+        self.assertEqual((trade.gross_pnl, trade.total_cost, trade.net_pnl), (10, 2, 8))
+        self.assertEqual(result.mean_net_bps, 800)
+        self.assertEqual(result.mean_net_bps, trade.net_pnl * 10000 / entry.price)
+        candles[352] = bar(352, o=80, c=101)
+        changed = replay()
+        self.assertEqual(changed.fills[0], entry)
+        self.assertEqual(changed.signals, trade.signals)
+        self.assertEqual(changed.net_pnl, -22)
+
     def test_strict_next_open_nonoverlap_censoring_and_cost(self) -> None:
         data = [Sample(bar(i, 110 if i == 6 else 100, h=500 if i == 6 else 101)) for i in range(12)]
         events = [
@@ -45,7 +95,7 @@ class PatternStudyTests(TestCase):
             if move:
                 self.assertAlmostEqual(row.adjusted_p, 316 * 2 / 2**20)
                 self.assertEqual(
-                    compare(data, events, 1, 3, 20, 1000000, embargo=0)[0].status, "inconclusive"
+                    compare(data, events, 1, 3, 20, 1000000, embargo=0)[0].status, "limited"
                 )
 
     def test_matching_excludes_regime_slot_and_segment_changes(self) -> None:

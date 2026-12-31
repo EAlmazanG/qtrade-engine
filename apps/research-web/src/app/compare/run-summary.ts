@@ -41,6 +41,10 @@ export function readSummary(value: unknown, expected: string) {
     dataset: string(manifest.dataset_sha256),
     source: string(manifest.source_format),
     model: string(manifest.model),
+    costModel:
+      manifest.cost_model_version === undefined
+        ? undefined
+        : integer(manifest.cost_model_version),
     strategy: string(manifest.strategy),
     strategyVersion: integer(manifest.strategy_version),
     strategyParameters: Object.entries(object(parameters.strategy))
@@ -90,4 +94,23 @@ export function sameSample(left: RunSummary, right: RunSummary) {
     left.until === right.until &&
     left.candles === right.candles
   );
+}
+
+const assumptions = [
+  ['model', 'Execution model'],
+  ['availability', 'Data availability'],
+  ['initialCash', 'Starting cash'],
+  ['quantity', 'Order quantity'],
+  ['costModel', 'Cost model'],
+  ['commission', 'Commission'],
+  ['sellAssessments', 'Sell assessments'],
+  ['minimum', 'Minimum fee'],
+  ['spread', 'Spread'],
+  ['slippage', 'Slippage per side'],
+] as const;
+
+export function changedAssumptions(left: RunSummary, right: RunSummary) {
+  return assumptions
+    .filter(([key]) => left[key] !== right[key])
+    .map(([, label]) => label);
 }

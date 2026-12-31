@@ -4,11 +4,12 @@ from sqlalchemy import ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.modules.job_state import JobState
 
 ExperimentStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
 
 
-class ExperimentRecord(Base):
+class ExperimentRecord(JobState, Base):
     __tablename__ = "research_experiments"
     __table_args__ = (Index("ix_research_experiments_queue", "status", "created_at", "id"),)
 

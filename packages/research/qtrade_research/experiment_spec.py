@@ -1,10 +1,12 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import Context, Decimal, DecimalException, localcontext
 
+from qtrade_engine.backtest import ExecutionCosts
 from qtrade_engine.moving_average import MAX_AVERAGE_PERIOD, MovingAverage
 
 from qtrade_research.backtest import Parameters, validate_parameters
 from qtrade_research.block_bootstrap import MINIMUM_FOLDS
+from qtrade_research.strategy_schema import MOVING, warmup_bars
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,25 @@ class CostScenario:
     name: str
     multiplier: Decimal
 
+    def apply(self, costs: ExecutionCosts) -> ExecutionCosts:
+        return replace(costs, **{key: x * self.multiplier for key, x in asdict(costs).items()})
 
+
+@dataclass(frozen=True)
+class ExecutionShock:
+    name: str
+    component: str
+    add_bps: Decimal
+
+    def apply(self, costs: ExecutionCosts) -> ExecutionCosts:
+        if self.component == "spread":
+            return replace(costs, spread_bps=costs.spread_bps + self.add_bps)
+        if self.component == "slippage":
+            return replace(costs, slippage_bps=costs.slippage_bps + self.add_bps)
+        raise ValueError("Invalid execution cost component")
+
+
+Scenario = CostScenario | ExecutionShock
 Candidate = Decimal | MovingAverage
 
 
@@ -57,7 +77,7 @@ class ExperimentSpec:
     windows: WindowPlan
     rules: Rules
     budget: Budget
-    stress: tuple[CostScenario, ...]
+    stress: tuple[Scenario, ...]
 
     @property
     def candidates(self) -> tuple[Candidate, ...]:
@@ -73,6 +93,43 @@ class MovingAverageExperimentSpec(ExperimentSpec):
         return self.period_grid
 
 
+def parse_scenario(item: object) -> Scenario:
+    shock = isinstance(item, dict) and "component" in item
+    fields = _fields(item, {"name", "component", "add_bps"} if shock else {"name", "multiplier"})
+    name = fields["name"]
+    if not isinstance(name, str) or not name.isascii() or not name.isidentifier() or name == "base":
+        raise ValueError("Stress names must be ASCII identifiers distinct from base")
+    if shock:
+        component = fields["component"]
+        if not isinstance(component, str) or component not in ("spread", "slippage"):
+            raise ValueError("Choose spread or slippage")
+        extra = _decimal(fields["add_bps"], "extra bps", Decimal("0.0001"), Decimal(9999))
+        return ExecutionShock(name, component, extra)
+    multiplier = _decimal(fields["multiplier"], "stress multiplier", Decimal(1), Decimal(20))
+    return CostScenario(name, multiplier)
+
+
+def stress_duplicates(spec: ExperimentSpec) -> dict[str, str]:
+    def signature(costs: ExecutionCosts) -> tuple[Decimal, ...]:
+        values = asdict(costs)
+        impact = values.pop("spread_bps") / 2 + values.pop("slippage_bps")
+        return (impact, *values.values())
+
+    base = spec.parameters.costs
+    seen = {signature(base): "base"}
+    duplicates = {}
+    for scenario in spec.stress:
+        try:
+            key = signature(scenario.apply(base))
+        except (ValueError, DecimalException):
+            continue
+        if key in seen:
+            duplicates[scenario.name] = seen[key]
+        else:
+            seen[key] = scenario.name
+    return duplicates
+
+
 def parse_experiment(value: object) -> ExperimentSpec:
     moving = isinstance(value, dict) and "period_grid" in value
     selection = "period_grid" if moving else "thresholds"
@@ -86,19 +143,7 @@ def parse_experiment(value: object) -> ExperimentSpec:
     stress = fields["stress"]
     if not isinstance(stress, list) or not 1 <= len(stress) <= 5:
         raise ValueError("Enter between 1 and 5 stress scenarios")
-    scenarios = []
-    for item in stress:
-        scenario = _fields(item, {"name", "multiplier"})
-        name = scenario["name"]
-        if (
-            not isinstance(name, str)
-            or not name.isascii()
-            or not name.isidentifier()
-            or name == "base"
-        ):
-            raise ValueError("Stress names must be ASCII identifiers distinct from base")
-        multiplier = _decimal(scenario["multiplier"], "stress multiplier", Decimal(1), Decimal(20))
-        scenarios.append(CostScenario(name, multiplier))
+    scenarios = [parse_scenario(item) for item in stress]
     if len({scenario.name for scenario in scenarios}) != len(scenarios):
         raise ValueError("Stress names must be unique")
 
@@ -120,7 +165,7 @@ def parse_experiment(value: object) -> ExperimentSpec:
                 key=lambda item: (item.fast_period, item.slow_period),
             )
         )
-        if windows.warmup_bars < max(item.slow_period for item in periods) - 1:
+        if windows.warmup_bars < max(warmup_bars(item) for item in periods):
             raise ValueError("Warm-up must cover the longest slow period minus one bar")
         shared = _fields(fields["parameters"], {"initial_cash", "order_quantity", "costs"})
         parameters = validate_parameters(
@@ -129,7 +174,7 @@ def parse_experiment(value: object) -> ExperimentSpec:
                 "fast_period": str(periods[0].fast_period),
                 "slow_period": str(periods[0].slow_period),
             },
-            "moving-average",
+            MOVING.identifier,
         )
         return MovingAverageExperimentSpec(
             parameters, (), windows, limits, work, ordered_stress, periods

@@ -36,6 +36,7 @@ export function CandleGestures({
   cursor,
   value,
   inspect,
+  hintId,
 }: {
   view: View;
   initial: View;
@@ -44,6 +45,7 @@ export function CandleGestures({
   count: number;
   cursor: number;
   value: string;
+  hintId: string;
   inspect: (index?: number) => void;
 }) {
   const { t } = useLocale();
@@ -88,12 +90,18 @@ export function CandleGestures({
       max={count - 1}
       value={cursor}
       aria-label={t('Inspect candle')}
+      aria-describedby={hintId}
       title={hint}
       aria-valuetext={value}
       onChange={(event) => inspect(Number(event.target.value))}
       onKeyDown={(event) => {
         const direction =
           event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+        if (direction && !event.shiftKey) {
+          event.preventDefault();
+          inspect(Math.min(count - 1, Math.max(0, cursor + direction)));
+          return;
+        }
         if (event.key === 'Home') change(initial);
         else if (['+', '=', '-'].includes(event.key))
           change(
@@ -110,6 +118,7 @@ export function CandleGestures({
         event.preventDefault();
         inspect(undefined);
       }}
+      onBlur={() => inspect(undefined)}
       onDoubleClick={() => {
         change(initial);
         inspect(undefined);
@@ -145,8 +154,13 @@ export function CandleGestures({
         );
         const { center, distance } = gesture();
         const base = origin.current;
-        if (Math.abs(center - base.center) > 0.01 || distance)
-          lastTap.current = 0;
+        if (
+          !distance &&
+          lastTap.current &&
+          Math.abs(center - base.center) <= 0.01
+        )
+          return;
+        lastTap.current = 0;
         const scale = base.distance
           ? base.distance / Math.max(0.01, distance)
           : 1;

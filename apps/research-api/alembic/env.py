@@ -6,6 +6,7 @@ from alembic import context
 from app.core.settings import get_settings
 from app.modules.datasets.model import DatasetRecord
 from app.modules.experiments.model import ExperimentRecord
+from app.modules.fee_profiles import FeeRecord
 from app.modules.pattern_model import PatternJob
 from app.modules.runs.model import RunRecord
 from sqlalchemy import engine_from_config, pool
@@ -18,6 +19,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = RunRecord.metadata
+assert FeeRecord.metadata is target_metadata
 assert DatasetRecord.metadata is ExperimentRecord.metadata is PatternJob.metadata is target_metadata
 
 

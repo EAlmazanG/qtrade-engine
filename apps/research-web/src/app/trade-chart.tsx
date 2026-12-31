@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useId } from 'react';
 import { request, type Equity, type Fill } from './research-contract';
 import { CandleGestures, type View } from './candle-gestures';
 import { useLocale } from './locale';
@@ -101,19 +101,31 @@ function markers(points: Equity[], fill: Fill): Marker[] {
   ];
 }
 const time = (stamp: string) => stamp.slice(0, 16).replace('T', ' ');
-const format = new Intl.NumberFormat('en', { maximumFractionDigits: 8 });
+
+function TradeTime({ stamp }: { stamp: string }) {
+  const [day, clock] = time(stamp).split(' ');
+  return (
+    <time dateTime={stamp}>
+      <span>{day}</span> <span>{clock} UTC</span>
+    </time>
+  );
+}
+
 export function TradeChart({
+  side = 'buy',
   trade,
   points,
   runId,
   currency,
 }: {
+  side?: Fill['signal']['side'];
   trade: Trade;
   points: Equity[];
   runId: string;
   currency: string;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const format = new Intl.NumberFormat(language, { maximumFractionDigits: 8 });
   const { entry, exit } = trade;
   const events = [
     ...markers(points, entry),
@@ -126,6 +138,7 @@ export function TradeChart({
     start: Math.max(0, left - padding),
     stop: Math.min(points.length, right + 1 + padding),
   };
+  const [focus, setFocus] = useState(side);
   const [view, setRange] = useState(initial);
   const [adjusted, setAdjusted] = useState(true);
   const [market, setMarket] = useState(false);
@@ -140,6 +153,7 @@ export function TradeChart({
                 className={i ? 'loss' : 'gain'}
                 aria-label={t(i ? 'Focus exit' : 'Focus entry')}
                 onClick={() => {
+                  setFocus(fill.signal.side);
                   const at = events[i * 2 + 1].index;
                   setRange({
                     start: Math.max(0, at - 8),
@@ -150,9 +164,9 @@ export function TradeChart({
                 {t(i ? 'Exit' : 'Entry')} · {format.format(Number(fill.price))}{' '}
                 {currency} ⌖
               </button>
-              <span>{time(fill.filled_at)} UTC</span>
+              <TradeTime stamp={fill.filled_at} />
               <small>
-                {t('Signal')} · {time(fill.signal.available_at)} UTC
+                {t('Signal')} · <TradeTime stamp={fill.signal.available_at} />
               </small>
             </div>
           ) : (
@@ -162,6 +176,7 @@ export function TradeChart({
       </div>
       <Plot
         key={String(adjusted)}
+        focus={focus}
         view={view}
         initial={initial}
         change={setRange}
@@ -178,6 +193,7 @@ export function TradeChart({
 }
 
 function Plot({
+  focus,
   adjusted,
   market,
   setAdjusted,
@@ -189,6 +205,7 @@ function Plot({
   points,
   events,
 }: {
+  focus: Fill['signal']['side'];
   adjusted: boolean;
   market: boolean;
   setAdjusted: (v: boolean) => void;
@@ -200,8 +217,10 @@ function Plot({
   points: Equity[];
   events: Marker[];
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const hintId = useId();
   const [cache, setCache] = useState<Prices & View>();
+  const [attempt, retry] = useState(0);
   const [failure, setFailure] = useState<string>();
   const [hover, setHover] = useState<number>();
   const ready =
@@ -244,15 +263,26 @@ function Plot({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [url, first, last, ready, adjusted]);
+  }, [url, first, last, ready, adjusted, attempt]);
+  if (!ready && failure === url)
+    return (
+      <div className="trade-loading" role="alert">
+        {t('Historical prices unavailable')}
+        <button
+          type="button"
+          onClick={() => {
+            setFailure(undefined);
+            retry(attempt + 1);
+          }}
+        >
+          {t('Retry')}
+        </button>
+      </div>
+    );
   if (!cache)
     return (
       <div className="trade-loading" role="status">
-        {t(
-          failure === url
-            ? 'Historical prices unavailable'
-            : 'Loading candles…',
-        )}
+        {t('Loading candles…')}
       </div>
     );
   const { start, stop } = ready ? view : cache;
@@ -291,9 +321,10 @@ function Plot({
   const width = 850 / items.length;
   const x = (index: number) => 25 + (index + 0.5) * width;
   const group = (index: number) => Math.floor((index - start) / step);
+  const focused = focus === 'sell' && events[3] ? events[3] : events[1];
   const cursor = Math.max(
     0,
-    Math.min(items.length - 1, hover ?? group(events[1].index)),
+    Math.min(items.length - 1, hover ?? group(focused.index)),
   );
   const selected = items[cursor];
   const ticks =
@@ -303,7 +334,7 @@ function Plot({
   const position = (index: number) => x(group(index)) / 9 + '%';
   const from = Math.max(0, x(group(events[1].index)));
   const to = events[3] ? Math.min(900, x(group(events[3].index))) : 900;
-  const axis = new Intl.NumberFormat('en', {
+  const axis = new Intl.NumberFormat(language, {
     minimumFractionDigits: 2,
     maximumFractionDigits: Math.min(
       8,
@@ -311,6 +342,12 @@ function Plot({
     ),
   });
 
+  const quote = selected.map(
+    (price, i) =>
+      t(['Open price', 'High', 'Low', 'Close price'][i]) +
+      ' ' +
+      axis.format(price),
+  );
   const label =
     time(points[Math.min(start + (cursor + 1) * step, stop) - 1].closed_at) +
     ' UTC';
@@ -318,7 +355,11 @@ function Plot({
     <>
       <div className="chart-options">
         <div>
-          <i /> {t('Signal')} {!market && <b>{t('● Execution')}</b>}{' '}
+          {!market && (
+            <>
+              <i /> {t('Signal')} <b>{t('● Execution')}</b>
+            </>
+          )}{' '}
           {step > 1 && (
             <span>
               {step} {t('bars per candle')}
@@ -352,11 +393,8 @@ function Plot({
         <strong>
           {t('Closing time (UTC)')} · {label.slice(0, -4)}
         </strong>
-        {selected.map((price, i) => (
-          <span key={i}>
-            {t(['Open price', 'High', 'Low', 'Close price'][i])}{' '}
-            {axis.format(price)}
-          </span>
+        {quote.map((value, i) => (
+          <span key={i}>{value}</span>
         ))}
       </div>
       <div className="ohlc" aria-busy={!ready}>
@@ -366,7 +404,7 @@ function Plot({
           role="img"
           aria-label={t('Trade chart')}
         >
-          {to > from && (
+          {!market && to > from && (
             <path
               d={'M' + from + ' 0H' + to + 'V220H' + from + 'Z'}
               fill="#00835f0d"
@@ -408,42 +446,43 @@ function Plot({
               strokeDasharray="2 3"
             />
           ))}
-          {visible.map(({ index, price, side }, i) => {
-            const at =
-              x(group(index)) +
-              (price === undefined ? Math.min(width * 0.34, 18) : 0);
-            const color = side === 'buy' ? '#006649' : '#a73820';
-            return price === undefined ? (
-              <line
-                key={i}
-                x1={at}
-                x2={at}
-                y2={220}
-                stroke={color}
-                strokeDasharray="5 4"
-                strokeWidth={2}
-              />
-            ) : market ? null : (
-              <g key={i}>
+          {!market &&
+            visible.map(({ index, price, side }, i) => {
+              const at =
+                x(group(index)) +
+                (price === undefined ? Math.min(width * 0.34, 18) : 0);
+              const color = side === 'buy' ? '#006649' : '#a73820';
+              return price === undefined ? (
                 <line
+                  key={i}
                   x1={at}
                   x2={at}
-                  y1={y(price)}
-                  y2={y(items[group(index)][0])}
+                  y2={220}
                   stroke={color}
-                  strokeDasharray="2 2"
-                />
-                <circle
-                  cx={at}
-                  cy={y(price)}
-                  r={7}
-                  fill={color}
-                  stroke="white"
+                  strokeDasharray="5 4"
                   strokeWidth={2}
                 />
-              </g>
-            );
-          })}
+              ) : (
+                <g key={i}>
+                  <line
+                    x1={at}
+                    x2={at}
+                    y1={y(price)}
+                    y2={y(items[group(index)][0])}
+                    stroke={color}
+                    strokeDasharray="2 2"
+                  />
+                  <circle
+                    cx={at}
+                    cy={y(price)}
+                    r={7}
+                    fill={color}
+                    stroke="white"
+                    strokeWidth={2}
+                  />
+                </g>
+              );
+            })}
           <line
             x1={0}
             x2={900}
@@ -481,13 +520,14 @@ function Plot({
             ),
           )}
         <CandleGestures
+          hintId={hintId}
           view={view}
           initial={initial}
           change={change}
           total={points.length}
           count={items.length}
           cursor={cursor}
-          value={label + ' ' + selected.join(' / ')}
+          value={label + ' ' + quote.join(', ')}
           inspect={setHover}
         />
       </div>
@@ -503,14 +543,21 @@ function Plot({
         )}
         {items.length > 1 && <span>{time(points[stop - 1].closed_at)}</span>}
       </div>
-      <div className="gesture-hint">
-        {!ready
-          ? t(
-              failure === url
-                ? 'Historical prices unavailable'
-                : 'Loading candles…',
-            )
-          : t('Drag to pan · Wheel or pinch to zoom · Double tap to reset')}
+      <div className="gesture-hint" id={hintId}>
+        {!ready ? (
+          t('Loading candles…')
+        ) : (
+          <>
+            <span>
+              {t('Drag to pan · Wheel or pinch to zoom · Double tap to reset')}
+            </span>
+            <span>
+              {t(
+                'Arrows to inspect · Shift + arrows to pan · +/− to zoom · Home to reset',
+              )}
+            </span>
+          </>
+        )}
       </div>
     </>
   );

@@ -1,4 +1,9 @@
 export type Dataset = {
+  asset_type?: 'stock' | 'etf' | 'index' | 'crypto';
+  timeframe?: '1m' | '1h' | '1d';
+  instrument_key?: string;
+  fee_market?: 'us' | 'spot-EUR' | 'spot-USD' | null;
+  research_only?: boolean;
   id: string;
   instrument: string;
   source_format?: string;
@@ -22,7 +27,7 @@ export type Strategy = {
 };
 export type Run = {
   id: string;
-  status: 'queued' | 'running' | 'completed' | 'failed';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   error_code: string | null;
 };
 export type Equity = { closed_at: string; net_equity: string };
@@ -39,7 +44,30 @@ export type Fill = {
   sell_assessments?: string;
   cash_after: string;
 };
+export type Terminal = {
+  version: 1;
+  mark: string;
+  quantity: string;
+  exit_cost: string;
+  liquidation_return: string | null;
+  closed_trades: number;
+};
+
+export function terminal(value: unknown): value is Terminal {
+  return (
+    record(value) &&
+    value.version === 1 &&
+    strings(value, ['mark', 'quantity', 'exit_cost']) &&
+    (value.liquidation_return === null ||
+      typeof value.liquidation_return === 'string') &&
+    typeof value.closed_trades === 'number' &&
+    Number.isSafeInteger(value.closed_trades) &&
+    value.closed_trades >= 0
+  );
+}
+
 export type Report = {
+  terminal?: Terminal;
   run_id: string;
   manifest: {
     instrument: string;
@@ -74,6 +102,18 @@ function dataset(value: unknown): value is Dataset {
     strings(value, ['id', 'instrument', 'first_opened_at', 'last_closed_at']) &&
     (value.source_format === undefined ||
       typeof value.source_format === 'string') &&
+    (value.asset_type === undefined ||
+      ['stock', 'etf', 'index', 'crypto'].some(
+        (x) => x === value.asset_type,
+      )) &&
+    (value.timeframe === undefined ||
+      ['1m', '1h', '1d'].some((x) => x === value.timeframe)) &&
+    (value.fee_market == null ||
+      ['us', 'spot-EUR', 'spot-USD'].some((x) => x === value.fee_market)) &&
+    (value.instrument_key === undefined ||
+      typeof value.instrument_key === 'string') &&
+    (value.research_only === undefined ||
+      typeof value.research_only === 'boolean') &&
     typeof value.candle_count === 'number'
   );
 }
@@ -145,6 +185,7 @@ export function report(value: unknown): Report {
       value.manifest.currency === 'EUR' ||
       value.manifest.currency === 'USD') &&
     typeof value.manifest.instrument === 'string' &&
+    (value.terminal === undefined || terminal(value.terminal)) &&
     record(value.result) &&
     strings(value.result, [
       'gross_pnl',
@@ -170,6 +211,7 @@ export function report(value: unknown): Report {
         : undefined;
     return {
       run_id: value.run_id,
+      terminal: value.terminal,
       manifest: {
         instrument: value.manifest.instrument,
         strategy:
@@ -209,6 +251,7 @@ export function run(value: unknown): Run {
     (value.status === 'queued' ||
       value.status === 'running' ||
       value.status === 'completed' ||
+      value.status === 'cancelled' ||
       value.status === 'failed') &&
     (value.error_code === null || typeof value.error_code === 'string')
   ) {
@@ -268,4 +311,27 @@ export async function request(
     throw new ResearchRequestError(value.detail.message, field);
   }
   throw new Error(`Research request failed (${response.status})`);
+}
+
+export async function marketCatalog(
+  signal: AbortSignal,
+  patterns = false,
+): Promise<Dataset[]> {
+  const items: Dataset[] = [];
+  const base = patterns
+    ? 'datasets?limit=100&include_patterns=true'
+    : 'datasets';
+  let path = base;
+  const cursors = new Set<string>();
+  while (true) {
+    const page = datasets(await request(path, { signal }));
+    items.push(...page.items);
+    const cursor = page.next_cursor;
+    if (!cursor) return items;
+    if (cursors.has(cursor))
+      throw new Error('The API returned an invalid dataset catalog');
+    cursors.add(cursor);
+    path =
+      base + (patterns ? '&' : '?') + 'after=' + encodeURIComponent(cursor);
+  }
 }

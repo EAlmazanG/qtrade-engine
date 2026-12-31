@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import ClassVar
 
-from qtrade_engine.backtest import BacktestResult, Candle, Position
+from qtrade_engine.backtest import BacktestResult, Candle, Position, Side
+
+from qtrade_research.backtest import Parameters, TerminalValuation, terminal_valuation
 
 
 class BuyAndHold:
@@ -26,11 +28,18 @@ class Metrics:
     total_cost: Decimal
     fills: int
     rejected_orders: int
+    terminal: TerminalValuation
+    pending_side: Side | None
 
 
 def summarize(
-    result: BacktestResult, candles: Sequence[Candle], cash: Decimal, *, hourly: bool = True
+    result: BacktestResult,
+    candles: Sequence[Candle],
+    parameters: Parameters,
+    *,
+    hourly: bool = True,
 ) -> Metrics:
+    cash = parameters.initial_cash
     previous = peak = cash
     duration = max_duration = exposed = 0
     position = Decimal(0)
@@ -68,4 +77,6 @@ def summarize(
         result.total_cost,
         len(result.fills),
         len(result.rejections),
+        terminal_valuation(result, candles[-1].closing, parameters),
+        result.pending_signal.side if result.pending_signal else None,
     )

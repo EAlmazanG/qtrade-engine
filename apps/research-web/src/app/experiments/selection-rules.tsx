@@ -140,10 +140,16 @@ export function SelectionRules({
       </p>
       {aggregate && (
         <>
-          {Number(rules.validation_minimum_folds) > count && (
+          {Math.max(
+            Number(rules.validation_minimum_folds),
+            Number(rules.validation_minimum_excess_folds),
+          ) > count && (
             <p className="error">
-              {t('Validation windows')} · {count} &lt;{' '}
-              {String(rules.validation_minimum_folds)}
+              {t('Too few windows to pass')} · {count} /{' '}
+              {Math.max(
+                Number(rules.validation_minimum_folds),
+                Number(rules.validation_minimum_excess_folds),
+              )}
             </p>
           )}
           <div className="plan-fields">

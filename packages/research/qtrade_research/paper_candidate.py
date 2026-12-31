@@ -14,13 +14,12 @@ from qtrade_engine.moving_average import MovingAverage
 
 from qtrade_research.backtest import MODEL_VERSION, encode_json, validate_parameters
 from qtrade_research.experiment import (
-    MOVING_PROTOCOL,
-    PROTOCOL,
     base_protocol,
     digest,
     protocol_version,
 )
 from qtrade_research.experiment_spec import parse_rules
+from qtrade_research.strategy_schema import MOVING, strategy_for_protocol
 
 IDENTIFIER = re.compile(r"[a-f0-9]{64}")
 
@@ -45,16 +44,18 @@ def prepare(
         raise ValueError("Research identifiers do not match")
     instrument = candidate.get("instrument")
     protocol = base_protocol(candidate.get("protocol"))
+    spec = strategy_for_protocol(protocol)
     if (
         not isinstance(instrument, str)
         or instrument not in PAIR_KEYS
-        or protocol not in (PROTOCOL, MOVING_PROTOCOL)
+        or not spec.paper_hourly
+        or protocol != spec.hourly
         or candidate.get("simulator") != MODEL_VERSION
         or candidate.get("cost_model_version") != ExecutionCosts.version
     ):
         raise ValueError("This candidate is unsupported by the hourly Kraken paper runner")
     rules = parse_rules(candidate["rules"])
-    if candidate["protocol"] != protocol_version(False, protocol == MOVING_PROTOCOL, rules):
+    if candidate["protocol"] != protocol_version(False, spec is MOVING, rules):
         raise ValueError("The paper candidate protocol does not match its validation rules")
 
     uri = ledger.resolve().as_uri() + "?mode=ro"
@@ -88,7 +89,7 @@ def prepare(
 
     parameters = validate_parameters(
         candidate["parameters"],
-        "moving-average" if protocol == MOVING_PROTOCOL else "close-threshold",
+        spec.identifier,
     )
     if candidate.get("strategy_version") != parameters.strategy.version:
         raise ValueError("Candidate strategy version does not match the paper runner")
