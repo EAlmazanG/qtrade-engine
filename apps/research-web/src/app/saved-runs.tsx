@@ -1,6 +1,6 @@
 'use client';
-import { marketLabel } from './market-name';
-import { useLocale } from './locale';
+import { barInterval, marketLabel, matchesSearch } from './market-name';
+import { exactDecimal, useLocale } from './locale';
 import { Metric } from './metric';
 import { Bar } from './visual';
 
@@ -22,6 +22,7 @@ export function SavedRuns({
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+  const [filter, setFilter] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<RunSummary[]>([]);
   const [cursor, setCursor] = useState('');
@@ -78,6 +79,21 @@ export function SavedRuns({
     });
     return () => controller.abort();
   }, [cursor, attempt]);
+  const visible = filter.trim()
+    ? rows.filter((row) =>
+        matchesSearch(
+          [
+            marketLabel(row.instrument),
+            t(row.strategy.replaceAll('-', ' ')),
+            row.id,
+            barInterval(row.interval),
+            row.from.slice(0, 10),
+            row.until.slice(0, 10),
+          ].join(' '),
+          filter,
+        ),
+      )
+    : rows;
   const scale = rows.reduce(
     (max, row) =>
       Math.max(
@@ -89,11 +105,30 @@ export function SavedRuns({
   );
   return (
     <section className="report saved-runs">
-      <h2>
-        {choose ? t('Choose two completed backtests') : t('Saved backtests')}
-      </h2>
+      <div className="run-library-heading">
+        <h2>
+          {choose ? t('Choose two completed backtests') : t('Saved backtests')}
+        </h2>
+        {rows.length > 0 && (
+          <div className="run-search">
+            <input
+              type="search"
+              aria-label={t('Filter loaded backtests')}
+              placeholder={t('Symbol, strategy or ID')}
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+            <small aria-live="polite">
+              {visible.length} / {rows.length} {t('loaded')}
+            </small>
+          </div>
+        )}
+      </div>
+      {rows.length > 0 && !visible.length && (
+        <p className="empty">{t('No matches in loaded backtests.')}</p>
+      )}
 
-      {rows.length > 0 && (
+      {visible.length > 0 && (
         <div className="table-scroll">
           <table>
             <thead>
@@ -113,7 +148,7 @@ export function SavedRuns({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {visible.map((row) => (
                 <tr
                   key={row.id}
                   className={
@@ -129,16 +164,19 @@ export function SavedRuns({
                   <td>
                     {t(row.strategy.replaceAll('-', ' '))}
                     <small>
-                      {row.id.slice(0, 8)} · {row.interval} min
+                      {row.id.slice(0, 8)} · {barInterval(row.interval)}
                     </small>
                     {choose && (
                       <small>
-                        {t('Order quantity')} {row.quantity} · {t('Commission')}{' '}
-                        {row.commission.replace('bps', t('bps'))}
+                        {t('Order quantity')}{' '}
+                        {exactDecimal(row.quantity, language)} ·{' '}
+                        {t('Commission')}{' '}
+                        {exactDecimal(t(row.commission), language)}
                       </small>
                     )}
                   </td>
                   <td className={Number(row.netReturn) < 0 ? 'loss' : 'gain'}>
+                    <span className="run-caption">{t('Net return')} </span>
                     {percent.format(Number(row.netReturn))}
                     <Bar value={Number(row.netReturn)} limit={scale} />
                   </td>

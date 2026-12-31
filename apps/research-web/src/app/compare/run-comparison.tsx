@@ -1,5 +1,5 @@
 'use client';
-import { marketLabel } from '../market-name';
+import { barInterval, marketLabel } from '../market-name';
 import { useLocale } from '../locale';
 import { Metric } from '../metric';
 import { Bar, Guide } from '../visual';
@@ -323,8 +323,8 @@ export function RunComparison({
                 </small>
                 {!paired && (
                   <small>
-                    {utc(item.from)} – {utc(item.until)} UTC · {item.interval}{' '}
-                    min · {item.dataset.slice(0, 8)}
+                    {utc(item.from)} – {utc(item.until)} UTC ·{' '}
+                    {barInterval(item.interval)} · {item.dataset.slice(0, 8)}
                   </small>
                 )}
               </div>

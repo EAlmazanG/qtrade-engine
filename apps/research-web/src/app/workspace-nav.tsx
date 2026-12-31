@@ -8,21 +8,46 @@ const groups = [
   {
     name: 'Research',
     links: [
-      ['/patterns', 'Patterns', '∿'],
-      ['/', 'Backtesting', '↗'],
-      ['/experiments', 'Experiments', '≋'],
-      ['/compare', 'Compare', '⇄'],
+      ['/patterns', 'Patterns', 'M2 12h4l4-9 4 18 4-9h4'],
+      ['/', 'Backtesting', 'M3 3v18h18M6 15l5-6 4 3 6-8M16 4h5v5'],
+      [
+        '/experiments',
+        'Experiments',
+        'M9 3h6M10 3v7L4 20q0 1 1 1h14q1 0 1-1l-6-10V3M8 14h8',
+      ],
+      ['/compare', 'Compare', 'M3 7h17l-4-4M21 17H4l4 4'],
     ],
   },
   {
     name: 'Market data',
     links: [
-      ['/assets', 'Assets', '◫'],
-      ['/connections', 'Connections', '⌁'],
-      ['/storage', 'Storage', '▤'],
+      [
+        '/assets',
+        'Assets',
+        'M5 3v4m-2 0h4v8H3zM5 15v4M12 5v6m-2 0h4v7h-4zM12 18v3M19 3v3m-2 0h4v6h-4zM19 12v5',
+      ],
+      [
+        '/connections',
+        'Connections',
+        'M9 15l6-6M8 9l-3 3a5 5 0 0 0 7 7l3-3M16 15l3-3a5 5 0 0 0-7-7L9 8',
+      ],
+      [
+        '/storage',
+        'Storage',
+        'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+      ],
     ],
   },
-  { name: 'Operations', links: [['/bots', 'Paper bots', '◎']] },
+  {
+    name: 'Operations',
+    links: [
+      [
+        '/bots',
+        'Paper bots',
+        'M12 3v4M6 7h12q3 0 3 3v7q0 3-3 3H6q-3 0-3-3v-7q0-3 3-3M9 12v2m6-2v2',
+      ],
+    ],
+  },
 ] as const;
 
 export function WorkspaceNav() {
@@ -86,7 +111,19 @@ export function WorkspaceNav() {
                 aria-current={path === href ? 'page' : undefined}
                 onClick={() => setExpanded(false)}
               >
-                <span aria-hidden="true">{icon}</span>
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d={icon} />
+                </svg>
                 {t(label)}
               </Link>
             ))}

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { PageTitle, useLocale } from '../locale';
-import { marketLabel, matchesSearch } from '../market-name';
+import { barInterval, marketLabel, matchesSearch } from '../market-name';
 import { formatLabels } from '../history-table';
 import { readSummary, type RunSummary } from '../compare/run-summary';
 import { request } from '../research-contract';
@@ -57,7 +57,7 @@ function RunDetails({ id }: { id: string }) {
       {item ? (
         <span>
           {t(item.strategy.replaceAll('-', ' '))} · {item.strategyParameters} ·{' '}
-          {t('Order quantity')} {item.quantity} · {item.interval} min
+          {t('Order quantity')} {item.quantity} · {barInterval(item.interval)}
         </span>
       ) : (
         t(failed ? 'Could not load records.' : 'Loading…')
@@ -155,14 +155,16 @@ function Inventory({ kind }: { kind: Kind }) {
   function label(r: Rows[number]) {
     return (
       <>
-        <strong>{marketLabel(r.instrument)}</strong> ·{' '}
-        {kind === 'datasets'
-          ? description(r.description)
-          : r.date.slice(0, 19).replace('T', ' ') + ' UTC'}
+        <strong>{marketLabel(r.instrument)}</strong>
         <small>
-          {r.id.slice(0, 10)} · {t(r.status)}
+          {kind === 'datasets'
+            ? description(r.description)
+            : r.date.slice(0, 19).replace('T', ' ') + ' UTC'}
+          {' · '}
+          {r.id.slice(0, 10)}
           {kind !== 'datasets' && ' · ' + t('History') + ' ' + r.description}
         </small>
+        <span className="storage-status">{t(r.status)}</span>
       </>
     );
   }
@@ -271,7 +273,7 @@ function Inventory({ kind }: { kind: Kind }) {
               )
             }
           />
-          <span>{label(r)}</span>
+          <span className="storage-record">{label(r)}</span>
           {r.blocked && <small>{t(r.blocked)}</small>}
         </label>
       ))}
@@ -296,7 +298,7 @@ function Inventory({ kind }: { kind: Kind }) {
         <ul>
           {chosen.map((r) => (
             <li key={r.id}>
-              {label(r)}
+              <div className="storage-record">{label(r)}</div>
               {kind === 'runs' && r.status === 'completed' && (
                 <RunDetails id={r.id} />
               )}

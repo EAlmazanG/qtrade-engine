@@ -619,17 +619,20 @@ export function ResearchWorkbench({
                   </div>
                 )}
               {!assetsOnly && (
-                <Link href="/assets">{t('Manage assets →')}</Link>
-              )}
-              {!assetsOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAssetAction(assetAction === 'file' ? undefined : 'file')
-                  }
-                >
-                  {t('Import file')}{' '}
-                </button>
+                <div className="market-actions">
+                  <Link href="/assets">{t('Manage assets →')}</Link>
+                  <button
+                    aria-expanded={assetAction === 'file'}
+                    type="button"
+                    onClick={() =>
+                      setAssetAction(
+                        assetAction === 'file' ? undefined : 'file',
+                      )
+                    }
+                  >
+                    {t('Import file')}{' '}
+                  </button>
+                </div>
               )}
             </div>
           )}

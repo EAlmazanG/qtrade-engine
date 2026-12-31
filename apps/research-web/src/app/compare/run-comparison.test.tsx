@@ -123,8 +123,16 @@ test('assigns saved runs, swaps sides and clears the submitted URL when reselect
   try {
     render(<RunComparison initialLeft="" initialRight="" />);
     const a = await screen.findByRole('button', { name: /aaaaaaaa as A/ });
-    const b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
+    let b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
+    const filter = screen.getByRole('searchbox', {
+      name: 'Filter loaded backtests',
+    });
+    fireEvent.change(filter, { target: { value: 'aaaaaaaa' } });
+    expect(b).not.toBeInTheDocument();
     fireEvent.click(a);
+    fireEvent.change(filter, { target: { value: 'bitcoin' } });
+    expect(screen.getByText('2 / 2 loaded')).toBeVisible();
+    b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
     fireEvent.click(b);
     expect(a).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: /aaaaaaaa as B/ }));
