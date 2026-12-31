@@ -117,24 +117,25 @@ export function MarketSelector({
             >
               {versions.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.first_opened_at.slice(0, 10)} –{' '}
-                  {x.last_closed_at.slice(0, 10)} ·{' '}
-                  {x.candle_count.toLocaleString(language)} {t('bars')} ·{' '}
-                  {x.id.slice(0, 8)}
+                  {x.id.slice(0, 8)} · {x.candle_count.toLocaleString(language)}{' '}
+                  {t('bars')}
                 </option>
               ))}
             </select>
           </label>
         ) : (
-          <>
-            <span aria-live="polite">
-              {selected.first_opened_at.slice(0, 10)} –{' '}
-              {selected.last_closed_at.slice(0, 10)} ·{' '}
-              {selected.candle_count.toLocaleString(language)} {t('bars')}
-            </span>
-            <code>{selected.id.slice(0, 8)}</code>
-          </>
+          <code>{selected.id.slice(0, 8)}</code>
         )}
+        <span aria-live="polite">
+          {selected.first_opened_at.slice(0, 10)} –{' '}
+          {selected.last_closed_at.slice(0, 10)}
+          {versions.length === 1 && (
+            <>
+              {' '}
+              · {selected.candle_count.toLocaleString(language)} {t('bars')}
+            </>
+          )}
+        </span>
       </div>
     </fieldset>
   );

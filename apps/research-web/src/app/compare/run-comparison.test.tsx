@@ -60,7 +60,15 @@ test('compares saved runs with their own currency and historical context', async
   global.fetch = request;
   try {
     render(<RunComparison initialLeft={left} initialRight="" />);
-    fireEvent.change(screen.getByLabelText('Second run ID'), {
+    const alternative = screen.getByRole('textbox', {
+      name: 'B · Alternative',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
+    expect(alternative).toHaveFocus();
+    expect(alternative).toHaveAccessibleDescription(
+      'Choose a backtest for A and B.',
+    );
+    fireEvent.change(alternative, {
       target: { value: right },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
@@ -131,6 +139,10 @@ test('assigns saved runs, swaps sides and clears the submitted URL when reselect
     expect(
       await screen.findByRole('button', { name: /aaaaaaaa as B/ }),
     ).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getAllByText('Edit')[1]);
+    expect(
+      screen.getByRole('textbox', { name: 'B · Alternative' }),
+    ).toHaveValue(left);
   } finally {
     global.fetch = originalFetch;
   }

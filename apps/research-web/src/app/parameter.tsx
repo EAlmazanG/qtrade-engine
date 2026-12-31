@@ -24,9 +24,17 @@ export function Hint({ label, text }: { label: string; text: string }) {
   useEffect(() => {
     if (!anchor) return;
     const dismiss = () => setAnchor(undefined);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    window.addEventListener('keydown', escape);
     window.addEventListener('scroll', dismiss, true);
     window.addEventListener('resize', dismiss);
     return () => {
+      window.removeEventListener('keydown', escape);
       window.removeEventListener('scroll', dismiss, true);
       window.removeEventListener('resize', dismiss);
     };
@@ -39,7 +47,11 @@ export function Hint({ label, text }: { label: string; text: string }) {
           setAnchor(event.currentTarget.getBoundingClientRect());
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType === 'mouse') setAnchor(undefined);
+        if (
+          event.pointerType === 'mouse' &&
+          !event.currentTarget.matches(':focus-within')
+        )
+          setAnchor(undefined);
       }}
     >
       <button
@@ -54,9 +66,6 @@ export function Hint({ label, text }: { label: string; text: string }) {
           setAnchor(event.currentTarget.getBoundingClientRect())
         }
         onBlur={() => setAnchor(undefined)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setAnchor(undefined);
-        }}
       >
         ?
       </button>
@@ -72,8 +81,8 @@ export function Hint({ label, text }: { label: string; text: string }) {
                   Math.min(anchor.left - 20, window.innerWidth - 292),
                 ),
                 ...(anchor.top > window.innerHeight / 2
-                  ? { bottom: window.innerHeight - anchor.top + 6 }
-                  : { top: anchor.bottom + 6 }),
+                  ? { bottom: window.innerHeight - anchor.top }
+                  : { top: anchor.bottom }),
               }
             : undefined
         }

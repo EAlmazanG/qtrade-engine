@@ -65,6 +65,20 @@ test('pans and zooms locally while preserving split prices and restoring the tra
     expect(screen.getByText('Entry · 5.00')).toBeVisible();
     expect(screen.getByText('Exit · 10.00')).toBeVisible();
     const adjusted = screen.getByRole('slider');
+    expect(fireEvent.wheel(adjusted, { ctrlKey: true, deltaY: -60 })).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByText(/Visible bars/));
+    fireEvent.change(screen.getByLabelText('First bar'), {
+      target: { value: '4' },
+    });
+    fireEvent.change(screen.getByLabelText('Last bar'), {
+      target: { value: '8' },
+    });
+    fireEvent.click(screen.getByText('Apply'));
+    expect(await count()).toBe(5);
+    fireEvent.click(screen.getByText('Reset'));
+    expect(await count()).toBe(11);
     for (let i = 0; i < 5; i++) fireEvent.keyDown(adjusted, { key: '+' });
     expect(await count()).toBe(3);
     fireEvent.keyDown(adjusted, { key: 'ArrowLeft', shiftKey: true });

@@ -86,3 +86,41 @@ test('only enables credential entry after the local service recovers', async () 
     AbortSignal.timeout = originalTimeout;
   }
 });
+
+test('a lost status read after clearing credentials never replays the change', async () => {
+  const originalFetch = global.fetch;
+  const originalTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = () => new AbortController().signal;
+  const status = (alpaca: boolean) => ({
+    ok: true,
+    json: async () => ({ alpaca, massive: false }),
+  });
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce(status(true))
+    .mockResolvedValueOnce({ ok: true, status: 204 })
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValueOnce(status(false));
+  global.fetch = fetch;
+  try {
+    render(<Connections />);
+    fireEvent.click(await screen.findByText('Manage'));
+    fireEvent.click(screen.getByText('Clear'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not confirm',
+    );
+    expect(screen.getAllByText('Status unavailable')).toHaveLength(2);
+    expect(screen.queryByText('Saved for this session')).toBeNull();
+    fireEvent.click(screen.getByText('Retry'));
+    expect(await screen.findAllByText('Not connected')).toHaveLength(2);
+    expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual([
+      'GET',
+      'DELETE',
+      'GET',
+      'GET',
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+    AbortSignal.timeout = originalTimeout;
+  }
+});

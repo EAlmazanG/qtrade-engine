@@ -4,6 +4,7 @@ import { PageTitle, useLocale } from '../locale';
 import { marketLabel, matchesSearch } from '../market-name';
 import { request } from '../research-contract';
 
+const batchLimit = 200;
 const views = {
   runs: 'Backtesting',
   experiments: 'Experiments',
@@ -40,6 +41,7 @@ function Inventory({ kind }: { kind: Kind }) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const path = 'storage/' + kind;
   useEffect(() => {
@@ -72,7 +74,7 @@ function Inventory({ kind }: { kind: Kind }) {
       filter,
     ),
   );
-  const available = visible.filter((x) => !x.blocked).slice(0, 200);
+  const available = visible.filter((x) => !x.blocked);
   const chosen = visible.filter((r) => selected.includes(r.id));
   async function remove() {
     if (!chosen.length || busy) return;
@@ -103,6 +105,7 @@ function Inventory({ kind }: { kind: Kind }) {
       setNotice('Could not confirm deletion. Check the refreshed list.');
     } finally {
       dialog.current?.close();
+      search.current?.focus();
       setBusy(false);
       reload();
     }
@@ -110,10 +113,10 @@ function Inventory({ kind }: { kind: Kind }) {
   function label(r: Rows[number]) {
     return (
       <>
-        <strong>{r.instrument}</strong> ·{' '}
+        <strong>{marketLabel(r.instrument)}</strong> ·{' '}
         {kind === 'datasets'
           ? r.description
-          : r.date.slice(0, 16).replace('T', ' ') + ' UTC'}
+          : r.date.slice(0, 19).replace('T', ' ') + ' UTC'}
         <small>
           {r.id.slice(0, 10)} · {t(r.status)}
           {kind !== 'datasets' && ' · ' + t('History') + ' ' + r.description}
@@ -125,12 +128,14 @@ function Inventory({ kind }: { kind: Kind }) {
     <>
       <div className="storage-bar">
         <input
+          ref={search}
           type="search"
           value={filter}
           placeholder={t('Search by symbol, date or ID')}
           aria-label={t('Search by symbol, date or ID')}
           onChange={(e) => {
             setFilter(e.target.value);
+            if (rows) setNotice('');
             setSelected([]);
           }}
         />
@@ -154,19 +159,50 @@ function Inventory({ kind }: { kind: Kind }) {
       <p role="status">{notice ? t(notice) : !rows ? t('Loading…') : null}</p>
       {rows && (
         <div className="storage-bar">
+          {filter && (
+            <button
+              onClick={() => {
+                setFilter('');
+                setSelected([]);
+                setNotice('');
+                search.current?.focus();
+              }}
+            >
+              {t('Clear filters')}
+            </button>
+          )}
+          <small role="status">
+            {!rows.length
+              ? t('No records yet.')
+              : !visible.length
+                ? t('No matching records.')
+                : visible.length + ' / ' + rows.length}
+          </small>
+        </div>
+      )}
+      {!!visible.length && (
+        <div className="storage-bar">
           <button
             disabled={!available.length || busy}
             onClick={() =>
-              setSelected(selected.length ? [] : available.map((r) => r.id))
+              setSelected(
+                selected.length
+                  ? []
+                  : available.slice(0, batchLimit).map((r) => r.id),
+              )
             }
           >
             {selected.length
               ? t('Clear selection')
-              : t('Select available') + ' · ' + available.length}
+              : available.length > batchLimit
+                ? t('Select first available') + ' · ' + batchLimit
+                : t('Select available') + ' · ' + available.length}
           </button>
-          <small>
-            {visible.length} / {rows.length}
-          </small>
+          {available.length > batchLimit && (
+            <small>
+              {t('Selection limit')} · {batchLimit}
+            </small>
+          )}
         </div>
       )}
       {visible.map((r) => (
@@ -176,7 +212,7 @@ function Inventory({ kind }: { kind: Kind }) {
             disabled={
               busy ||
               !!r.blocked ||
-              (selected.length >= 200 && !selected.includes(r.id))
+              (selected.length >= batchLimit && !selected.includes(r.id))
             }
             checked={selected.includes(r.id)}
             onChange={(e) =>

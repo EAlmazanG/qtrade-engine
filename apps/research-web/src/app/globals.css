@@ -641,9 +641,25 @@ input[type='file']::file-selector-button {
   text-align: right;
   font-size: 12px;
 }
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.research summary,
+.research a[href] {
+  min-height: 28px;
+}
+.saved-runs td a,
+.report a,
+.research-header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
 .hint button {
-  min-width: 18px;
-  min-height: 18px;
+  min-width: 24px;
+  min-height: 24px;
   background: transparent;
   color: var(--muted);
   border: 1px solid #abbcb5;
@@ -3453,4 +3469,38 @@ body:has(.fill-dialog[open]) {
   max-height: 42dvh;
   overflow: auto;
   margin: 14px 0;
+}
+.chart-range {
+  font-size: 13px;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.chart-range form {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.chart-range label {
+  flex: 1 1 100px;
+  max-width: 150px;
+}
+@media (max-width: 520px) {
+  .storage .pattern-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+  }
+  .storage .pattern-tabs button {
+    margin: 0;
+  }
+  .asset-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (pointer: coarse) {
+  .hint button {
+    min-width: 32px;
+    min-height: 32px;
+  }
 }
