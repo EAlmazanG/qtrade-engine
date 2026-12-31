@@ -1,0 +1,60 @@
+:root {
+  --masthead: #102e29;
+  --brand: #a0f1cd;
+  --brand-text: #a7e8ce;
+  --danger: #a43828;
+  --paper: #f9faf7;
+  --ink: #192e2a;
+  --muted: #596e68;
+  --line: #d5dfd9;
+  --accent: #006649;
+  --wash: #eaf2ed;
+  --field-line: #aebfb7;
+  --section-gap: 24px;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --text-title: clamp(28px, 3vw, 36px);
+  --text-section: 20px;
+  --text-icon: 20px;
+  --text-step: 17px;
+  --text-body: 15px;
+  --text-control: 14px;
+  --text-caption: 13px;
+  --text-meta: 12px;
+  --text-field: var(--text-control);
+  --text-metric: 20px;
+  --text-highlight: 18px;
+  --weight-title: 650;
+  --weight-heading: 600;
+  --weight-control: 500;
+  --reading-width: 70ch;
+  --group-gap: 16px;
+  --item-gap: 8px;
+  --action-radius: 24px;
+  --accent-hover: #014631;
+  --section-border: 1px solid var(--line);
+  font: var(--text-body) / 1.5 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--paper);
+}
+h1 {
+  font-size: var(--text-title);
+  line-height: 1.2;
+  font-weight: var(--weight-title);
+  letter-spacing: -0.04em;
+}
+h2 {
+  font-size: var(--text-section);
+  font-weight: var(--weight-heading);
+  letter-spacing: -0.035em;
+}
+p {
+  max-inline-size: var(--reading-width);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  :root {
+    --section-gap: 18px;
+    --text-field: 16px;
+  }
+}

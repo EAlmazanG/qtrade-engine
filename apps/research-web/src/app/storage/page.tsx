@@ -197,7 +197,7 @@ function Inventory({ kind }: { kind: Kind }) {
           disabled={busy || !chosen.length}
           onClick={() => dialog.current?.showModal()}
         >
-          {t('Delete selection')} · {chosen.length}
+          {t('Review deletion')} · {chosen.length}
         </button>
       </div>
       <p role="status">{notice ? t(notice) : !rows ? t('Loading…') : null}</p>
@@ -242,7 +242,7 @@ function Inventory({ kind }: { kind: Kind }) {
               }
             >
               {selected.length
-                ? t('Clear selection')
+                ? t('Deselect all')
                 : available.length > batchLimit
                   ? t('Select first available') + ' · ' + batchLimit
                   : t('Select available') + ' · ' + available.length}

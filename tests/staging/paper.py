@@ -212,6 +212,9 @@ class Stage:
     def recover(self) -> str:
         root = self.request("/", role="")
         assert root[0] == 200 and "Paper operations" in root[1]
+        assert 'href="/theme.css"' in root[1]
+        theme = self.request("/theme.css", role="")
+        assert theme[0] == 200 and "--text-title:" in theme[1]
         assert self.request("/api/ops/v1/state", role="")[0] == 401
         assert self.api("state")["role"] == "auditor"
         assert self.api("state", "operator")["role"] == "operator"

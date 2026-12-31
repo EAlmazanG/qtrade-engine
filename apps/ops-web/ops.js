@@ -362,6 +362,12 @@ class BotPanel extends HTMLElement {
       element("error").textContent = translate(lastError);
     };
 
+    function setConnecting(pending) {
+      const login = element("login");
+      login.disabled = pending;
+      login.textContent = translate(pending ? "Connecting…" : "Connect");
+    }
+
     const showLogin = () => {
       session.abort();
       session = new AbortController();
@@ -380,8 +386,7 @@ class BotPanel extends HTMLElement {
       element("receipt").hidden = true;
       element("receipt").textContent = "";
       element("receipt").title = "";
-      element("login").disabled = false;
-      element("login").textContent = translate("Connect");
+      setConnecting(false);
       element("refresh").disabled = false;
       element("token").value = "";
       element("state").replaceChildren();
@@ -698,6 +703,7 @@ class BotPanel extends HTMLElement {
     const on = (target, event, task) => target.addEventListener(event, task, { signal: life.signal });
     on(window, "qtrade-translated", () => {
       renderLabels();
+      setConnecting(element("login").disabled);
       element("error").textContent = translate(lastError);
       if (connected) {
         renderJournal(events, true);
@@ -707,16 +713,14 @@ class BotPanel extends HTMLElement {
     async function connect(silent) {
       const active = session.signal;
       showError(null);
-      element("login").disabled = true;
-      element("login").textContent = translate("Connecting…");
+      setConnecting(true);
       await attempt(async () => {
         await state();
         if (connected && !active.aborted) await journal(true);
       }, silent);
       if (active.aborted) return;
       if (!connected) token = "";
-      element("login").disabled = false;
-      element("login").textContent = translate("Connect");
+      setConnecting(false);
     }
     on(element("connect"), "submit", (event) => {
       event.preventDefault();

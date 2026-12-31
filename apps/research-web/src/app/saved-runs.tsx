@@ -167,7 +167,7 @@ export function SavedRuns({
                       {row.id.slice(0, 8)} · {barInterval(row.interval)}
                     </small>
                     {choose && (
-                      <small>
+                      <small className="run-assumptions">
                         {t('Order quantity')}{' '}
                         {exactDecimal(row.quantity, language)} ·{' '}
                         {t('Commission')}{' '}

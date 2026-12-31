@@ -504,7 +504,7 @@ export default function Patterns() {
                 />
               )}
               <section>
-                <h2>3 · {t('Costs and prior studies')}</h2>
+                <h2>3 · {t('Costs and test history')}</h2>
                 {separate && <h3>{marketLabel(current.instrument)}</h3>}
                 <PatternFees
                   key={current.id + manualRevision}

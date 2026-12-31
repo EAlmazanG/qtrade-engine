@@ -139,3 +139,26 @@ test('keeps the confirmed running mode visible while a pause awaits acknowledgem
     state.state.mode = 'paused';
   }
 });
+
+test('translates the pending and disconnected login action without reconnecting', async () => {
+  const language = document.documentElement.lang;
+  function switchTo(lang) {
+    document.documentElement.lang = lang;
+    window.dispatchEvent(new Event('qtrade-translated'));
+  }
+  try {
+    fireEvent.click(await screen.findByText('Disconnect'));
+    fireEvent.change(screen.getByLabelText('Operations access token'), {
+      target: { value: 'fixture' },
+    });
+    fireEvent.click(screen.getByText('Connect'));
+    switchTo('es');
+    expect(screen.getByText('Conectando…')).toBeDisabled();
+    fireEvent.click(await screen.findByText('Desconectar'));
+    expect(screen.getByText('Conectar')).toBeEnabled();
+    switchTo('en');
+    expect(screen.getByText('Connect')).toBeEnabled();
+  } finally {
+    switchTo(language);
+  }
+});

@@ -105,7 +105,7 @@ export function SelectionRules({
   }
   return (
     <section className="selection-rules">
-      <h2>{t('6 · How strategies qualify')}</h2>
+      <h2>{t('6 · Acceptance criteria')}</h2>
       <h3>{t('Training')}</h3>
       <p>
         {t(

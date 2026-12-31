@@ -239,7 +239,7 @@ export function RunComparison({
               );
             })}
             <button className="primary" type="submit">
-              {t('Compare runs')}
+              {t('Compare backtests')}
             </button>
           </form>
           {error && (
@@ -269,7 +269,7 @@ export function RunComparison({
                   {identifier(right).slice(0, 8)}
                 </small>
                 <button type="submit" form="pair-form">
-                  {t('Compare A and B')} →
+                  {t('Compare backtests')} →
                 </button>
               </div>
             )}
