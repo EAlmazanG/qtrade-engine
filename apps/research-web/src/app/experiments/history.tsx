@@ -1,8 +1,40 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useLocale } from '../locale';
 import { marketLabel } from '../market-name';
 import { request, type Dataset } from '../research-contract';
-import { readHistory, type Job } from './contract';
+import { verdict } from './decisions';
+import { readHistory, readReport, type Job } from './contract';
+
+function Outcome({ id }: { id: string }) {
+  const { t } = useLocale();
+  const [value, setValue] = useState('');
+  async function load() {
+    setValue('Loading…');
+    try {
+      const report = readReport(await request('experiments/' + id + '/report'));
+      if (report.experiment_id !== id) throw Error();
+      setValue(verdict(report));
+    } catch {
+      setValue('Experiment request failed');
+    }
+  }
+  return (
+    <div className="history-verdict">
+      {(!value || value === 'Experiment request failed') && (
+        <button
+          type="button"
+          aria-label={
+            t(value ? 'Retry' : 'Check validation') + ' ' + id.slice(0, 8)
+          }
+          onClick={() => void load()}
+        >
+          {t(value ? 'Retry' : 'Check validation')}
+        </button>
+      )}
+      <span role="status">{value && t(value)}</span>
+    </div>
+  );
+}
 
 export function ExperimentHistory({
   catalog,
@@ -49,30 +81,40 @@ export function ExperimentHistory({
       {rows.map((item) => {
         const instrument = item.dataset_id && instruments.get(item.dataset_id);
         return (
-          <button
-            type="button"
-            key={item.id}
-            aria-pressed={current?.id === item.id}
-            onClick={() => open(item.id)}
-          >
-            <span>
-              <strong>
-                {instrument ? marketLabel(instrument) : t('Experiment')}
-              </strong>
-              <small>
-                {item.created_at &&
-                  item.created_at.slice(0, 16).replace('T', ' ') + ' UTC · '}
-                <code title={item.id}>{item.id.slice(0, 12)}</code>
-              </small>
-            </span>
-            <span>
-              {t(item.status)}
-              <small>
-                {item.completed_replays} / {item.planned_replays}{' '}
-                {t('planned replays')}
-              </small>
-            </span>
-          </button>
+          <Fragment key={item.id}>
+            <button
+              type="button"
+              aria-pressed={current?.id === item.id}
+              onClick={() => open(item.id)}
+            >
+              <span>
+                <strong>
+                  {instrument ? marketLabel(instrument) : t('Experiment')}
+                </strong>
+                <small>
+                  {item.created_at &&
+                    item.created_at.slice(0, 16).replace('T', ' ') + ' UTC · '}
+                  <code title={item.id}>{item.id.slice(0, 12)}</code>
+                </small>
+              </span>
+              <span>
+                {t(item.status)}
+                <small>
+                  {item.completed_replays} / {item.planned_replays}{' '}
+                  {t('planned replays')}
+                  {item.status === 'completed' &&
+                    item.planned_replays > item.completed_replays && (
+                      <>
+                        {' '}
+                        · {item.planned_replays - item.completed_replays}{' '}
+                        {t('skipped')}
+                      </>
+                    )}
+                </small>
+              </span>
+            </button>
+            {item.status === 'completed' && <Outcome id={item.id} />}
+          </Fragment>
         );
       })}
       {status === 'loading' && <p role="status">{t('Loading experiments…')}</p>}

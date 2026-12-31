@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { PageTitle, useLocale } from '../locale';
 import { marketLabel, matchesSearch } from '../market-name';
+import { formatLabels } from '../history-table';
+import { readSummary, type RunSummary } from '../compare/run-summary';
 import { request } from '../research-contract';
 
 const batchLimit = 200;
@@ -33,8 +35,39 @@ function entries(raw: unknown) {
 }
 type Rows = ReturnType<typeof entries>;
 
-function Inventory({ kind }: { kind: Kind }) {
+function RunDetails({ id }: { id: string }) {
   const { t } = useLocale();
+  const [item, setItem] = useState<RunSummary>();
+  const [failed, setFailed] = useState(false);
+  async function inspect() {
+    try {
+      setFailed(false);
+      setItem(readSummary(await request('runs/' + id + '/summary'), id));
+    } catch {
+      setFailed(true);
+    }
+  }
+  return (
+    <details
+      onToggle={(e) => {
+        if (e.currentTarget.open && !item) void inspect();
+      }}
+    >
+      <summary>{t('Strategy parameters')}</summary>
+      {item ? (
+        <span>
+          {t(item.strategy.replaceAll('-', ' '))} · {item.strategyParameters} ·{' '}
+          {t('Order quantity')} {item.quantity} · {item.interval} min
+        </span>
+      ) : (
+        t(failed ? 'Could not load records.' : 'Loading…')
+      )}
+    </details>
+  );
+}
+
+function Inventory({ kind }: { kind: Kind }) {
+  const { t, language } = useLocale();
   const [rows, setRows] = useState<Rows>();
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
@@ -110,12 +143,21 @@ function Inventory({ kind }: { kind: Kind }) {
       reload();
     }
   }
+  function description(value: string) {
+    const [format, dates, bars] = value.split(' · ');
+    if (!dates || !/^\d+$/.test(bars)) return value;
+    return [
+      t(formatLabels[format] ?? format),
+      dates,
+      Number(bars).toLocaleString(language) + ' ' + t('bars'),
+    ].join(' · ');
+  }
   function label(r: Rows[number]) {
     return (
       <>
         <strong>{marketLabel(r.instrument)}</strong> ·{' '}
         {kind === 'datasets'
-          ? r.description
+          ? description(r.description)
           : r.date.slice(0, 19).replace('T', ' ') + ' UTC'}
         <small>
           {r.id.slice(0, 10)} · {t(r.status)}
@@ -182,22 +224,28 @@ function Inventory({ kind }: { kind: Kind }) {
       )}
       {!!visible.length && (
         <div className="storage-bar">
-          <button
-            disabled={!available.length || busy}
-            onClick={() =>
-              setSelected(
-                selected.length
-                  ? []
-                  : available.slice(0, batchLimit).map((r) => r.id),
-              )
-            }
-          >
-            {selected.length
-              ? t('Clear selection')
-              : available.length > batchLimit
-                ? t('Select first available') + ' · ' + batchLimit
-                : t('Select available') + ' · ' + available.length}
-          </button>
+          <small>
+            {visible.length - available.length} {t('protected')} ·{' '}
+            {available.length} {t('removable')}
+          </small>
+          {available.length > 0 && (
+            <button
+              disabled={busy}
+              onClick={() =>
+                setSelected(
+                  selected.length
+                    ? []
+                    : available.slice(0, batchLimit).map((r) => r.id),
+                )
+              }
+            >
+              {selected.length
+                ? t('Clear selection')
+                : available.length > batchLimit
+                  ? t('Select first available') + ' · ' + batchLimit
+                  : t('Select available') + ' · ' + available.length}
+            </button>
+          )}
           {available.length > batchLimit && (
             <small>
               {t('Selection limit')} · {batchLimit}
@@ -236,7 +284,7 @@ function Inventory({ kind }: { kind: Kind }) {
         }}
       >
         <h2 id="confirm-title">
-          {t('Delete permanently?')} · {chosen.length}
+          {t('Delete permanently?')} · {t(views[kind])} · {chosen.length}
         </h2>
         <p>
           {t(
@@ -247,7 +295,12 @@ function Inventory({ kind }: { kind: Kind }) {
         </p>
         <ul>
           {chosen.map((r) => (
-            <li key={r.id}>{label(r)}</li>
+            <li key={r.id}>
+              {label(r)}
+              {kind === 'runs' && r.status === 'completed' && (
+                <RunDetails id={r.id} />
+              )}
+            </li>
           ))}
         </ul>
         <div className="storage-bar">

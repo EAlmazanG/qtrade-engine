@@ -78,6 +78,8 @@ test('compares saved runs with their own currency and historical context', async
     expect(screen.getByRole('tooltip')).toHaveTextContent('Lower is better');
     fireEvent.keyDown(help, { key: 'Escape' });
     expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getByText('Changed assumptions')).toBeVisible();
+    expect(screen.getByText('Data and execution details')).toBeVisible();
     expect(screen.getByText('12 EUR')).toBeVisible();
     expect(screen.getByText('12 USD')).toBeVisible();
     expect(screen.getByText('0.0035 USD/share · cap 100 bps')).toBeVisible();
@@ -130,7 +132,7 @@ test('assigns saved runs, swaps sides and clears the submitted URL when reselect
     expect(
       screen.getByRole('button', { name: /bbbbbbbb as A/ }),
     ).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare A and B →' }));
     fireEvent.click(
       await screen.findByRole('button', { name: 'Choose other runs' }),
     );

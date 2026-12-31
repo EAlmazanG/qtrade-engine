@@ -1,4 +1,3 @@
-import { EntryPreview } from '../entry-preview';
 import type { Dataset } from '../research-contract';
 import { FeePicker } from '../fee-picker';
 import { feeModel, feeMarket } from '../fee-profiles';
@@ -96,7 +95,7 @@ export function WindowPlan({
     sell_assessment_per_share: ['Sell assessment per share', currency],
     maximum_sell_share_assessment: ['Per-share assessment cap', currency],
     spread_bps: ['Spread', 'bps'],
-    slippage_bps: ['Slippage', 'bps'],
+    slippage_bps: ['Slippage', 'bps/side'],
   };
   const settings = Object.entries(parameters).filter(
     ([name, v]) =>
@@ -206,7 +205,9 @@ export function WindowPlan({
       )}
       {settings.length > 0 && (
         <>
-          <h2>{t('4 · Position sizing')}</h2>
+          <h2 id="position-size" tabIndex={-1}>
+            {t('4 · Position sizing')}
+          </h2>
           <div className="plan-fields">
             {settings.map(([key, current]) => (
               <Parameter
@@ -220,7 +221,7 @@ export function WindowPlan({
                     ? currency
                     : equity
                       ? 'whole shares'
-                      : 'units'
+                      : (dataset?.instrument.split('/')[0] ?? 'units')
                 }
                 value={String(current)}
                 min={key === 'order_quantity' && equity ? 1 : 0}
@@ -236,7 +237,6 @@ export function WindowPlan({
               />
             ))}
           </div>
-          <EntryPreview dataset={dataset} parameters={parameters} />
         </>
       )}
       <div>

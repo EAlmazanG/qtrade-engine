@@ -82,27 +82,37 @@ export function EntryPreview({
     currency;
   const quote = response?.quote;
   return (
-    <p className="reading-note" role="status">
-      {response?.body !== body ? (
-        t('Estimating purchase…')
-      ) : !quote ? (
-        t('Purchase estimate unavailable. Check quantity and fees.')
-      ) : (
-        <>
-          {t('First close')} {amount(quote.reference_price)} ·{' '}
-          {t('Purchase including costs')}{' '}
-          <strong>{amount(quote.required_cash)}</strong>
-          {Number(quote.shortfall) > 0 && (
-            <>
-              {' '}
-              ·{' '}
-              <strong className="loss">
-                {t('Short by')} {amount(quote.shortfall)}
-              </strong>
-            </>
-          )}
-        </>
+    <div className="purchase-preview">
+      <p className="reading-note" role="status">
+        {response?.body !== body ? (
+          t('Estimating purchase…')
+        ) : !quote ? (
+          t('Purchase estimate unavailable. Check quantity and fees.')
+        ) : (
+          <>
+            {t('First close')} {amount(quote.reference_price)} ·{' '}
+            {t('Purchase including costs')}{' '}
+            <strong>{amount(quote.required_cash)}</strong>
+            {Number(quote.shortfall) > 0 && (
+              <>
+                {' '}
+                ·{' '}
+                <strong className="loss">
+                  {t('Short by')} {amount(quote.shortfall)}
+                </strong>
+              </>
+            )}
+          </>
+        )}
+      </p>
+      {response?.body === body && (!quote || Number(quote.shortfall) > 0) && (
+        <button
+          type="button"
+          onClick={() => document.getElementById('position-size')?.focus()}
+        >
+          {t('Edit position')}
+        </button>
       )}
-    </p>
+    </div>
   );
 }

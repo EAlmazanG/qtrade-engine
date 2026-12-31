@@ -64,14 +64,37 @@ export default function Patterns() {
   const [ready, setReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const busy = active?.status === 'running' || active?.status === 'queued';
-  function open(study: Job) {
+  function open(study: Job, fromHistory = false) {
     setError(undefined);
     setData(undefined);
     setActive(study);
-    window.history.replaceState(null, '', '?study=' + study.id);
+    if (fromHistory) window.history.pushState(null, '', '?study=' + study.id);
+    else window.history.replaceState(null, '', '?study=' + study.id);
     setEditing(false);
     setExpanded(false);
   }
+  function browse(show: boolean) {
+    if (show === expanded) return;
+    const url = new URL(window.location.href);
+    if (show) url.searchParams.set('view', 'history');
+    else url.searchParams.delete('view');
+    window.history.pushState(null, '', url);
+    setExpanded(show);
+  }
+  useEffect(() => {
+    function restore() {
+      const params = new URLSearchParams(location.search);
+      setExpanded(params.get('view') === 'history');
+      if (params.get('study') !== (active?.id ?? null)) {
+        setActive(undefined);
+        setData(undefined);
+        setEditing(true);
+        if (params.has('study')) reload((n) => n + 1);
+      }
+    }
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [active?.id]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -90,9 +113,13 @@ export default function Patterns() {
       }
       if (key && /^[a-f0-9]{64}$/.test(key)) {
         const item = job(await request('patterns/' + key, { signal }));
-        if (!signal.aborted) open(item);
+        if (!signal.aborted) {
+          setActive(item);
+          setEditing(false);
+        }
       }
       if (!signal.aborted) {
+        setExpanded(params.get('view') === 'history');
         setEvents(ids);
         setAdvanced(draft(undefined, ids.defaults));
         setLibrary(
@@ -112,7 +139,7 @@ export default function Patterns() {
   const { history, historyFailed, retryHistory, more, loading, loadMore } =
     useStudyHistory(active);
   useEffect(() => {
-    if (!active) return;
+    if (!active || (expanded && !busy)) return;
     const controller = new AbortController();
     const { signal } = controller;
     const path = 'patterns/' + active.id;
@@ -137,7 +164,7 @@ export default function Patterns() {
     return () => {
       controller.abort();
     };
-  }, [active, busy, reportAttempt]);
+  }, [active, busy, reportAttempt, expanded]);
   async function send(form?: FormData, action: 'cancel' | 'retry' = 'cancel') {
     if (form && !current) return;
     if (
@@ -351,19 +378,19 @@ export default function Patterns() {
                 ? ' · ' + pending.length + ' ' + t('active')
                 : ''),
             current: expanded,
-            open: () => setExpanded(true),
+            open: () => browse(true),
           },
           {
             label: t('+ New study'),
             current: editing && !expanded,
-            open: () => (editing ? setExpanded(false) : edit([])),
+            open: () => (editing ? browse(false) : edit([])),
           },
           ...(!editing
             ? [
                 {
                   label: t('Study details'),
                   current: !expanded,
-                  open: () => setExpanded(false),
+                  open: () => browse(false),
                 },
               ]
             : []),
@@ -494,6 +521,7 @@ export default function Patterns() {
                       <input
                         type="text"
                         inputMode="decimal"
+                        id="study-cost"
                         name="cost"
                         required
                         value={cost}
@@ -632,7 +660,7 @@ export default function Patterns() {
                 {marketLabel(current.instrument)} · {unit}
               </h2>
               <small>
-                {current.candle_count.toLocaleString()} {t('bars')} ·{' '}
+                {current.candle_count.toLocaleString(language)} {t('bars')} ·{' '}
                 {t('Cost')}{' '}
                 {bps === null ? '—' : costPercent(bps, language) + ' %'}
               </small>
@@ -693,6 +721,15 @@ export default function Patterns() {
                   'Compare net returns with similar periods without the signal.',
                 )}
               </p>
+              {cost === '' && (
+                <button
+                  className="cost-required"
+                  type="button"
+                  onClick={() => document.getElementById('study-cost')?.focus()}
+                >
+                  {t('Enter total cost')}
+                </button>
+              )}
               {planError && <p role="alert">{t(planError)}</p>}
               <button
                 className="primary"
@@ -702,7 +739,7 @@ export default function Patterns() {
                   !current ||
                   Boolean(validation.issue) ||
                   invalidRates ||
-                  (cost !== '' && bps === null) ||
+                  bps === null ||
                   (combining && (Boolean(issue) || totalConditions < 2))
                 }
               >
@@ -808,6 +845,7 @@ export default function Patterns() {
               <Results
                 key={active.id}
                 data={data}
+                datasetId={active.dataset_id}
                 id={active.id}
                 reuse={edit}
               />
@@ -834,21 +872,25 @@ export default function Patterns() {
           )}
           {visible.map((s) => {
             const config = settings(s);
+            const series = library.find((x) => x.id === s.dataset_id);
             return (
               <button
                 key={s.id}
                 aria-pressed={!editing && active?.id === s.id}
                 disabled={sending}
                 onClick={() => {
-                  open(s);
+                  open(s, true);
                   window.scrollTo(0, 0);
                 }}
               >
                 <strong>
-                  {marketLabel(
-                    library.find((x) => x.id === s.dataset_id)?.instrument ??
-                      s.dataset_id.slice(0, 8),
-                  )}
+                  {marketLabel(series?.instrument ?? s.dataset_id.slice(0, 8))}
+                  <small>
+                    {series &&
+                      (series.timeframe ?? baseUnit(series.source_format)) +
+                        ' · '}
+                    {s.dataset_id.slice(0, 8)}
+                  </small>
                 </strong>
                 <span>
                   {config.names.length

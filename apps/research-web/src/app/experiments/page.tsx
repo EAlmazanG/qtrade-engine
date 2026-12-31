@@ -5,9 +5,9 @@ import { ExperimentWorkbench } from './workbench';
 export default async function ExperimentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ experiment?: string | string[] }>;
+  searchParams: Promise<{ experiment?: string | string[]; view?: string }>;
 }) {
-  const { experiment } = await searchParams;
+  const { experiment, view } = await searchParams;
   const initialId =
     typeof experiment === 'string' && /^[a-f0-9]{64}$/.test(experiment)
       ? experiment
@@ -18,7 +18,10 @@ export default async function ExperimentsPage({
         <PageTitle name="Experiments" />
         <Capabilities />
       </header>
-      <ExperimentWorkbench initialId={initialId} />
+      <ExperimentWorkbench
+        initialHistory={view === 'history'}
+        initialId={initialId}
+      />
     </main>
   );
 }

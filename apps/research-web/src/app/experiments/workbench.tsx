@@ -17,6 +17,7 @@ import {
   readReport,
 } from './contract';
 import { ExperimentHistory } from './history';
+import { EntryPreview } from '../entry-preview';
 import { Candidates } from './candidates';
 import { ExecutionSummary } from './execution-summary';
 import { estimate, fitWindows } from './estimate';
@@ -29,8 +30,8 @@ const parameters = {
   costs: {
     commission_bps: '50',
     minimum_fee: '1',
-    spread_bps: '10',
-    slippage_bps: '5',
+    spread_bps: '100',
+    slippage_bps: '50',
   },
 };
 const common = {
@@ -65,13 +66,19 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function ExperimentWorkbench({ initialId }: { initialId: string }) {
-  const { t } = useLocale();
+export function ExperimentWorkbench({
+  initialId,
+  initialHistory = false,
+}: {
+  initialId: string;
+  initialHistory?: boolean;
+}) {
+  const { t, language } = useLocale();
   const [catalog, setCatalog] = useState<Dataset[]>([]);
 
   const [dataset, setDataset] = useState('');
   const [configuration, setConfiguration] = useState(template);
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing] = useState(initialHistory);
   const [id, setId] = useState(initialId);
   const [generation, setGeneration] = useState(0);
   const [job, setJob] = useState<Job>();
@@ -120,7 +127,26 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
   }, []);
 
   useEffect(() => {
-    if (!id) return;
+    function restore() {
+      const params = new URLSearchParams(location.search);
+      const key = params.get('experiment');
+      setBrowsing(params.get('view') === 'history');
+      if (key !== null && /^[a-f0-9]{64}$/.test(key) && key !== id) {
+        setReport(undefined);
+        setJob(undefined);
+        setId(key);
+      } else if (!key && id) {
+        setId('');
+        setReport(undefined);
+        setJob(undefined);
+      }
+    }
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [id]);
+
+  useEffect(() => {
+    if (!id || browsing) return;
     const controller = new AbortController();
     const options = { signal: controller.signal };
     async function poll() {
@@ -145,12 +171,14 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
     return () => {
       controller.abort();
     };
-  }, [generation, id]);
+  }, [generation, id, browsing]);
 
   function open(next: string) {
     const url = new URL(window.location.href);
     url.searchParams.set('experiment', next);
-    window.history.replaceState(null, '', url);
+    url.searchParams.delete('view');
+    if (browsing) window.history.pushState(null, '', url);
+    else window.history.replaceState(null, '', url);
     setError('');
     setReport(undefined);
     setJob(undefined);
@@ -276,7 +304,13 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
           {
             label: t('Experiment history'),
             current: browsing,
-            open: () => setBrowsing(true),
+            open: () => {
+              if (browsing) return;
+              const url = new URL(location.href);
+              url.searchParams.set('view', 'history');
+              window.history.pushState(null, '', url);
+              setBrowsing(true);
+            },
           },
           {
             label: t('+ New experiment'),
@@ -287,7 +321,8 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
               setJob(undefined);
               setError('');
               setBrowsing(false);
-              window.history.replaceState(null, '', '/experiments');
+              if (browsing || id)
+                window.history.pushState(null, '', '/experiments');
             },
           },
           ...(id && !browsing ? [{ label: t('Report'), current: true }] : []),
@@ -329,7 +364,15 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
               </button>
             </div>
             <h2>{t('2 · Settings to test')}</h2>
-            <Candidates text={configuration} update={setConfiguration} />
+            <Candidates
+              currency={
+                selectedMarket && feeMarket(selectedMarket) === 'spot-EUR'
+                  ? 'EUR'
+                  : 'USD'
+              }
+              text={configuration}
+              update={setConfiguration}
+            />
             {!loading && !id && dataset && preview && (
               <WindowPlan
                 dataset={selectedMarket}
@@ -362,8 +405,17 @@ export function ExperimentWorkbench({ initialId }: { initialId: string }) {
                   <small>
                     {selectedMarket.first_opened_at.slice(0, 10)} –{' '}
                     {selectedMarket.last_closed_at.slice(0, 10)} ·{' '}
-                    {selectedMarket.candle_count} {t('bars')}
+                    {selectedMarket.candle_count.toLocaleString(language)}{' '}
+                    {t('bars')}
                   </small>
+                  {preview &&
+                    'parameters' in preview.value &&
+                    isObject(preview.value.parameters) && (
+                      <EntryPreview
+                        dataset={selectedMarket}
+                        parameters={preview.value.parameters}
+                      />
+                    )}
                 </div>
               )}
               <button

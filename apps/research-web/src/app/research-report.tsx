@@ -110,15 +110,20 @@ export function ResearchReport({ report }: { report: Report }) {
           </a>
         </div>
       </div>
-      <p className="run-id">
+      <div className="run-id">
         <strong>{marketLabel(report.manifest.instrument)}</strong>{' '}
         {report.manifest.strategy && (
           <span>
             {t(report.manifest.strategy)} {report.manifest.settings}
           </span>
         )}
-        <code>{report.run_id}</code>
-      </p>
+        <details className="run-reference">
+          <summary>
+            {t('Run ID')} · {report.run_id.slice(0, 8)}
+          </summary>
+          <code>{report.run_id}</code>
+        </details>
+      </div>
       <FeeOrigins
         key={'fees-' + report.run_id}
         kind="runs"

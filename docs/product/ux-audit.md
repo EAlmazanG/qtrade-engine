@@ -2,6 +2,8 @@
 
 Using [workflow review](../../skills/ux-workflow-review/SKILL.md) and the [acceptance scenarios](../architecture/ux-guidelines.md#qtrade-acceptance-scenarios), a local researcher must select the intended history, inspect and compare results and clean up records without confusing a requested change with a confirmed outcome.
 
+See the [second component and content audit](ux-component-audit.md) for additional findings after these changes.
+
 ## Baseline and change list
 
 At 5d5b7bb, Chrome with synthetic data, English and Spanish, 320 and 1280 CSS pixels wide by 840 high. The 13 distinct states were saved runs, new backtest, saved report, new experiment, patterns, comparison setup and result, assets, sync, import, connections, storage and embedded paper panel. No page overflow or axe violations surfaced in 56 checks. Opening Experiments and explicitly selecting New experiment reached the same editor, giving 52 distinct combinations. The following separate checks identified problems.

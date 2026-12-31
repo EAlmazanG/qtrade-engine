@@ -128,7 +128,15 @@ export function SavedRuns({
                   </td>
                   <td>
                     {t(row.strategy.replaceAll('-', ' '))}
-                    <small>{row.id.slice(0, 8)}</small>
+                    <small>
+                      {row.id.slice(0, 8)} · {row.interval} min
+                    </small>
+                    {choose && (
+                      <small>
+                        {t('Order quantity')} {row.quantity} · {t('Commission')}{' '}
+                        {row.commission.replace('bps', t('bps'))}
+                      </small>
+                    )}
                   </td>
                   <td className={Number(row.netReturn) < 0 ? 'loss' : 'gain'}>
                     {percent.format(Number(row.netReturn))}

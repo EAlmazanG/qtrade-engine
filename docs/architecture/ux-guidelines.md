@@ -23,6 +23,20 @@ For example, someone comparing two backtests must be able to tell whether both u
 
 Use a compact list or table for comparison, a detail page for sustained work and a dialog for a short, bounded decision. Avoid stacking dialogs. A removable filter is different from deleting its underlying data.
 
+### Component and copy examples
+
+Use the [component guide](../../skills/ux-workflow-review/references/component-design.md) for placement and the [research review](../product/ux-research.md#component-design-and-interface-writing) for trade-offs. These examples are design probes with synthetic values. Verify the actual rule, unit and state before using any wording.
+
+| Screen | Proposed placement and text | What to challenge |
+| --- | --- | --- |
+| Patterns | Place “Target market” before “Context conditions”. Under the latter, show “All conditions must hold” only for a conjunction. Keep the symbol and interval on each condition. | Can two instances of the same pattern on different intervals be distinguished after wrapping? |
+| Backtesting | Keep the unit beside “Commission per order”. Put “Minimum per order” alongside it if the model charges a minimum. Show the effective cost before “Run backtest”. | Could a per-order fee be mistaken for the total entry and exit cost? |
+| Experiments | Put “Validation windows” above the timeline. Use “Choose parameters on earlier bars. Test them on later bars.” when that describes the procedure. Place the gap next to the window boundaries. | Can someone point to the excluded observations and tell which bars informed selection? |
+| Results | Put “Rejected” beside “Window 3 exceeded the drawdown limit” and “18% observed · 15% limit”. Keep the cost scenario on the same row. | Does the message still identify the failing rule with help collapsed? |
+| Compare | Put “Different histories” above the first affected measure. Place A, B and B − A together. Label changes in rates in percentage points when appropriate. | Can a person compare the same metric without switching views? |
+| Storage | Put “3 selected” by “Delete 3 records”. Put “Clear filters” by the search field. Repeat the affected objects in confirmation. | Does the action still describe the actual IDs after a filter change? |
+| Paper bots | Keep “Pause requested” beside the last confirmed state and its time. Show “Paused” only after acknowledgement. | Can a delayed or lost response be mistaken for success? |
+
 ## Input and selection
 
 - Group fields in the order decisions depend on each other. Use persistent labels and include units beside the value. Group radio choices and dependent fields semantically. [WAI form grouping](https://www.w3.org/WAI/tutorials/forms/grouping/)

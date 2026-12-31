@@ -67,13 +67,15 @@ export function ResearchWorkbench({
   newRun = false,
   initialDataset = '',
   assetsOnly = false,
+  initialAction,
 }: {
   initialRunId?: string;
   newRun?: boolean;
   initialDataset?: string;
   assetsOnly?: boolean;
+  initialAction?: 'download' | 'file';
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [editing, setEditing] = useState(
     !initialRunId && (newRun || Boolean(initialDataset)),
   );
@@ -83,7 +85,9 @@ export function ResearchWorkbench({
     period: [string, string];
   }>();
   const [downloadSymbol, setDownloadSymbol] = useState('');
-  const [assetAction, setAssetAction] = useState<'download' | 'file'>();
+  const [assetAction, setAssetAction] = useState<
+    'download' | 'file' | undefined
+  >(initialAction);
   const [catalog, setCatalog] = useState<Dataset[]>([]);
 
   const [availableStrategies, setAvailableStrategies] = useState<Strategy[]>(
@@ -152,6 +156,18 @@ export function ResearchWorkbench({
     costs,
   };
 
+  useEffect(() => {
+    if (!assetsOnly) return;
+    function restore() {
+      const view = new URLSearchParams(location.search).get('view');
+      setAssetAction(view === 'file' || view === 'download' ? view : undefined);
+      setExtension(undefined);
+      setError('');
+      setMessage('');
+    }
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [assetsOnly]);
   const needsCatalog = assetsOnly || editing;
   const loaded = useRef(false);
   useEffect(() => {
@@ -322,6 +338,7 @@ export function ResearchWorkbench({
         : [saved, ...items],
     );
     setDatasetId(saved.id);
+    if (assetsOnly) window.history.replaceState(null, '', location.pathname);
     setAssetAction(undefined);
     setSymbolQuery('');
     setMessage(`${saved.instrument} · History selected`);
@@ -473,6 +490,12 @@ export function ResearchWorkbench({
     setMessage('');
     setExtension(undefined);
     setDownloadSymbol(symbol);
+    if (assetsOnly)
+      window.history.pushState(
+        null,
+        '',
+        location.pathname + (action ? '?view=' + action : ''),
+      );
     setAssetAction(action);
   }
 
@@ -524,7 +547,7 @@ export function ResearchWorkbench({
                 ...(runId
                   ? [
                       {
-                        label: t('Report ·') + ' ' + runId.slice(0, 8),
+                        label: t('Report'),
                         current: true,
                       },
                     ]
@@ -794,11 +817,12 @@ export function ResearchWorkbench({
                     </div>
                   </section>
                   <section>
-                    <h3>{t('2 · Capital & position size')}</h3>
+                    <h3 id="position-size" tabIndex={-1}>
+                      {t('2 · Capital & position size')}
+                    </h3>
                     {fields
                       .filter((field) => sizing.includes(field.path))
                       .map(renderParameter)}
-                    <EntryPreview dataset={selected} parameters={parameters} />
                   </section>
                   <section>
                     <h3>{t('3 · Broker fees')}</h3>
@@ -866,9 +890,13 @@ export function ResearchWorkbench({
                       <small>
                         {selected.first_opened_at.slice(0, 10)} –{' '}
                         {selected.last_closed_at.slice(0, 10)} ·{' '}
-                        {selected.candle_count.toLocaleString()}{' '}
+                        {selected.candle_count.toLocaleString(language)}{' '}
                         {t('bars')}{' '}
                       </small>
+                      <EntryPreview
+                        dataset={selected}
+                        parameters={parameters}
+                      />
                     </>
                   )}
                 </div>
