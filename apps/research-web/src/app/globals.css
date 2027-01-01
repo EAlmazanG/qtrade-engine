@@ -2662,7 +2662,7 @@ body:has(.fill-dialog[open]) {
     width: 25%;
   }
   .library th:nth-child(2) {
-    width: 15%;
+    width: 12%;
   }
   .library th:nth-child(3) {
     width: 26%;
@@ -2671,7 +2671,7 @@ body:has(.fill-dialog[open]) {
     width: 10%;
   }
   .library th:last-child {
-    width: 13%;
+    width: 16%;
   }
   .library td:first-child button {
     padding-inline: 0;
@@ -2685,8 +2685,10 @@ body:has(.fill-dialog[open]) {
   font-size: var(--text-meta);
   font-family: monospace;
 }
-.library :is(td, th):last-child a {
-  display: inline-block;
+.library td:last-child a {
+  display: block;
+  width: fit-content;
+  margin-left: auto;
   font-size: var(--text-caption);
   padding-block: 6px;
 }

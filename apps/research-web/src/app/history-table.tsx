@@ -1,3 +1,4 @@
+import { frame } from './market-selector';
 import { marketName } from './market-name';
 import Link from 'next/link';
 import { memo } from 'react';
@@ -115,13 +116,7 @@ export const HistoryTable = memo(function HistoryTable({
                     {marketName(item.instrument)}
                   </small>
                 </td>
-                <td>
-                  {t(
-                    formatLabels[item.source_format ?? ''] ??
-                      item.source_format ??
-                      '',
-                  )}
-                </td>
+                <td>{frame(item)}</td>
                 <td>
                   <time>{item.first_opened_at.slice(0, 10)}</time> –{' '}
                   <time>{item.last_closed_at.slice(0, 10)}</time>
@@ -160,15 +155,13 @@ export const HistoryTable = memo(function HistoryTable({
                 </td>
                 <td>{item.id.slice(0, 8)}</td>
                 <td>
-                  {item.research_only ? (
-                    <Link
-                      prefetch={false}
-                      href={'/patterns?dataset=' + item.id}
-                    >
-                      {t('Patterns')} →
+                  <Link prefetch={false} href={'/patterns?dataset=' + item.id}>
+                    {t('Patterns')} →
+                  </Link>
+                  {!item.research_only && (
+                    <Link prefetch={false} href={'/?dataset=' + item.id}>
+                      {t('Backtesting')} →
                     </Link>
-                  ) : (
-                    <Link href={'/?dataset=' + item.id}>{t('Backtest →')}</Link>
                   )}
                 </td>
               </tr>

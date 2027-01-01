@@ -653,7 +653,7 @@ export function ResearchWorkbench({
                 !selected.research_only && (
                   <div className="asset-tools">
                     <Link href={'/?dataset=' + selected.id}>
-                      {t('Backtest →')}
+                      {t('Backtesting')} →
                     </Link>
                     <Link href={'/patterns?dataset=' + selected.id}>
                       {t('Analyze patterns')} →

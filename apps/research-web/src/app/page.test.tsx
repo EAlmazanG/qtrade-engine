@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
+import { HistoryTable } from './history-table';
 import { LocaleProvider } from './locale';
 import { ResearchWorkbench } from './research-workbench';
 
@@ -730,4 +731,49 @@ test('rejects a mismatched report and retries the read without resubmitting', as
   expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
     false,
   );
+});
+
+test('keeps pattern links on all versions and offers backtesting only for replay data', () => {
+  const apple = {
+    instrument: 'AAPL',
+    candle_count: 1170,
+    first_opened_at: '2014-06-05T13:30:00Z',
+    last_closed_at: '2014-06-09T20:00:00Z',
+  };
+  const study = 'b'.repeat(64);
+  render(
+    <HistoryTable
+      catalog={[
+        { ...apple, id, source_format: 'us-equity-series' },
+        {
+          ...apple,
+          id: study,
+          source_format: 'pattern-minute',
+          research_only: true,
+        },
+      ]}
+      datasetId={id}
+      busy={false}
+      message=""
+      select={jest.fn()}
+      edit={jest.fn()}
+    />,
+  );
+  const [, replay, research] = screen.getAllByRole('row');
+  for (const [row, version] of [
+    [replay, id],
+    [research, study],
+  ] as const) {
+    expect(within(row).getByText('1m')).toBeVisible();
+    expect(within(row).getByRole('link', { name: /Patterns/ })).toHaveAttribute(
+      'href',
+      '/patterns?dataset=' + version,
+    );
+  }
+  expect(
+    within(replay).getByRole('link', { name: /Backtesting/ }),
+  ).toHaveAttribute('href', '/?dataset=' + id);
+  expect(
+    within(research).queryByRole('link', { name: /Backtesting/ }),
+  ).toBeNull();
 });
