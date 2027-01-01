@@ -61,7 +61,7 @@ export function Pager({
       >
         {t('Previous')}{' '}
       </button>
-      <span>
+      <span aria-live="polite">
         {start + 1}–{Math.min(count, start + size)} {t('of')} {count}
       </span>
       <button
@@ -80,6 +80,41 @@ export function Pager({
           {t('Last')}{' '}
         </button>
       )}
+    </div>
+  );
+}
+
+export function HistorySearch({
+  label,
+  hint,
+  value,
+  change,
+  count,
+  total,
+}: {
+  label: string;
+  hint: string;
+  value: string;
+  change: (value: string) => void;
+  count: number;
+  total: number;
+}) {
+  const { t } = useLocale();
+  return (
+    <div className="run-search">
+      <label>
+        {t(label)}
+        <input
+          type="search"
+          aria-label={t(label)}
+          placeholder={t(hint)}
+          value={value}
+          onChange={(e) => change(e.target.value)}
+        />
+      </label>
+      <small aria-live="polite">
+        {count} / {total} {t('loaded')}
+      </small>
     </div>
   );
 }

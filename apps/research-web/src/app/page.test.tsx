@@ -787,3 +787,32 @@ test('opens patterns from the symbol and keeps replay actions separate', () => {
     within(research).queryByRole('link', { name: /Backtesting/ }),
   ).toBeNull();
 });
+
+test('pages histories without losing the coverage of the filtered collection', () => {
+  const catalog = Array.from({ length: 31 }, (_, i) => ({
+    id: i.toString(16).padStart(64, '0'),
+    instrument: 'TEST' + i,
+    candle_count: 1,
+    first_opened_at: '2020-01-01T00:00:00Z',
+    last_closed_at: i === 30 ? '2025-01-01T00:00:00Z' : '2021-01-01T00:00:00Z',
+    source_format: 'pattern-minute',
+    research_only: true,
+  }));
+  render(
+    <HistoryTable
+      catalog={catalog}
+      datasetId=""
+      busy={false}
+      message=""
+      select={jest.fn()}
+      edit={jest.fn()}
+    />,
+  );
+  expect(screen.getByText('2025-01-01')).toBeVisible();
+  expect(screen.queryByText('TEST30')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Last' }));
+  expect(screen.getByText('TEST30')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'First' }));
+  expect(screen.getByText('TEST0')).toBeVisible();
+});

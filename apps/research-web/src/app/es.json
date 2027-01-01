@@ -437,7 +437,7 @@
   "First": "Primera",
   "Previous": "Anterior",
   "Next": "Siguiente",
-  "Last": "Últimas",
+  "Last": "Última",
   "Local workspace": "Entorno local",
   "qtrade-engine home": "Inicio de qtrade-engine",
   "Language": "Idioma",
@@ -1192,5 +1192,15 @@
   "Lock one configuration before testing. Changes require a new study.": "Fija una sola configuración antes de analizarla. Cualquier cambio requiere otro estudio.",
   "Set a shared limit for several variants of one question.": "Define un límite común para probar variantes de la misma idea.",
   "Each new variant uses one remaining attempt. Identical retries do not.": "Cada variante nueva consume una prueba. Repetir la misma configuración no consume otra.",
-  "Attempts available in this plan": "Pruebas disponibles en el plan"
+  "Attempts available in this plan": "Pruebas disponibles en el plan",
+  "Select a row to analyze patterns.": "Selecciona una fila para analizar patrones.",
+  "Orders may be rejected if cash is insufficient at execution.": "Si falta saldo al ejecutar la orden, el simulador puede rechazarla.",
+  "Symbol, pattern or ID": "Símbolo, patrón o ID",
+  "No matching studies.": "Ningún análisis coincide con la búsqueda.",
+  "Validation repeats for each scenario. ×2 doubles base costs. +5 adds 5 bps to the selected cost.": "La validación se repite por escenario. ×2 duplica los costes base. +5 suma 5 pb al coste elegido.",
+  "This report predates detailed checks.": "Este informe es anterior al desglose de criterios.",
+  "Changing the filter or refreshing clears the selection.": "Al cambiar el filtro o actualizar se borra la selección.",
+  "Choose a backtest": "Elige un backtest",
+  "Edit selection": "Editar selección",
+  "Auditors can only view the panel. Operators can control bots. Reloading or leaving both panel pages ends access.": "El auditor solo puede consultar el panel. El operador puede controlar los bots. La sesión termina al recargar o salir de Acceso al panel y Bots simulados."
 }

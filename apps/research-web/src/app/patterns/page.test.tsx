@@ -84,7 +84,7 @@ test('opens a completed study, filters rows and inspects matched observations', 
     name: 'What will be tested?',
   });
   expect(preview).toHaveTextContent('1, 5, 10, and 20 hourly bars');
-  expect(preview).toHaveTextContent('Missing cost per trade.');
+  expect(preview).toHaveTextContent('Enter total cost');
   fireEvent.click(screen.getByText('Enter total cost'));
   expect(cost).toHaveFocus();
   expect(screen.getByLabelText('Research plan')).toHaveAccessibleDescription(
@@ -830,9 +830,9 @@ test('appends older studies once and refreshes only new and unfinished jobs', as
   fireEvent.click(await screen.findByRole('button', { name: /Study history/ }));
   fireEvent.click(await screen.findByText('Load more'));
   await screen.findByText(/Study history could not be updated/);
-  expect(screen.getByText('Studies · 50')).toBeVisible();
+  expect(screen.getByText('50 / 50 loaded')).toBeVisible();
   fireEvent.click(screen.getByText('Retry'));
-  await screen.findByText('Studies · 52');
+  await screen.findByText('52 / 52 loaded');
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Study history' })).toBeVisible(),
   );
@@ -846,7 +846,11 @@ test('appends older studies once and refreshes only new and unfinished jobs', as
   fireEvent.change(screen.getByLabelText('Search studies'), {
     target: { value: make(51).id },
   });
-  expect(screen.getByText('Studies · 1 / 52')).toBeVisible();
+  expect(screen.getByText('1 / 52 loaded')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Search studies'), {
+    target: { value: 'no matching record' },
+  });
+  expect(screen.getByText('No matching studies.')).toBeVisible();
 });
 
 test('keeps positive equity screens exploratory without a calendar digest', async () => {

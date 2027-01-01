@@ -214,6 +214,11 @@ function Inventory({ kind }: { kind: Kind }) {
           {chosen.length > 0 && <span aria-live="polite">{chosen.length}</span>}
         </button>
       </div>
+      {chosen.length > 0 && (
+        <small className="reading-note">
+          {t('Changing the filter or refreshing clears the selection.')}
+        </small>
+      )}
       <p role="status">{notice ? t(notice) : !rows ? t('Loading…') : null}</p>
       {rows && (
         <div className="storage-bar inventory-summary">

@@ -82,6 +82,11 @@ export function CostScenarios({
             </button>
           )}
         </div>
+        <p>
+          {t(
+            'Validation repeats for each scenario. ×2 doubles base costs. +5 adds 5 bps to the selected cost.',
+          )}
+        </p>
         {items.map((item, index) => {
           const global = 'multiplier' in item;
           const name =

@@ -1,8 +1,8 @@
 import { frame } from './market-selector';
 import { marketName } from './market-name';
 import Link from 'next/link';
-import { memo } from 'react';
-import { Guide } from './visual';
+import { memo, useRef, useState } from 'react';
+import { Guide, Pager } from './visual';
 import { useLocale } from './locale';
 import type { Dataset } from './research-contract';
 
@@ -35,6 +35,13 @@ export const HistoryTable = memo(function HistoryTable({
   edit: (row: Dataset) => void;
 }) {
   const { t, language } = useLocale();
+  const table = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
+  const size = 15;
+  const first = Math.min(
+    offset,
+    Math.max(0, Math.floor((catalog.length - 1) / size) * size),
+  );
   let start = Infinity,
     end = -Infinity,
     mostBars = 1;
@@ -65,7 +72,20 @@ export const HistoryTable = memo(function HistoryTable({
           </div>
         </>
       )}
-      <div className="table-scroll">
+      <p className="reading-note">{t('Select a row to analyze patterns.')}</p>
+      <Pager
+        count={catalog.length}
+        start={first}
+        size={size}
+        move={(n) => {
+          setOffset(n);
+          const list = table.current;
+          if (!list) return;
+          list.scrollTop = 0;
+          if (list.getBoundingClientRect().top < 0) list.scrollIntoView();
+        }}
+      />
+      <div ref={table} className="table-scroll">
         <table>
           <thead>
             <tr>
@@ -78,7 +98,7 @@ export const HistoryTable = memo(function HistoryTable({
             </tr>
           </thead>
           <tbody>
-            {catalog.map((item) => (
+            {catalog.slice(first, first + size).map((item) => (
               <tr
                 key={item.id}
                 className={item.id === datasetId ? 'selected-row' : ''}

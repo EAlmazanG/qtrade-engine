@@ -98,9 +98,16 @@ export function EntryPreview({
               <strong>{amount(quote.required_cash)}</strong>
             </span>
             {Number(quote.shortfall) > 0 && (
-              <strong className="loss">
-                {t('Short by')} {amount(quote.shortfall)}
-              </strong>
+              <>
+                <strong className="loss">
+                  {t('Short by')} {amount(quote.shortfall)}
+                </strong>
+                <small>
+                  {t(
+                    'Orders may be rejected if cash is insufficient at execution.',
+                  )}
+                </small>
+              </>
             )}
           </>
         )}

@@ -1,4 +1,5 @@
 'use client';
+import { HistorySearch } from '../visual';
 import { Capabilities } from '../capabilities';
 import { FeeOrigins } from '../fee-origins';
 import { useStudyHistory } from './history';
@@ -691,34 +692,39 @@ export default function Patterns() {
                 </strong>
               ) : (
                 <>
-                  <strong>{t('All conditions must hold')}</strong>
-                  <ol>
-                    {selection.map((k, i) => (
-                      <li key={i}>{label(k, unit)}</li>
-                    ))}
-                    {links.map((r) => (
-                      <li key={r.dataset_id}>
-                        {label(contextName(r, library))} ·{' '}
-                        {r.max_age_minutes || 0} min
-                      </li>
-                    ))}
-                  </ol>
-                  {totalConditions < 2 && (
-                    <p>
-                      {selection.length === 0
-                        ? t('Choose a first event.')
-                        : t('Add one more condition.')}
-                    </p>
+                  <strong>
+                    {t(
+                      totalConditions < 2
+                        ? totalConditions === 0
+                          ? 'Choose a first event.'
+                          : 'Add one more condition.'
+                        : 'All conditions must hold',
+                    )}
+                  </strong>
+                  {totalConditions > 0 && (
+                    <ol>
+                      {selection.map((k, i) => (
+                        <li key={i}>{label(k, unit)}</li>
+                      ))}
+                      {links.map((r) => (
+                        <li key={r.dataset_id}>
+                          {label(contextName(r, library))} ·{' '}
+                          {r.max_age_minutes || 0} min
+                        </li>
+                      ))}
+                    </ol>
                   )}
                 </>
               )}
-              <p>
-                {t(
-                  combining
-                    ? 'Compare the combined signal with its individual conditions and similar periods without signals.'
-                    : 'Compare net returns after each signal with similar periods without it.',
-                )}
-              </p>
+              {(!combining || totalConditions >= 2) && (
+                <p>
+                  {t(
+                    combining
+                      ? 'Compare the combined signal with its individual conditions and similar periods without signals.'
+                      : 'Compare net returns after each signal with similar periods without it.',
+                  )}
+                </p>
+              )}
               {linked && (
                 <small>
                   {t('Context')} × {links.length}
@@ -748,9 +754,7 @@ export default function Patterns() {
                 )}
               </p>
               <hr />
-              {bps === null ? (
-                <p>{t('Missing cost per trade.')}</p>
-              ) : (
+              {bps !== null && (
                 <p>
                   {t(separate ? 'Base asset cost' : 'Total cost per trade')} ·{' '}
                   <strong>{costPercent(bps, language)} %</strong>
@@ -911,21 +915,27 @@ export default function Patterns() {
       )}
       {expanded && (
         <section className="lab-history">
-          <div className="lab-tools">
-            <h2>
-              {t('Studies')} · {visible.length}
-              {query.trim() && ' / ' + history.length}
-            </h2>
-            <input
-              type="search"
-              aria-label={t('Search studies')}
-              placeholder={t('Search studies')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+          <div className="run-library-heading">
+            <h2>{t('Studies')}</h2>
+            {history.length > 0 && (
+              <HistorySearch
+                label="Search studies"
+                hint="Symbol, pattern or ID"
+                value={query}
+                change={setQuery}
+                count={visible.length}
+                total={history.length}
+              />
+            )}
           </div>
           {!historyFailed && !visible.length && (
-            <p>{t('No studies to display.')}</p>
+            <p>
+              {t(
+                history.length
+                  ? 'No matching studies.'
+                  : 'No studies to display.',
+              )}
+            </p>
           )}
           {visible.map((s) => {
             const config = settings(s);

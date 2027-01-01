@@ -1,4 +1,5 @@
 'use client';
+import { HistorySearch } from './visual';
 import { barInterval, marketLabel, matchesSearch } from './market-name';
 import { exactDecimal, useLocale } from './locale';
 import { Metric } from './metric';
@@ -110,18 +111,14 @@ export function SavedRuns({
           {choose ? t('Choose two completed backtests') : t('Saved backtests')}
         </h2>
         {rows.length > 0 && (
-          <div className="run-search">
-            <input
-              type="search"
-              aria-label={t('Filter loaded backtests')}
-              placeholder={t('Symbol, strategy or ID')}
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-            <small aria-live="polite">
-              {visible.length} / {rows.length} {t('loaded')}
-            </small>
-          </div>
+          <HistorySearch
+            label="Filter loaded backtests"
+            hint="Symbol, strategy or ID"
+            value={filter}
+            change={setFilter}
+            count={visible.length}
+            total={rows.length}
+          />
         )}
       </div>
       {rows.length > 0 && !visible.length && (

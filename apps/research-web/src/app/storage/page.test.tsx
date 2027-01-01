@@ -36,6 +36,7 @@ test('preview filters protected jobs and confirms only the selected revision', a
   expect(await screen.findByRole('checkbox', { name: /ETH/ })).toBeDisabled();
   fireEvent.click(screen.getByText(/Select available/));
   expect(screen.getByRole('checkbox', { name: /BTC/ })).toBeChecked();
+  expect(screen.getByText(/refreshing clears the selection/)).toBeVisible();
   fireEvent.change(screen.getByRole('searchbox'), {
     target: { value: 'Bitcoin' },
   });

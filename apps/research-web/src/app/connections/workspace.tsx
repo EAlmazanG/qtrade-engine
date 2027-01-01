@@ -206,6 +206,13 @@ export function Connections() {
     });
   }
 
+  const retention = (
+    <p className="connection-note">
+      {t(
+        'Credentials stay in the local capture service until cleared or the service restarts.',
+      )}{' '}
+    </p>
+  );
   return (
     <div className="connections-grid">
       <div className="connection-list">
@@ -327,6 +334,7 @@ export function Connections() {
                     />
                   </label>
                 )}
+                {retention}
                 <div className="connection-actions">
                   <button
                     className="primary"
@@ -358,11 +366,7 @@ export function Connections() {
             {t(message)}
           </p>
         )}
-        <p className="connection-note">
-          {t(
-            'Credentials stay in the local capture service until cleared or the service restarts.',
-          )}{' '}
-        </p>
+        {!editing && retention}
       </div>
       <section
         className="connection-card session-export"

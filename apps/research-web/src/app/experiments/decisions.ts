@@ -137,8 +137,7 @@ export function conclusion(
   if (report.proposed_periods || report.proposed_threshold != null)
     return t('Validation passed. Candidate for independent testing.');
   if (!report.folds.length) return '';
-  if (!report.decision)
-    return t('No candidate. This report predates detailed checks.');
+  if (!report.decision) return t('This report predates detailed checks.');
   const reasons = report.decision.failures.map(
     (issue) =>
       (issue.scenario ? scenarioLabel(issue.scenario) + ' · ' : '') +

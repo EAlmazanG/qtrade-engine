@@ -781,23 +781,22 @@ export function ResearchWorkbench({
                 </div>
                 <label>
                   {t('Historical file')}{' '}
-                  <input
-                    id="history-file"
+                  <ImportFile
+                    key={format}
                     name="file"
-                    type="file"
-                    accept={equityUpload ? '.zip' : '.csv,.json'}
-                    required
+                    accept={
+                      equityUpload
+                        ? '.zip'
+                        : format === 'kraken-ohlc-rest'
+                          ? '.json'
+                          : '.csv'
+                    }
                   />
                 </label>
                 {rawDaily && (
                   <label>
                     {t('Calendar and corporate actions')}{' '}
-                    <input
-                      name="manifest"
-                      type="file"
-                      accept=".json,application/json"
-                      required
-                    />
+                    <ImportFile name="manifest" accept=".json" />
                   </label>
                 )}
                 <button disabled={busy}>{t('Import file')}</button>
@@ -971,6 +970,7 @@ export function ResearchWorkbench({
                         {selected.candle_count.toLocaleString(language)}{' '}
                         {t('bars')}{' '}
                       </small>
+                      <strong>{t('Estimated purchase')}</strong>
                       <EntryPreview
                         dataset={selected}
                         parameters={parameters}
@@ -1131,6 +1131,7 @@ export function ResearchWorkbench({
             {(!filtering || filtered.length > 0) &&
               (!error || filtered.length > 0) && (
                 <HistoryTable
+                  key={JSON.stringify([symbolQuery, filterFrame, usage])}
                   catalog={filtered}
                   datasetId={datasetId}
                   busy={busy}
@@ -1147,5 +1148,32 @@ export function ResearchWorkbench({
         )}
       </section>
     </div>
+  );
+}
+
+function ImportFile({
+  name,
+  accept,
+}: {
+  name: 'file' | 'manifest';
+  accept: string;
+}) {
+  const [filename, setFilename] = useState('');
+  return (
+    <>
+      <input
+        id={'history-' + name}
+        type="file"
+        name={name}
+        accept={accept}
+        required
+        onChange={(event) => setFilename(event.target.files?.[0]?.name ?? '')}
+      />
+      {filename && (
+        <small aria-hidden="true" className="file-name">
+          {filename}
+        </small>
+      )}
+    </>
   );
 }

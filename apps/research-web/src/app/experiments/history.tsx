@@ -1,3 +1,4 @@
+import { HistorySearch } from '../visual';
 import { useEffect, useState } from 'react';
 import { useLocale } from '../locale';
 import { frame } from '../market-selector';
@@ -99,18 +100,14 @@ export function ExperimentHistory({
       {rows.length > 0 && (
         <div className="run-library-heading">
           <h2>{t('Saved experiments')}</h2>
-          <div className="run-search">
-            <input
-              type="search"
-              aria-label={t('Filter loaded experiments')}
-              placeholder={t('Symbol, date or ID')}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <small aria-live="polite">
-              {visible.length} / {rows.length} {t('loaded')}
-            </small>
-          </div>
+          <HistorySearch
+            label="Filter loaded experiments"
+            hint="Symbol, date or ID"
+            value={query}
+            change={setQuery}
+            count={visible.length}
+            total={rows.length}
+          />
         </div>
       )}
       {rows.length > 0 && !visible.length && (
