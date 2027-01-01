@@ -360,14 +360,36 @@ test('previews work and adjusts the draft budget explicitly', async () => {
   fireEvent.change(screen.getByLabelText('Bar limit'), {
     target: { value: '100' },
   });
-  expect(screen.getByRole('alert')).toHaveTextContent('Budget exceeded');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    '240 bars · Current limit 100',
+  );
   expect(screen.getByText('Run experiment')).toBeDisabled();
   expect(screen.getByText('Run experiment')).toHaveAccessibleDescription(
-    'Workload exceeds the limits',
+    'Required for this experiment 240 bars · Current limit 100',
   );
-  fireEvent.click(screen.getByText('Raise limits to fit'));
+  fireEvent.click(screen.getByText('Raise limit to 240 bars'));
   expect(screen.getByText('Run experiment')).toBeEnabled();
   expect(screen.getByLabelText('Bar limit')).toHaveValue(240);
+  expect(screen.getByLabelText('Replay limit')).toHaveValue(100);
+  fireEvent.change(screen.getByLabelText('Replay limit'), {
+    target: { value: '10' },
+  });
+  fireEvent.change(screen.getByLabelText('Bar limit'), {
+    target: { value: '50' },
+  });
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Raise limits to 28 simulations and 240 bars',
+    }),
+  );
+  expect(screen.getByLabelText('Replay limit')).toHaveValue(28);
+  expect(screen.getByLabelText('Bar limit')).toHaveValue(240);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(
+    mockFetch.mock.calls.some(
+      ([url, init]) => url.endsWith('/experiments') && init?.method === 'POST',
+    ),
+  ).toBe(false);
   fireEvent.click(screen.getByText('+ Scenario'));
   expect(screen.getByLabelText('Cost multiplier 2')).toHaveValue('3');
   fireEvent.change(screen.getByLabelText('Cost multiplier 2'), {

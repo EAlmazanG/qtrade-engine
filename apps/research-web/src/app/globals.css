@@ -2432,6 +2432,28 @@ th:has(.hint button[aria-expanded='true']) {
   display: inline-block;
   max-width: 100%;
 }
+.workload-blocker {
+  margin-top: var(--group-gap);
+  padding-top: var(--group-gap);
+  border-top: var(--section-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--item-gap);
+  color: var(--danger);
+  font-size: var(--text-control);
+}
+.workload-blocker button {
+  padding: 8px 14px;
+  border-radius: var(--action-radius);
+  border: 1px solid currentColor;
+}
+.workload-blocker button:hover {
+  background: var(--accent);
+  color: white;
+  text-decoration: none;
+}
 .experiment-draft footer {
   margin-top: var(--group-gap);
 }

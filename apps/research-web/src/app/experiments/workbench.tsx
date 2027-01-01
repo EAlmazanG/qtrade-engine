@@ -19,7 +19,11 @@ import {
 import { ExperimentHistory } from './history';
 import { EntryPreview } from '../entry-preview';
 import { Candidates } from './candidates';
-import { ExecutionSummary, validLimits } from './execution-summary';
+import {
+  ExecutionSummary,
+  validLimits,
+  WorkloadBlocker,
+} from './execution-summary';
 import { estimate, fitWindows } from './estimate';
 import { WindowPlan } from './window-plan';
 import { ExperimentResults } from './results';
@@ -310,14 +314,12 @@ export function ExperimentWorkbench({
   const invalidWindow =
     preview &&
     (preview.count < 2 || preview.requiredWarmup > preview.plan.warmup_bars);
-  const blocker = invalidWindow
-    ? 'Review validation windows'
+  const correction = invalidWindow
+    ? 'Adjust validation windows'
     : !preview?.limits || !validLimits(preview.limits)
-      ? 'Review configuration and limits'
-      : preview.exceeded
-        ? 'Workload exceeds the limits'
-        : undefined;
-  const blocked = Boolean(blocker);
+      ? 'Correct invalid computation limits'
+      : undefined;
+  const blocked = Boolean(correction || preview?.exceeded);
   const position =
     preview &&
     'parameters' in preview.value &&
@@ -505,19 +507,25 @@ export function ExperimentWorkbench({
                     />
                   </div>
                 )}
+                {!correction && preview?.exceeded && (
+                  <WorkloadBlocker
+                    preview={preview}
+                    update={setConfiguration}
+                  />
+                )}
                 <footer>
-                  {blocker && (
+                  {correction && (
                     <a
                       id="draft-blocker"
                       href={invalidWindow ? '#window-settings' : '#workload'}
                     >
-                      {t(blocker)}
+                      {t(correction)}
                     </a>
                   )}
                   <button
                     className="primary"
                     disabled={busy || blocked}
-                    aria-describedby={blocker ? 'draft-blocker' : undefined}
+                    aria-describedby={blocked ? 'draft-blocker' : undefined}
                   >
                     {t('Run experiment')}
                   </button>
