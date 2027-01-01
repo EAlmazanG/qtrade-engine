@@ -15,6 +15,15 @@ const metrics = [
   ['max_bar_work', 'work', 'Bars processed', 'Bar limit'],
 ] as const;
 
+export function validLimits(limits: typeof maximum) {
+  return metrics.every(
+    ([key]) =>
+      Number.isSafeInteger(limits[key]) &&
+      limits[key] >= 1 &&
+      limits[key] <= maximum[key],
+  );
+}
+
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -43,12 +52,7 @@ function checkDraft(text: string, bars: number) {
     !Array.isArray(stress) ||
     !stress.length ||
     !stress.every(scenario) ||
-    !metrics.every(
-      ([key]) =>
-        Number.isSafeInteger(limits[key]) &&
-        limits[key] >= 1 &&
-        limits[key] <= maximum[key],
-    )
+    !validLimits(limits)
   )
     return;
   const moving = Array.isArray(value.period_grid);
@@ -164,14 +168,7 @@ export function ExecutionSummary(props: Props) {
         ),
       );
   }
-  const invalid =
-    limits &&
-    metrics.some(
-      ([key]) =>
-        !Number.isSafeInteger(limits[key]) ||
-        limits[key] < 1 ||
-        limits[key] > maximum[key],
-    );
+  const invalid = limits && !validLimits(limits);
   const canFit =
     preview &&
     preview.replays <= maximum.max_replays &&

@@ -252,7 +252,12 @@ test('keeps the window preview and submission configuration in sync', async () =
   expect(
     screen.getByText('4 complete windows · 24 validation bars'),
   ).toBeVisible();
+  const draft = screen.getByRole('region', { name: 'Current experiment' });
+  expect(draft).toHaveTextContent('Draft');
+  expect(draft).toHaveTextContent('Planned simulations28');
+  expect(draft).toHaveTextContent('Order quantity 2 BTC');
   fireEvent.change(training, { target: { value: '18' } });
+  expect(draft).toHaveTextContent('Planned simulations21');
   expect(
     screen.getByText('3 complete windows · 18 validation bars'),
   ).toBeVisible();
@@ -357,6 +362,9 @@ test('previews work and adjusts the draft budget explicitly', async () => {
   });
   expect(screen.getByRole('alert')).toHaveTextContent('Budget exceeded');
   expect(screen.getByText('Run experiment')).toBeDisabled();
+  expect(screen.getByText('Run experiment')).toHaveAccessibleDescription(
+    'Workload exceeds the limits',
+  );
   fireEvent.click(screen.getByText('Raise limits to fit'));
   expect(screen.getByText('Run experiment')).toBeEnabled();
   expect(screen.getByLabelText('Bar limit')).toHaveValue(240);

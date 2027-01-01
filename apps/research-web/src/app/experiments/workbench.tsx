@@ -1,10 +1,10 @@
 'use client';
 import { schedulePoll } from '../poll';
 import { marketLabel } from '../market-name';
-import { MarketSelector, preferred } from '../market-selector';
+import { frame, MarketSelector, preferred } from '../market-selector';
 import { WorkspaceViews } from '../workspace-views';
 
-import { useLocale } from '../locale';
+import { exactDecimal, useLocale } from '../locale';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { selectedFee, feeMarket } from '../fee-profiles';
@@ -19,7 +19,7 @@ import {
 import { ExperimentHistory } from './history';
 import { EntryPreview } from '../entry-preview';
 import { Candidates } from './candidates';
-import { ExecutionSummary } from './execution-summary';
+import { ExecutionSummary, validLimits } from './execution-summary';
 import { estimate, fitWindows } from './estimate';
 import { WindowPlan } from './window-plan';
 import { ExperimentResults } from './results';
@@ -310,7 +310,21 @@ export function ExperimentWorkbench({
   const invalidWindow =
     preview &&
     (preview.count < 2 || preview.requiredWarmup > preview.plan.warmup_bars);
-  const blocked = !preview?.limits || preview.exceeded || invalidWindow;
+  const blocker = invalidWindow
+    ? 'Review validation windows'
+    : !preview?.limits || !validLimits(preview.limits)
+      ? 'Review configuration and limits'
+      : preview.exceeded
+        ? 'Workload exceeds the limits'
+        : undefined;
+  const blocked = Boolean(blocker);
+  const position =
+    preview &&
+    'parameters' in preview.value &&
+    isObject(preview.value.parameters)
+      ? preview.value.parameters
+      : undefined;
+  const market = selectedMarket && feeMarket(selectedMarket);
   const active = job?.status === 'queued' || job?.status === 'running';
   return (
     <div className="study">
@@ -425,51 +439,91 @@ export function ExperimentWorkbench({
                 update={setConfiguration}
               />
             )}
-            {blocked && dataset && (
-              <a
-                className="blocked-plan"
-                href={invalidWindow ? '#window-settings' : '#workload'}
+            {selectedMarket && (
+              <section
+                className="experiment-draft"
+                aria-labelledby="draft-title"
               >
-                {t(
-                  invalidWindow
-                    ? 'Review validation windows'
-                    : 'Review configuration and limits',
-                )}{' '}
-                ↑
-              </a>
-            )}
-            <div className="launch-run">
-              {selectedMarket && (
-                <div>
+                <header>
+                  <h2 id="draft-title">{t('Current experiment')}</h2>
+                  <span>{t(busy ? 'Submitting…' : 'Draft')}</span>
+                </header>
+                <div className="draft-market">
                   <strong>
                     {marketLabel(selectedMarket.instrument)} ·{' '}
-                    {configuration.includes('"period_grid"')
-                      ? t('Moving average')
-                      : t('Threshold')}
+                    {frame(selectedMarket)}
                   </strong>
-                  <small>
-                    {selectedMarket.first_opened_at.slice(0, 10)} –{' '}
-                    {selectedMarket.last_closed_at.slice(0, 10)} ·{' '}
-                    {selectedMarket.candle_count.toLocaleString(language)}{' '}
-                    {t('bars')}
-                  </small>
-                  {preview &&
-                    'parameters' in preview.value &&
-                    isObject(preview.value.parameters) && (
-                      <EntryPreview
-                        dataset={selectedMarket}
-                        parameters={preview.value.parameters}
-                      />
-                    )}
+                  {preview && (
+                    <span>
+                      {'period_grid' in preview.value
+                        ? t('Moving average')
+                        : t('Threshold')}
+                    </span>
+                  )}
                 </div>
-              )}
-              <button
-                className="primary"
-                disabled={busy || !dataset || blocked}
-              >
-                {t('Run experiment')}
-              </button>
-            </div>
+                <small>
+                  {selectedMarket.first_opened_at.slice(0, 10)} –{' '}
+                  {selectedMarket.last_closed_at.slice(0, 10)} ·{' '}
+                  {bars.toLocaleString(language)} {t('bars')}
+                </small>
+                {preview && (
+                  <dl>
+                    <div>
+                      <dt>{t('Parameter sets')}</dt>
+                      <dd>{preview.candidates}</dd>
+                    </div>
+                    <div>
+                      <dt>{t('Validation windows')}</dt>
+                      <dd>{preview.count}</dd>
+                    </div>
+                    <div>
+                      <dt>{t('Planned simulations')}</dt>
+                      <dd>{preview.replays.toLocaleString(language)}</dd>
+                    </div>
+                  </dl>
+                )}
+                {position && (
+                  <div className="draft-purchase">
+                    <h3>{t('Estimated purchase')}</h3>
+                    {typeof position.order_quantity === 'string' &&
+                      typeof position.initial_cash === 'string' && (
+                        <small>
+                          {t('Order quantity')}{' '}
+                          {exactDecimal(position.order_quantity, language) ||
+                            '—'}{' '}
+                          {market === 'us'
+                            ? t('shares')
+                            : selectedMarket.instrument.split('/')[0]}{' '}
+                          · {t('Starting cash')}{' '}
+                          {exactDecimal(position.initial_cash, language) || '—'}{' '}
+                          {market === 'spot-EUR' ? 'EUR' : 'USD'}
+                        </small>
+                      )}
+                    <EntryPreview
+                      dataset={selectedMarket}
+                      parameters={position}
+                    />
+                  </div>
+                )}
+                <footer>
+                  {blocker && (
+                    <a
+                      id="draft-blocker"
+                      href={invalidWindow ? '#window-settings' : '#workload'}
+                    >
+                      {t(blocker)}
+                    </a>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={busy || blocked}
+                    aria-describedby={blocker ? 'draft-blocker' : undefined}
+                  >
+                    {t('Run experiment')}
+                  </button>
+                </footer>
+              </section>
+            )}
           </form>
         )}
       </div>

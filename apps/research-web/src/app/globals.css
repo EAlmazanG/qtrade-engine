@@ -2042,9 +2042,6 @@ th:has(.hint button[aria-expanded='true']) {
 .trade-summary small {
   line-height: 1.35;
 }
-.study-form .launch-run {
-  margin-top: 0;
-}
 .fee-reference {
   margin: 8px 0;
   font-size: var(--text-caption);
@@ -2374,9 +2371,93 @@ th:has(.hint button[aria-expanded='true']) {
   color: var(--muted);
   margin-bottom: 6px;
 }
-.blocked-plan {
+.experiment-draft {
   grid-column: 1/-1;
-  color: #90371d;
+  min-width: 0;
+  background: var(--wash);
+  padding: clamp(16px, 2vw, 24px);
+  border-radius: 12px;
+}
+.experiment-draft header,
+.experiment-draft footer,
+.draft-market,
+.experiment-draft dl {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--item-gap) var(--group-gap);
+}
+.experiment-draft header {
+  justify-content: space-between;
+  margin-bottom: var(--group-gap);
+}
+.experiment-draft header span {
+  color: var(--accent);
+  font-size: var(--text-caption);
+  border: 1px solid var(--field-line);
+  border-radius: var(--action-radius);
+  padding: 2px 10px;
+}
+.draft-market span {
+  font-size: var(--text-control);
+}
+.experiment-draft dl {
+  gap: var(--item-gap) var(--section-gap);
+  margin-block: var(--group-gap);
+}
+.experiment-draft dt {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.experiment-draft dd {
+  font-size: var(--text-step);
+  font-weight: var(--weight-heading);
+}
+.draft-purchase {
+  padding-top: var(--group-gap);
+  border-top: var(--section-border);
+}
+.draft-purchase h3 {
+  font-size: var(--text-control);
+  margin: 0;
+}
+.draft-purchase small {
+  margin-top: 4px;
+}
+.draft-purchase .reading-note {
+  max-width: none;
+  max-inline-size: none;
+}
+.draft-purchase strong {
+  display: inline-block;
+  max-width: 100%;
+}
+.experiment-draft footer {
+  margin-top: var(--group-gap);
+}
+.experiment-draft footer a {
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.experiment-draft footer button {
+  margin-left: auto;
+}
+@media (max-width: 560px) {
+  .experiment-draft dl,
+  .draft-market {
+    display: grid;
+    gap: 4px;
+  }
+  .experiment-draft dl div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--item-gap);
+  }
+  .experiment-draft footer button {
+    width: 100%;
+  }
 }
 .study-record {
   display: grid;
