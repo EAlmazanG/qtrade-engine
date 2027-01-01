@@ -3122,6 +3122,8 @@ body:has(.fill-dialog[open]) {
   flex-wrap: wrap;
 }
 .study-modes,
+.trade-cost-settings,
+.study-plan,
 .study-costs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3359,6 +3361,8 @@ body:has(.fill-dialog[open]) {
 }
 @media (max-width: 640px) {
   .study-modes,
+  .trade-cost-settings,
+  .study-plan,
   .study-costs {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
@@ -3401,22 +3405,37 @@ body:has(.fill-dialog[open]) {
   color: var(--accent);
   font-size: var(--text-caption);
 }
-.study-costs [role='alert'] {
+.study-costs [role='alert'],
+.trade-cost-settings [role='alert'],
+.study-plan [role='alert'] {
   color: var(--danger);
 }
-.study-costs .study-list {
-  margin-top: 4px;
+.trade-cost-settings > :only-child,
+.trade-cost-settings:has(.plan-fields, .fee-filters > label) > *,
+.plan-budget {
+  grid-column: 1 / -1;
+}
+.trade-cost-settings .fee-picker {
+  margin-bottom: 0;
+}
+.trade-cost-settings small,
+.study-plan small {
+  margin-top: var(--item-gap);
+}
+.trade-cost-settings > *,
+.study-plan > * {
+  min-width: 0;
+}
+.trade-cost-settings label input {
+  width: 100%;
 }
 .study-plan {
-  display: grid;
-  align-content: start;
-  gap: 10px;
-  min-width: 0;
+  align-items: start;
 }
-.study-plan label {
-  min-width: 0;
+.lab .trade-cost-settings .param-label label {
+  flex: initial;
 }
-.study-plan :is(select, input) {
+.lab .study-plan :is(select, input) {
   width: 100%;
   min-width: 0;
   text-overflow: ellipsis;

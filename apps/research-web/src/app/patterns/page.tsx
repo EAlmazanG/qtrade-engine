@@ -514,19 +514,23 @@ export default function Patterns() {
                 />
               )}
               <section>
-                <h2>3 · {t('Costs and test history')}</h2>
+                <h2>3 · {t('What does each trade cost?')}</h2>
                 {separate && <h3>{marketLabel(current.instrument)}</h3>}
-                <PatternFees
-                  key={current.id + manualRevision}
-                  market={feeMarket(current)}
-                  change={setCost}
-                  sharedTargets={
-                    !separate && extras.length
-                      ? [current.id, ...advanced.additional].join(':')
-                      : undefined
-                  }
-                />
-                <div className="study-costs">
+                <div className="trade-cost-settings">
+                  {feeMarket(current) && (
+                    <div>
+                      <PatternFees
+                        key={current.id + manualRevision}
+                        market={feeMarket(current)}
+                        change={setCost}
+                        sharedTargets={
+                          !separate && extras.length
+                            ? [current.id, ...advanced.additional].join(':')
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
                   <div>
                     <label>
                       {t('Total cost per trade (%)')}
@@ -547,7 +551,9 @@ export default function Patterns() {
                       />
                     </label>
                     <small id="cost-tip">
-                      {t('Add fees, spread and slippage for entry and exit.')}
+                      {t(
+                        'Include fees, spread and slippage for both entry and exit.',
+                      )}
                     </small>
                     {cost && bps === null ? (
                       <small role="alert">
@@ -556,66 +562,66 @@ export default function Patterns() {
                         )}
                       </small>
                     ) : (
+                      bps !== null && (
+                        <strong className="study-equivalent">
+                          {costPercent(bps, language)} % ={' '}
+                          {Number(bps).toLocaleString(language, {
+                            maximumFractionDigits: 4,
+                          })}{' '}
+                          {t('bps')}
+                        </strong>
+                      )
+                    )}
+                  </div>
+                </div>
+              </section>
+              <section>
+                <h2>4 · {t('How do you want to count attempts?')}</h2>
+                <PlanPicker
+                  value={plan}
+                  change={(next) => {
+                    setPlanError('');
+                    setPlan(next);
+                  }}
+                  parent={parentPlan}
+                  minimum={minimum}
+                >
+                  <div>
+                    <label>
+                      {t('Previous attempts at this idea')}
+                      <input
+                        type="number"
+                        name="studies"
+                        required
+                        min={minimum}
+                        max="999999"
+                        value={count}
+                        onChange={(e) => setCount(e.target.value)}
+                        aria-describedby="attempt-tip"
+                      />
+                    </label>
+                    <small id="attempt-tip">
+                      {minimum
+                        ? t('Minimum from the previous study') + ' · ' + minimum
+                        : t(
+                            'First time? Leave 0. Count earlier variants, even discarded ones.',
+                          )}
+                    </small>
+                    {validCount && (
                       <strong className="study-equivalent">
-                        {bps === null
-                          ? t('e.g. 0.30')
-                          : costPercent(bps, language)}{' '}
-                        % ={' '}
-                        {Number(bps ?? 30).toLocaleString(language, {
-                          maximumFractionDigits: 4,
-                        })}{' '}
-                        {t('bps')}
+                        {t('Total including this study')} · {total}
                       </strong>
                     )}
                   </div>
-                  <PlanPicker
-                    value={plan}
-                    change={(next) => {
-                      setPlanError('');
-                      setPlan(next);
-                    }}
-                    parent={parentPlan}
-                    minimum={minimum}
-                  >
-                    <div>
-                      <label>
-                        {t('Previous attempts at this idea')}
-                        <input
-                          type="number"
-                          name="studies"
-                          required
-                          min={minimum}
-                          max="999999"
-                          value={count}
-                          onChange={(e) => setCount(e.target.value)}
-                          aria-describedby="attempt-tip"
-                        />
-                      </label>
-                      <small id="attempt-tip">
-                        {minimum
-                          ? t('Minimum from the previous study') +
-                            ' · ' +
-                            minimum
-                          : t(
-                              'First time? Leave 0. Count earlier variants, even discarded ones.',
-                            )}
-                      </small>
-                      {validCount && (
-                        <strong className="study-equivalent">
-                          {t('Total including this study')} · {total}
-                        </strong>
-                      )}
-                      <details className="study-list">
-                        <summary>{t('Why count attempts?')}</summary>
-                        <p>
-                          {t(
-                            'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
-                          )}
-                        </p>
-                      </details>
-                    </div>
-                  </PlanPicker>
-                </div>
+                </PlanPicker>
+                <details className="study-list">
+                  <summary>{t('Why count attempts?')}</summary>
+                  <p>
+                    {t(
+                      'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
+                    )}
+                  </p>
+                </details>
               </section>
               <RobustSetup
                 linked={linked}

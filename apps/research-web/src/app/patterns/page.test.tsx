@@ -87,6 +87,9 @@ test('opens a completed study, filters rows and inspects matched observations', 
   expect(preview).toHaveTextContent('Missing cost per trade.');
   fireEvent.click(screen.getByText('Enter total cost'));
   expect(cost).toHaveFocus();
+  expect(screen.getByLabelText('Research plan')).toHaveAccessibleDescription(
+    'Count previous tests yourself. This study adds one attempt.',
+  );
   fireEvent.change(cost, { target: { value: '0' } });
   expect(screen.getByText('Analyze patterns')).toBeEnabled();
   fireEvent.change(cost, { target: { value: '0,08' } });
@@ -574,6 +577,7 @@ test('freezes the full attempt limit at the first scan and reuses a saved plan',
   fireEvent.change(screen.getByLabelText('Attempts outside this plan'), {
     target: { value: '2' },
   });
+  expect(screen.getByText('Attempts available in this plan · 3')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Total cost per trade (%)'), {
     target: { value: '0.3' },
   });

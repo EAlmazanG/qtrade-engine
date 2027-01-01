@@ -56,61 +56,77 @@ export function PlanPicker({
   const current = plans.find((x) => x.question === value?.question);
   return (
     <div className="study-plan">
-      <label>
-        {t('Research plan')}
-        <select
-          disabled={!!parent}
-          value={
-            value?.freeze
-              ? 'freeze'
-              : value?.creating
-                ? 'new'
-                : value
-                  ? 'plan:' + value.question
-                  : ''
-          }
-          onChange={(e) => {
-            const id = e.target.value;
-            change(
-              id === 'freeze'
-                ? {
-                    question: '',
-                    budget: minimum + 1,
-                    external: minimum,
-                    creating: true,
-                    freeze: true,
-                  }
-                : id === 'new'
+      <div>
+        <label>
+          {t('Research plan')}
+          <select
+            aria-describedby="plan-help"
+            disabled={!!parent}
+            value={
+              value?.freeze
+                ? 'freeze'
+                : value?.creating
+                  ? 'new'
+                  : value
+                    ? 'plan:' + value.question
+                    : ''
+            }
+            onChange={(e) => {
+              const id = e.target.value;
+              change(
+                id === 'freeze'
                   ? {
                       question: '',
-                      budget: 0,
+                      budget: minimum + 1,
                       external: minimum,
                       creating: true,
+                      freeze: true,
                     }
-                  : plans.find((x) => 'plan:' + x.question === id),
-            );
-          }}
-        >
-          <option value="">{t('Exploratory study')}</option>
-          <option value="freeze">{t('Lock this design before running')}</option>
-          <option value="new">{t('New research plan')}</option>
-          {value && !value.creating && !current && (
-            <option value={'plan:' + value.question}>{value.question}</option>
-          )}
-          {plans.map((x) => (
-            <option
-              key={x.question}
-              disabled={
-                !!x.preregistration || (!parent && x.external < minimum)
-              }
-              value={'plan:' + x.question}
-            >
-              {x.question}
+                  : id === 'new'
+                    ? {
+                        question: '',
+                        budget: 0,
+                        external: minimum,
+                        creating: true,
+                      }
+                    : plans.find((x) => 'plan:' + x.question === id),
+              );
+            }}
+          >
+            <option value="">{t('Exploratory study')}</option>
+            <option value="freeze">
+              {t('Lock this design before running')}
             </option>
-          ))}
-        </select>
-      </label>
-      {failed && <small>{t('Could not load research plans.')}</small>}
+            <option value="new">{t('New research plan')}</option>
+            {value && !value.creating && !current && (
+              <option value={'plan:' + value.question}>{value.question}</option>
+            )}
+            {plans.map((x) => (
+              <option
+                key={x.question}
+                disabled={
+                  !!x.preregistration || (!parent && x.external < minimum)
+                }
+                value={'plan:' + x.question}
+              >
+                {x.question}
+              </option>
+            ))}
+          </select>
+        </label>
+        <small id="plan-help">
+          {t(
+            !value
+              ? 'Count previous tests yourself. This study adds one attempt.'
+              : value.freeze
+                ? 'Lock one configuration before testing. Changes require a new study.'
+                : value.creating
+                  ? 'Set a shared limit for several variants of one question.'
+                  : 'Each new variant uses one remaining attempt. Identical retries do not.',
+          )}
+        </small>
+        {failed && <small>{t('Could not load research plans.')}</small>}
+      </div>
       {!value ? (
         children
       ) : value.creating ? (
@@ -121,6 +137,7 @@ export function PlanPicker({
               type="text"
               required
               maxLength={160}
+              placeholder={t('e.g. Does a breakout hold after costs?')}
               value={value.question}
               onChange={(e) => change({ ...value, question: e.target.value })}
             />
@@ -159,17 +176,29 @@ export function PlanPicker({
               }
             />
           </label>
-          <small>
-            {t(
-              value.freeze
-                ? 'One fixed study plus prior attempts. Further changes count as new research.'
-                : 'Include prior attempts in the limit. The first study locks both counts.',
+          <div className="plan-budget">
+            {!value.freeze && (
+              <small>
+                {t(
+                  'Include prior attempts in the limit. The first study locks both counts.',
+                )}
+              </small>
             )}
-          </small>
+            {value.budget > value.external ? (
+              <strong className="study-equivalent">
+                {t('Attempts available in this plan')} ·{' '}
+                {value.budget - value.external}
+              </strong>
+            ) : (
+              <small role="alert">
+                {t('Reserve at least one local attempt.')}
+              </small>
+            )}
+          </div>
         </>
       ) : (
         current && (
-          <>
+          <div>
             <strong>
               {current.remaining} {t('remaining')} · {current.budget}{' '}
               {t('total')}
@@ -185,7 +214,7 @@ export function PlanPicker({
                 )}
               </small>
             )}
-          </>
+          </div>
         )
       )}
     </div>
