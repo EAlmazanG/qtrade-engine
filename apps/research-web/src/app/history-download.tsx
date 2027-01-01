@@ -4,7 +4,8 @@ import { marketLabel, equities, pairs } from './market-name';
 import { SymbolSearch } from './symbol-search';
 import { useLocale } from './locale';
 import Link from 'next/link';
-import { type FormEvent, useState } from 'react';
+import { readStatus, type ConnectionStatus } from './connections/providers';
+import { type FormEvent, useState, useEffect } from 'react';
 import { type Dataset, datasets, request } from './research-contract';
 
 const sources = [
@@ -41,9 +42,45 @@ export function HistoryDownload({
   const [pending, setPending] = useState(false);
   const kraken = source === 'kraken';
   const unavailable = pending || busy;
+  const [connections, setConnections] = useState<ConnectionStatus>();
+  const [start, setStart] = useState(period?.[0] ?? '');
+  const [end, setEnd] = useState(period?.[1] ?? '');
+  const days = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
+  const invalidRange = !kraken && (days < 1 || days > 31);
+  const missing =
+    !kraken &&
+    connections &&
+    (!connections.alpaca || (source === 'massive-sip' && !connections.massive));
+  useEffect(() => {
+    const controller = new AbortController();
+    let revision = 0;
+    async function refresh() {
+      const attempt = ++revision;
+      try {
+        const response = await fetch('/api/local/connections', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw Error();
+        const status = readStatus(await response.json());
+        if (!controller.signal.aborted && revision === attempt)
+          setConnections(status);
+      } catch {
+        if (!controller.signal.aborted && revision === attempt)
+          setConnections(undefined);
+      }
+    }
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (unavailable || invalidRange || missing) return;
     const form = new FormData(event.currentTarget);
     const symbol = String(form.get('symbol')).trim().toUpperCase();
     setPending(true);
@@ -115,7 +152,10 @@ export function HistoryDownload({
           <select
             aria-label={t('Market source')}
             value={source}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => {
+              setSource(event.target.value);
+              onError('');
+            }}
             disabled={unavailable}
           >
             {sources.map(([id, name]) => (
@@ -176,7 +216,8 @@ export function HistoryDownload({
               {t('Start date')}{' '}
               <input
                 name="start"
-                defaultValue={period?.[0]}
+                value={start}
+                onChange={(e) => setStart(e.target.value)}
                 type="date"
                 required
                 disabled={unavailable}
@@ -186,21 +227,35 @@ export function HistoryDownload({
               {t('End date')}{' '}
               <input
                 name="end"
-                defaultValue={period?.[1]}
+                value={end}
+                onChange={(e) => setEnd(e.target.value)}
+                aria-invalid={invalidRange}
+                aria-describedby={invalidRange ? 'date-issue' : undefined}
                 type="date"
                 required
                 disabled={unavailable}
               />
             </label>
           </div>
+          {invalidRange && (
+            <p className="field-error" id="date-issue" role="alert">
+              {t(
+                days < 1
+                  ? 'End date must be on or after start date.'
+                  : 'Choose an inclusive date range of up to 31 calendar days',
+              )}
+            </p>
+          )}
           <p className="dataset-period">
             {t('One-minute US regular sessions.')}{' '}
             {source === 'massive-sip'
               ? t('Up to five market sessions.')
               : t('Up to 31 calendar days.')}{' '}
-            <Link href="/connections">{t('Manage connections')}</Link>
+            {!missing && (
+              <Link href="/connections">{t('Manage connections')}</Link>
+            )}
           </p>
-          <details>
+          <details open={days > 1 && !invalidRange}>
             <summary>{t('Corporate actions for multi-date downloads')}</summary>
             <label>
               {t('Actions JSON')}{' '}
@@ -220,7 +275,20 @@ export function HistoryDownload({
           </details>
         </>
       )}
-      <button disabled={unavailable}>
+      {missing && (
+        <p className="source-required" role="status">
+          {t(
+            !connections.alpaca
+              ? 'Connect Alpaca in Connections to access the market calendar'
+              : 'Connect Massive in Connections to download SIP history',
+          )}{' '}
+          <Link href="/connections">{t('Manage connections')} →</Link>
+        </p>
+      )}
+      <button
+        className="primary"
+        disabled={unavailable || invalidRange || missing}
+      >
         {pending ? t('Downloading…') : t('Download and save')}
       </button>
     </form>

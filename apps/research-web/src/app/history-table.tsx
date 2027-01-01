@@ -1,7 +1,8 @@
+import { frame } from './market-selector';
 import { marketName } from './market-name';
 import Link from 'next/link';
-import { memo } from 'react';
-import { Guide } from './visual';
+import { memo, useRef, useState } from 'react';
+import { Guide, Pager } from './visual';
 import { useLocale } from './locale';
 import type { Dataset } from './research-contract';
 
@@ -34,6 +35,13 @@ export const HistoryTable = memo(function HistoryTable({
   edit: (row: Dataset) => void;
 }) {
   const { t, language } = useLocale();
+  const table = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
+  const size = 15;
+  const first = Math.min(
+    offset,
+    Math.max(0, Math.floor((catalog.length - 1) / size) * size),
+  );
   let start = Infinity,
     end = -Infinity,
     mostBars = 1;
@@ -42,6 +50,12 @@ export const HistoryTable = memo(function HistoryTable({
     end = Math.max(end, Date.parse(item.last_closed_at));
     mostBars = Math.max(mostBars, item.candle_count);
   }
+  if (!catalog.length)
+    return message ? null : (
+      <p className="empty">
+        {t('No matching histories. Download a market or import a file.')}
+      </p>
+    );
   const span = end - start;
   return (
     <>
@@ -53,15 +67,25 @@ export const HistoryTable = memo(function HistoryTable({
           />
           <div className="series-limits">
             <span>{new Date(start).toISOString().slice(0, 10)}</span>
-            <span>
-              {catalog.length}{' '}
-              {t(catalog.length === 1 ? 'version' : 'versions')}
-            </span>
+            <span aria-hidden="true" className="coverage-line" />
             <span>{new Date(end).toISOString().slice(0, 10)}</span>
           </div>
         </>
       )}
-      <div className="table-scroll">
+      <p className="reading-note">{t('Select a row to analyze patterns.')}</p>
+      <Pager
+        count={catalog.length}
+        start={first}
+        size={size}
+        move={(n) => {
+          setOffset(n);
+          const list = table.current;
+          if (!list) return;
+          list.scrollTop = 0;
+          if (list.getBoundingClientRect().top < 0) list.scrollIntoView();
+        }}
+      />
+      <div ref={table} className="table-scroll">
         <table>
           <thead>
             <tr>
@@ -70,55 +94,34 @@ export const HistoryTable = memo(function HistoryTable({
               <th>{t('Coverage')}</th>
               <th>{t('Bars')}</th>
               <th>{t('Version')}</th>
-              <th>{t('Use in')}</th>
+              <th>{t('Actions')}</th>
             </tr>
           </thead>
           <tbody>
-            {catalog.map((item) => (
+            {catalog.slice(first, first + size).map((item) => (
               <tr
                 key={item.id}
                 className={item.id === datasetId ? 'selected-row' : ''}
               >
                 <td>
-                  <button
-                    type="button"
-                    aria-pressed={item.id === datasetId}
-                    aria-label={item.instrument + ' · ' + item.id.slice(0, 8)}
-                    onClick={() => select(item.id)}
+                  <Link
+                    className="history-link"
+                    prefetch={false}
+                    href={'/patterns?dataset=' + item.id}
+                    aria-label={[
+                      item.instrument,
+                      frame(item),
+                      item.id.slice(0, 8),
+                      t('Analyze patterns'),
+                    ].join(' · ')}
                   >
                     {item.instrument}
-                  </button>
-                  {!item.research_only && (
-                    <button
-                      className="edit-history"
-                      disabled={busy}
-                      aria-haspopup="dialog"
-                      aria-label={
-                        t('Edit history') +
-                        ' ' +
-                        item.instrument +
-                        ' ' +
-                        item.id.slice(0, 8)
-                      }
-                      onClick={() => {
-                        select(item.id);
-                        edit(item);
-                      }}
-                    >
-                      {t('Edit')}
-                    </button>
-                  )}
+                  </Link>
                   <small className="asset-name">
                     {marketName(item.instrument)}
                   </small>
                 </td>
-                <td>
-                  {t(
-                    formatLabels[item.source_format ?? ''] ??
-                      item.source_format ??
-                      '',
-                  )}
-                </td>
+                <td>{frame(item)}</td>
                 <td>
                   <time>{item.first_opened_at.slice(0, 10)}</time> –{' '}
                   <time>{item.last_closed_at.slice(0, 10)}</time>
@@ -158,14 +161,31 @@ export const HistoryTable = memo(function HistoryTable({
                 <td>{item.id.slice(0, 8)}</td>
                 <td>
                   {item.research_only ? (
-                    <Link
-                      prefetch={false}
-                      href={'/patterns?dataset=' + item.id}
-                    >
-                      {t('Patterns')} →
-                    </Link>
+                    <span aria-hidden="true">→</span>
                   ) : (
-                    <Link href={'/?dataset=' + item.id}>{t('Backtest →')}</Link>
+                    <>
+                      <button
+                        className="edit-history"
+                        disabled={busy}
+                        aria-haspopup="dialog"
+                        aria-label={
+                          t('Edit history') +
+                          ' ' +
+                          item.instrument +
+                          ' ' +
+                          item.id.slice(0, 8)
+                        }
+                        onClick={() => {
+                          select(item.id);
+                          edit(item);
+                        }}
+                      >
+                        {t('Edit')}
+                      </button>
+                      <Link prefetch={false} href={'/?dataset=' + item.id}>
+                        {t('Backtesting')} →
+                      </Link>
+                    </>
                   )}
                 </td>
               </tr>
@@ -173,11 +193,6 @@ export const HistoryTable = memo(function HistoryTable({
           </tbody>
         </table>
       </div>
-      {!catalog.length && !message && (
-        <p className="empty">
-          {t('No matching histories. Download a market or import a file.')}{' '}
-        </p>
-      )}
     </>
   );
 });

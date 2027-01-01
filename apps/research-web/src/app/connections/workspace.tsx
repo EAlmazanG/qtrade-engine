@@ -2,7 +2,7 @@
 
 import { marketLabel } from '../market-name';
 import { useLocale } from '../locale';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import {
   providers,
@@ -93,7 +93,7 @@ export function Connections() {
   const [day, setDay] = useState('');
   const [feed, setFeed] = useState('iex');
   const [symbolsText, setSymbolsText] = useState('AAPL, MSFT, VTI');
-  const keyField = useRef<HTMLInputElement>(null);
+
   const symbols = Array.from(
     new Set(
       symbolsText
@@ -206,10 +206,25 @@ export function Connections() {
     });
   }
 
+  const retention = (
+    <p className="connection-note">
+      {t(
+        'Credentials stay in the local capture service until cleared or the service restarts.',
+      )}{' '}
+    </p>
+  );
   return (
     <div className="connections-grid">
       <div className="connection-list">
-        <h2>{t('Market data providers')}</h2>
+        <div className="provider-title">
+          <h2>{t('Market data providers')}</h2>
+          {connections && (
+            <small>
+              {Object.values(connections).filter(Boolean).length} /{' '}
+              {providers.length} {t('with credentials')}
+            </small>
+          )}
+        </div>
         {!connections && error && (
           <div className="connection-retry">
             <span className="error" role="alert">
@@ -229,8 +244,14 @@ export function Connections() {
         {providers.map((provider) => (
           <section className="connection-card" key={provider.id}>
             <div className="connection-heading">
+              <span
+                aria-hidden="true"
+                className={'provider-mark ' + provider.id}
+              >
+                {provider.name[0]}
+              </span>
               <div>
-                <h2>{provider.name}</h2>
+                <h3>{provider.name}</h3>
                 <p>{t(provider.description)}</p>
               </div>
               <span
@@ -243,7 +264,7 @@ export function Connections() {
                 {connections?.[provider.id]
                   ? t('Saved for this session')
                   : connections
-                    ? t('Not connected')
+                    ? t('No credentials')
                     : error
                       ? t('Status unavailable')
                       : t('Checking…')}
@@ -251,6 +272,15 @@ export function Connections() {
               <button
                 type="button"
                 disabled={!connections || locked}
+                aria-label={
+                  (editing === provider.id
+                    ? t('Cancel')
+                    : connections?.[provider.id]
+                      ? t('Manage')
+                      : t('Connect')) +
+                  ' ' +
+                  provider.name
+                }
                 aria-expanded={editing === provider.id}
                 onClick={() =>
                   setEditing(editing === provider.id ? undefined : provider.id)
@@ -260,7 +290,7 @@ export function Connections() {
                   ? t('Cancel')
                   : connections?.[provider.id]
                     ? t('Manage')
-                    : t('Connect →')}
+                    : t('Connect')}
               </button>
             </div>
             {editing === provider.id && (
@@ -274,7 +304,6 @@ export function Connections() {
                     <label>
                       {t('Paper API key ID')}{' '}
                       <input
-                        ref={keyField}
                         name="alpaca_key"
                         type="password"
                         autoComplete="new-password"
@@ -305,6 +334,7 @@ export function Connections() {
                     />
                   </label>
                 )}
+                {retention}
                 <div className="connection-actions">
                   <button
                     className="primary"
@@ -331,19 +361,33 @@ export function Connections() {
             )}
           </section>
         ))}
-        <p className="connection-note">
-          {t(
-            'Credentials stay in the local capture service until cleared or the service restarts.',
-          )}{' '}
-        </p>
+        {message && (
+          <p className="connection-feedback" role="status">
+            {t(message)}
+          </p>
+        )}
+        {!editing && retention}
       </div>
       <section
         className="connection-card session-export"
         aria-labelledby="export-heading"
       >
         <div className="export-heading">
+          <svg
+            width="22"
+            height="22"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" />
+          </svg>
           <div>
-            <h2 id="export-heading">{t('Export a trading session')}</h2>
+            <h2 id="export-heading">{t('Export one trading day')}</h2>
             <p>
               {t(
                 'US equities · One-minute bars · ZIP with Parquet and manifest',
@@ -351,16 +395,9 @@ export function Connections() {
             </p>
           </div>
           {connections && !connections.alpaca && (
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() => {
-                setEditing('alpaca');
-                requestAnimationFrame(() => keyField.current?.focus());
-              }}
-            >
-              {t('Connect Alpaca')} →
-            </button>
+            <small className="export-requirement">
+              {t('Requires Alpaca Paper')}
+            </small>
           )}
         </div>
         {connections?.alpaca && (
@@ -451,11 +488,6 @@ export function Connections() {
           </form>
         )}
       </section>
-      {message && (
-        <p className="connection-feedback" role="status">
-          {t(message)}
-        </p>
-      )}
       {connections && error && (
         <p className="error connection-feedback" role="alert">
           {t(error)}

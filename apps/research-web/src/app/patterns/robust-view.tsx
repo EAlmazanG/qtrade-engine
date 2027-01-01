@@ -1,4 +1,9 @@
-import { PeriodComparison, ReplayScope, basisPoints, probability } from './evidence';
+import {
+  PeriodComparison,
+  ReplayScope,
+  basisPoints,
+  probability,
+} from './evidence';
 import { marketLabel, matchesSearch } from '../market-name';
 import { MarketSelector, preferred } from '../market-selector';
 import { useState, useEffect } from 'react';
@@ -55,7 +60,7 @@ export function RobustSetup({
     );
   return (
     <section className="robust-setup">
-      <h2>4 · {t('Validation')}</h2>
+      <h2>5 · {t('Validation')}</h2>
       <label className="rb-check">
         <input
           type="checkbox"

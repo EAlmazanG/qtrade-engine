@@ -1,4 +1,5 @@
 'use client';
+import { HistorySearch } from '../visual';
 import { Capabilities } from '../capabilities';
 import { FeeOrigins } from '../fee-origins';
 import { useStudyHistory } from './history';
@@ -113,6 +114,7 @@ export default function Patterns() {
       }
       if (key && /^[a-f0-9]{64}$/.test(key)) {
         const item = job(await request('patterns/' + key, { signal }));
+        if (item.id !== key) throw Error();
         if (!signal.aborted) {
           setActive(item);
           setEditing(false);
@@ -147,6 +149,7 @@ export default function Patterns() {
       try {
         if (busy) {
           const next = job(await request(path, { signal }));
+          if (next.id !== active?.id) throw Error();
           if (!signal.aborted) setActive(next);
         } else if (active?.status === 'completed') {
           const view = settings(active).robustness ? '?summary=true' : '';
@@ -340,6 +343,16 @@ export default function Patterns() {
   const invalidRates = separate && Object.values(rates).includes(null);
   const [query, setQuery] = useState('');
   const unit = baseUnit(source);
+  const horizons = !advanced.enabled
+    ? events.horizons
+    : validation.issue
+      ? []
+      : validation.options.horizons;
+  const barUnit = {
+    daily: ['daily bar', 'daily bars'],
+    hourly: ['hourly bar', 'hourly bars'],
+    minute: ['one-minute bar', 'one-minute bars'],
+  }[resolution(source)][horizons.length === 1 && horizons[0] === 1 ? 0 : 1];
   const previous = active ? settings(active) : undefined;
   const pending = history.filter((s) =>
     ['queued', 'running'].includes(s.status),
@@ -502,19 +515,23 @@ export default function Patterns() {
                 />
               )}
               <section>
-                <h2>3 · {t('Costs and prior studies')}</h2>
+                <h2>3 · {t('What does each trade cost?')}</h2>
                 {separate && <h3>{marketLabel(current.instrument)}</h3>}
-                <PatternFees
-                  key={current.id + manualRevision}
-                  market={feeMarket(current)}
-                  change={setCost}
-                  sharedTargets={
-                    !separate && extras.length
-                      ? [current.id, ...advanced.additional].join(':')
-                      : undefined
-                  }
-                />
-                <div className="study-costs">
+                <div className="trade-cost-settings">
+                  {feeMarket(current) && (
+                    <div>
+                      <PatternFees
+                        key={current.id + manualRevision}
+                        market={feeMarket(current)}
+                        change={setCost}
+                        sharedTargets={
+                          !separate && extras.length
+                            ? [current.id, ...advanced.additional].join(':')
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
                   <div>
                     <label>
                       {t('Total cost per trade (%)')}
@@ -535,7 +552,9 @@ export default function Patterns() {
                       />
                     </label>
                     <small id="cost-tip">
-                      {t('Add fees, spread and slippage for entry and exit.')}
+                      {t(
+                        'Include fees, spread and slippage for both entry and exit.',
+                      )}
                     </small>
                     {cost && bps === null ? (
                       <small role="alert">
@@ -544,66 +563,66 @@ export default function Patterns() {
                         )}
                       </small>
                     ) : (
+                      bps !== null && (
+                        <strong className="study-equivalent">
+                          {costPercent(bps, language)} % ={' '}
+                          {Number(bps).toLocaleString(language, {
+                            maximumFractionDigits: 4,
+                          })}{' '}
+                          {t('bps')}
+                        </strong>
+                      )
+                    )}
+                  </div>
+                </div>
+              </section>
+              <section>
+                <h2>4 · {t('How do you want to count attempts?')}</h2>
+                <PlanPicker
+                  value={plan}
+                  change={(next) => {
+                    setPlanError('');
+                    setPlan(next);
+                  }}
+                  parent={parentPlan}
+                  minimum={minimum}
+                >
+                  <div>
+                    <label>
+                      {t('Previous attempts at this idea')}
+                      <input
+                        type="number"
+                        name="studies"
+                        required
+                        min={minimum}
+                        max="999999"
+                        value={count}
+                        onChange={(e) => setCount(e.target.value)}
+                        aria-describedby="attempt-tip"
+                      />
+                    </label>
+                    <small id="attempt-tip">
+                      {minimum
+                        ? t('Minimum from the previous study') + ' · ' + minimum
+                        : t(
+                            'First time? Leave 0. Count earlier variants, even discarded ones.',
+                          )}
+                    </small>
+                    {validCount && (
                       <strong className="study-equivalent">
-                        {bps === null
-                          ? t('e.g. 0.30')
-                          : costPercent(bps, language)}{' '}
-                        % ={' '}
-                        {Number(bps ?? 30).toLocaleString(language, {
-                          maximumFractionDigits: 4,
-                        })}{' '}
-                        {t('bps')}
+                        {t('Total including this study')} · {total}
                       </strong>
                     )}
                   </div>
-                  <PlanPicker
-                    value={plan}
-                    change={(next) => {
-                      setPlanError('');
-                      setPlan(next);
-                    }}
-                    parent={parentPlan}
-                    minimum={minimum}
-                  >
-                    <div>
-                      <label>
-                        {t('Previous attempts at this idea')}
-                        <input
-                          type="number"
-                          name="studies"
-                          required
-                          min={minimum}
-                          max="999999"
-                          value={count}
-                          onChange={(e) => setCount(e.target.value)}
-                          aria-describedby="attempt-tip"
-                        />
-                      </label>
-                      <small id="attempt-tip">
-                        {minimum
-                          ? t('Minimum from the previous study') +
-                            ' · ' +
-                            minimum
-                          : t(
-                              'First time? Leave 0. Count earlier variants, even discarded ones.',
-                            )}
-                      </small>
-                      {validCount && (
-                        <strong className="study-equivalent">
-                          {t('Total including this study')} · {total}
-                        </strong>
-                      )}
-                      <details className="study-list">
-                        <summary>{t('Why count attempts?')}</summary>
-                        <p>
-                          {t(
-                            'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
-                          )}
-                        </p>
-                      </details>
-                    </div>
-                  </PlanPicker>
-                </div>
+                </PlanPicker>
+                <details className="study-list">
+                  <summary>{t('Why count attempts?')}</summary>
+                  <p>
+                    {t(
+                      'One full scan counts as one attempt. Include related tests outside this app. More attempts require stronger evidence to rule out chance.',
+                    )}
+                  </p>
+                </details>
               </section>
               <RobustSetup
                 linked={linked}
@@ -654,74 +673,103 @@ export default function Patterns() {
                   <Capacity key={preview} body={preview} unit={unit} />
                 )}
             </div>
-            <aside className="study-preview">
-              <strong>{t('Study preview')}</strong>
-              <h2>
+            <aside className="study-preview" aria-labelledby="preview-title">
+              <h2 id="preview-title">{t('What will be tested?')}</h2>
+              <strong>
                 {marketLabel(current.instrument)} · {unit}
-              </h2>
+              </strong>
               <small>
-                {current.candle_count.toLocaleString(language)} {t('bars')} ·{' '}
-                {t('Cost')}{' '}
-                {bps === null ? '—' : costPercent(bps, language) + ' %'}
+                {current.first_opened_at.slice(0, 10)} –{' '}
+                {current.last_closed_at.slice(0, 10)}
+              </small>
+              <small>
+                {current.candle_count.toLocaleString(language)} {t('bars')}
               </small>
               <hr />
               {!combining ? (
-                <p>
+                <strong>
                   {events.events.length} {t('patterns tested separately')}
-                </p>
+                </strong>
               ) : (
                 <>
-                  <strong>{t('All conditions must hold')}</strong>
-                  <ol>
-                    {selection.map((k, i) => (
-                      <li key={i}>{label(k, unit)}</li>
-                    ))}
-                    {links.map((r) => (
-                      <li key={r.dataset_id}>
-                        {label(contextName(r, library))} ·{' '}
-                        {r.max_age_minutes || 0} min
-                      </li>
-                    ))}
-                  </ol>
-                  {totalConditions < 2 && (
-                    <p>
-                      {selection.length === 0
-                        ? t('Choose a first event.')
-                        : t('Add one more condition.')}
-                    </p>
+                  <strong>
+                    {t(
+                      totalConditions < 2
+                        ? totalConditions === 0
+                          ? 'Choose a first event.'
+                          : 'Add one more condition.'
+                        : 'All conditions must hold',
+                    )}
+                  </strong>
+                  {totalConditions > 0 && (
+                    <ol>
+                      {selection.map((k, i) => (
+                        <li key={i}>{label(k, unit)}</li>
+                      ))}
+                      {links.map((r) => (
+                        <li key={r.dataset_id}>
+                          {label(contextName(r, library))} ·{' '}
+                          {r.max_age_minutes || 0} min
+                        </li>
+                      ))}
+                    </ol>
                   )}
                 </>
               )}
+              {(!combining || totalConditions >= 2) && (
+                <p>
+                  {t(
+                    combining
+                      ? 'Compare the combined signal with its individual conditions and similar periods without signals.'
+                      : 'Compare net returns after each signal with similar periods without it.',
+                  )}
+                </p>
+              )}
+              {linked && (
+                <small>
+                  {t('Context')} × {links.length}
+                </small>
+              )}
+              {advanced.enabled && (
+                <small>
+                  {t('Robustness')} · {advanced.additional.length + 1} ×{' '}
+                  {t('Asset')}
+                  {validation.options.auto_pairs &&
+                    !combining &&
+                    ' · ' + t('Automatic pairs')}
+                </small>
+              )}
               <hr />
-              <strong>{t('Return after entry')}</strong>
-              <div className="study-ruler">
-                {(advanced.enabled
-                  ? validation.issue
-                    ? []
-                    : validation.options.horizons
-                  : events.horizons
-                ).map((n) => (
-                  <span key={n}>{n}</span>
-                ))}
-              </div>
-              <small>
-                {t('Bars of')} {unit}
-                {linked
-                  ? ' · ' + t('Context') + ' × ' + links.length
-                  : advanced.enabled &&
-                    ' · ' +
-                      t('Robustness') +
-                      ' · ' +
-                      (advanced.additional.length + 1) +
-                      ' × ' +
-                      t('Asset')}
-              </small>
+              <strong>{t('Simulated entry')}</strong>
+              <p>{t('At the next open after the signal.')}</p>
+              <strong>{t('Return measured after entry')}</strong>
               <p>
-                {t(
-                  'Compare net returns with similar periods without the signal.',
+                {horizons.length ? (
+                  <>
+                    {new Intl.ListFormat(language).format(horizons.map(String))}{' '}
+                    {t(barUnit)}
+                  </>
+                ) : (
+                  t('Check validation settings.')
                 )}
               </p>
-              {cost === '' && (
+              <hr />
+              {bps !== null && (
+                <p>
+                  {t(separate ? 'Base asset cost' : 'Total cost per trade')} ·{' '}
+                  <strong>{costPercent(bps, language)} %</strong>
+                </p>
+              )}
+              {(!validCount || invalidRates) && (
+                <p className="field-error">
+                  {t(
+                    !validCount
+                      ? 'Check previous attempts and the research plan.'
+                      : 'Check the costs for each asset.',
+                  )}
+                </p>
+              )}
+              {bps === null && (
                 <button
                   className="cost-required"
                   type="button"
@@ -739,6 +787,7 @@ export default function Patterns() {
                   !current ||
                   Boolean(validation.issue) ||
                   invalidRates ||
+                  !validCount ||
                   bps === null ||
                   (combining && (Boolean(issue) || totalConditions < 2))
                 }
@@ -778,41 +827,53 @@ export default function Patterns() {
             <p role="status">{t('Loading…')}</p>
           )}
           {!editing && active && active.status !== 'completed' && (
-            <p role="status">
-              {studyStatus(active, t)} ·{' '}
-              {marketLabel(
-                library.find((x) => x.id === active.dataset_id)?.instrument,
-              )}{' '}
-              ·{' '}
-              {previous?.names.length
-                ? label(
-                    [
-                      ...previous.names,
-                      ...previous.contexts.map((r) => contextName(r, library)),
-                    ].join('+'),
-                  )
-                : t('Scan all patterns')}{' '}
-              {busy ? (
-                <button disabled={sending} onClick={() => void send()}>
-                  {t('Cancel')}
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void send(undefined, 'retry')}
-                  >
-                    {t('Retry study')}
+            <section
+              className="study-progress"
+              aria-label={t('Analysis status')}
+            >
+              <strong role="status">{studyStatus(active, t)}</strong>
+              <h2>
+                {marketLabel(
+                  library.find((x) => x.id === active.dataset_id)?.instrument,
+                ) || active.dataset_id.slice(0, 8)}
+              </h2>
+              <p>
+                {previous?.names.length
+                  ? label(
+                      [
+                        ...previous.names,
+                        ...previous.contexts.map((r) =>
+                          contextName(r, library),
+                        ),
+                      ].join('+'),
+                    )
+                  : t('Scan all patterns')}
+              </p>
+              <div className="report-actions">
+                {busy ? (
+                  <button disabled={sending} onClick={() => void send()}>
+                    {t('Cancel')}
                   </button>
-                  <button
-                    onClick={() => edit(previous?.names ?? [], undefined, true)}
-                  >
-                    {t('Review settings')}
-                  </button>
-                </>
-              )}{' '}
-            </p>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void send(undefined, 'retry')}
+                    >
+                      {t('Retry study')}
+                    </button>
+                    <button
+                      onClick={() =>
+                        edit(previous?.names ?? [], undefined, true)
+                      }
+                    >
+                      {t('Review settings')}
+                    </button>
+                  </>
+                )}
+              </div>
+            </section>
           )}
           {!editing && active && data && (
             <FeeOrigins
@@ -854,21 +915,27 @@ export default function Patterns() {
       )}
       {expanded && (
         <section className="lab-history">
-          <div className="lab-tools">
-            <h2>
-              {t('Studies')} · {visible.length}
-              {query.trim() && ' / ' + history.length}
-            </h2>
-            <input
-              type="search"
-              aria-label={t('Search studies')}
-              placeholder={t('Search studies')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+          <div className="run-library-heading">
+            <h2>{t('Studies')}</h2>
+            {history.length > 0 && (
+              <HistorySearch
+                label="Search studies"
+                hint="Symbol, pattern or ID"
+                value={query}
+                change={setQuery}
+                count={visible.length}
+                total={history.length}
+              />
+            )}
           </div>
           {!historyFailed && !visible.length && (
-            <p>{t('No studies to display.')}</p>
+            <p>
+              {t(
+                history.length
+                  ? 'No matching studies.'
+                  : 'No studies to display.',
+              )}
+            </p>
           )}
           {visible.map((s) => {
             const config = settings(s);

@@ -73,8 +73,20 @@ function ProfileFees({
         }
         estimate
       />
+      {!fees && (
+        <small>
+          {t('Enter a fixed percentage or choose a profile to estimate it.')}
+        </small>
+      )}
       {fees && (
         <>
+          {('commission_per_share' in fees || Number(fees.minimum_fee) > 0) && (
+            <small>
+              {t(
+                'Enter a typical order price and quantity to estimate the fee as a percentage.',
+              )}
+            </small>
+          )}
           <div className="plan-fields">
             {('commission_per_share' in fees ||
               Number(fees.minimum_fee) > 0) && (

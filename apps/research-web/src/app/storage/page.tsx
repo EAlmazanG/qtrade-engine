@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { PageTitle, useLocale } from '../locale';
-import { marketLabel, matchesSearch } from '../market-name';
+import { barInterval, marketLabel, matchesSearch } from '../market-name';
 import { formatLabels } from '../history-table';
 import { readSummary, type RunSummary } from '../compare/run-summary';
 import { request } from '../research-contract';
@@ -57,7 +57,7 @@ function RunDetails({ id }: { id: string }) {
       {item ? (
         <span>
           {t(item.strategy.replaceAll('-', ' '))} · {item.strategyParameters} ·{' '}
-          {t('Order quantity')} {item.quantity} · {item.interval} min
+          {t('Order quantity')} {item.quantity} · {barInterval(item.interval)}
         </span>
       ) : (
         t(failed ? 'Could not load records.' : 'Loading…')
@@ -155,52 +155,92 @@ function Inventory({ kind }: { kind: Kind }) {
   function label(r: Rows[number]) {
     return (
       <>
-        <strong>{marketLabel(r.instrument)}</strong> ·{' '}
-        {kind === 'datasets'
-          ? description(r.description)
-          : r.date.slice(0, 19).replace('T', ' ') + ' UTC'}
+        <strong>{marketLabel(r.instrument)}</strong>
         <small>
-          {r.id.slice(0, 10)} · {t(r.status)}
+          {kind === 'datasets'
+            ? description(r.description)
+            : r.date.slice(0, 19).replace('T', ' ') + ' UTC'}
+          {' · '}
+          {r.id.slice(0, 10)}
           {kind !== 'datasets' && ' · ' + t('History') + ' ' + r.description}
         </small>
+        <span className="storage-status">{t(r.status)}</span>
       </>
     );
   }
   return (
     <>
-      <div className="storage-bar">
-        <input
-          ref={search}
-          type="search"
-          value={filter}
-          placeholder={t('Search by symbol, date or ID')}
-          aria-label={t('Search by symbol, date or ID')}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            if (rows) setNotice('');
-            setSelected([]);
-          }}
-        />
+      <div className="storage-tools">
+        <div className="storage-search">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6" />
+          </svg>
+          <input
+            ref={search}
+            type="search"
+            value={filter}
+            placeholder={t('Search by symbol, date or ID')}
+            aria-label={t('Search by symbol, date or ID')}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              if (rows) setNotice('');
+              setSelected([]);
+            }}
+          />
+        </div>
         <button
-          disabled={busy}
+          disabled={busy || (!rows && !notice)}
           onClick={() => {
             setNotice('');
             reload();
           }}
         >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5" />
+          </svg>
           {t('Refresh')}
         </button>
         <button
           className="erase"
+          aria-haspopup="dialog"
           disabled={busy || !chosen.length}
           onClick={() => dialog.current?.showModal()}
         >
-          {t('Delete selection')} · {chosen.length}
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7" />
+          </svg>
+          {t('Review deletion')}
+          {chosen.length > 0 && <span aria-live="polite">{chosen.length}</span>}
         </button>
       </div>
+      {chosen.length > 0 && (
+        <small className="reading-note">
+          {t('Changing the filter or refreshing clears the selection.')}
+        </small>
+      )}
       <p role="status">{notice ? t(notice) : !rows ? t('Loading…') : null}</p>
       {rows && (
-        <div className="storage-bar">
+        <div className="storage-bar inventory-summary">
+          <small role="status">
+            {!rows.length ? (
+              t('No records yet.')
+            ) : !visible.length ? (
+              t('No matching records.')
+            ) : (
+              <>
+                {visible.length} / {rows.length} ·{' '}
+                {visible.length - available.length} {t('protected')} ·{' '}
+                {available.length} {t('removable')}
+                {selected.length > 0 && available.length > batchLimit && (
+                  <>
+                    {' '}
+                    · {t('Selection limit')} {batchLimit}
+                  </>
+                )}
+              </>
+            )}
+          </small>
           {filter && (
             <button
               onClick={() => {
@@ -213,23 +253,9 @@ function Inventory({ kind }: { kind: Kind }) {
               {t('Clear filters')}
             </button>
           )}
-          <small role="status">
-            {!rows.length
-              ? t('No records yet.')
-              : !visible.length
-                ? t('No matching records.')
-                : visible.length + ' / ' + rows.length}
-          </small>
-        </div>
-      )}
-      {!!visible.length && (
-        <div className="storage-bar">
-          <small>
-            {visible.length - available.length} {t('protected')} ·{' '}
-            {available.length} {t('removable')}
-          </small>
           {available.length > 0 && (
             <button
+              className="batch-action"
               disabled={busy}
               onClick={() =>
                 setSelected(
@@ -240,16 +266,11 @@ function Inventory({ kind }: { kind: Kind }) {
               }
             >
               {selected.length
-                ? t('Clear selection')
+                ? t('Deselect all')
                 : available.length > batchLimit
                   ? t('Select first available') + ' · ' + batchLimit
                   : t('Select available') + ' · ' + available.length}
             </button>
-          )}
-          {available.length > batchLimit && (
-            <small>
-              {t('Selection limit')} · {batchLimit}
-            </small>
           )}
         </div>
       )}
@@ -271,7 +292,7 @@ function Inventory({ kind }: { kind: Kind }) {
               )
             }
           />
-          <span>{label(r)}</span>
+          <span className="storage-record">{label(r)}</span>
           {r.blocked && <small>{t(r.blocked)}</small>}
         </label>
       ))}
@@ -296,7 +317,7 @@ function Inventory({ kind }: { kind: Kind }) {
         <ul>
           {chosen.map((r) => (
             <li key={r.id}>
-              {label(r)}
+              <div className="storage-record">{label(r)}</div>
               {kind === 'runs' && r.status === 'completed' && (
                 <RunDetails id={r.id} />
               )}

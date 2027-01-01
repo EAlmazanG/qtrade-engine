@@ -1,6 +1,8 @@
-import { Fragment, useEffect, useState } from 'react';
+import { HistorySearch } from '../visual';
+import { useEffect, useState } from 'react';
 import { useLocale } from '../locale';
-import { marketLabel } from '../market-name';
+import { frame } from '../market-selector';
+import { marketLabel, matchesSearch } from '../market-name';
 import { request, type Dataset } from '../research-contract';
 import { verdict } from './decisions';
 import { readHistory, readReport, type Job } from './contract';
@@ -39,10 +41,14 @@ function Outcome({ id }: { id: string }) {
 export function ExperimentHistory({
   catalog,
   current,
+  query,
+  setQuery,
   open,
 }: {
   catalog: Dataset[];
   current?: Job;
+  query: string;
+  setQuery: (query: string) => void;
   open: (id: string) => void;
 }) {
   const { t } = useLocale();
@@ -75,22 +81,48 @@ export function ExperimentHistory({
       });
     return () => controller.abort();
   }, [page]);
-  const instruments = new Map(catalog.map((x) => [x.id, x.instrument]));
+
+  const series = new Map(catalog.map((x) => [x.id, x]));
+  function identity(item: Job) {
+    const dataset = item.dataset_id ? series.get(item.dataset_id) : undefined;
+    return dataset
+      ? marketLabel(dataset.instrument) + ' · ' + frame(dataset)
+      : t('Experiment');
+  }
+  const visible = rows.filter((item) =>
+    matchesSearch(
+      [identity(item), item.id, item.created_at, t(item.status)].join(' '),
+      query,
+    ),
+  );
   return (
     <div className="study-history">
-      {rows.map((item) => {
-        const instrument = item.dataset_id && instruments.get(item.dataset_id);
+      {rows.length > 0 && (
+        <div className="run-library-heading">
+          <h2>{t('Saved experiments')}</h2>
+          <HistorySearch
+            label="Filter loaded experiments"
+            hint="Symbol, date or ID"
+            value={query}
+            change={setQuery}
+            count={visible.length}
+            total={rows.length}
+          />
+        </div>
+      )}
+      {rows.length > 0 && !visible.length && (
+        <p className="empty">{t('No matches in loaded experiments.')}</p>
+      )}
+      {visible.map((item) => {
         return (
-          <Fragment key={item.id}>
+          <div className="study-record" key={item.id}>
             <button
               type="button"
               aria-pressed={current?.id === item.id}
               onClick={() => open(item.id)}
             >
               <span>
-                <strong>
-                  {instrument ? marketLabel(instrument) : t('Experiment')}
-                </strong>
+                <strong>{identity(item)}</strong>
                 <small>
                   {item.created_at &&
                     item.created_at.slice(0, 16).replace('T', ' ') + ' UTC · '}
@@ -98,7 +130,7 @@ export function ExperimentHistory({
                 </small>
               </span>
               <span>
-                {t(item.status)}
+                <span className="job-state">{t(item.status)}</span>
                 <small>
                   {item.completed_replays} / {item.planned_replays}{' '}
                   {t('planned replays')}
@@ -114,7 +146,7 @@ export function ExperimentHistory({
               </span>
             </button>
             {item.status === 'completed' && <Outcome id={item.id} />}
-          </Fragment>
+          </div>
         );
       })}
       {status === 'loading' && <p role="status">{t('Loading experiments…')}</p>}

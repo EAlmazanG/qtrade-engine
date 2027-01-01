@@ -138,6 +138,7 @@ export function estimate(text: string, bars: number) {
     count,
     requiredWarmup,
     requiredFolds,
+    candidates,
     replays,
     work,
     limits,

@@ -207,9 +207,7 @@ test('loads a moving average configuration and displays the proposed periods', a
   }));
   render(<ExperimentWorkbench initialId="" />);
   expect(await screen.findByLabelText('Stored symbol')).toHaveValue('BTC/EUR');
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Load moving average example' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moving average' }));
   await screen.findByText('Kraken Pro · Taker · $0+ · 0.8%');
   fireEvent.change(screen.getByLabelText('Fee profile'), {
     target: { value: 'public:Kraken Pro · Taker · $0+ · 0.8%' },
@@ -254,7 +252,12 @@ test('keeps the window preview and submission configuration in sync', async () =
   expect(
     screen.getByText('4 complete windows · 24 validation bars'),
   ).toBeVisible();
+  const draft = screen.getByRole('region', { name: 'Current experiment' });
+  expect(draft).toHaveTextContent('Draft');
+  expect(draft).toHaveTextContent('Planned simulations28');
+  expect(draft).toHaveTextContent('Order quantity 2 BTC');
   fireEvent.change(training, { target: { value: '18' } });
+  expect(draft).toHaveTextContent('Planned simulations21');
   expect(
     screen.getByText('3 complete windows · 18 validation bars'),
   ).toBeVisible();
@@ -275,9 +278,7 @@ test('edits sizing and candidate pairs without replacing the validation window',
   const slider = await screen.findByRole('slider', { name: 'Training slider' });
   fireEvent.change(slider, { target: { value: '16' } });
   fireEvent.click(screen.getByRole('button', { name: '5k' }));
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Load moving average example' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Moving average' }));
   fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
   fireEvent.change(screen.getByLabelText('slow period 3'), {
     target: { value: '5' },
@@ -359,11 +360,36 @@ test('previews work and adjusts the draft budget explicitly', async () => {
   fireEvent.change(screen.getByLabelText('Bar limit'), {
     target: { value: '100' },
   });
-  expect(screen.getByRole('alert')).toHaveTextContent('Budget exceeded');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    '240 bars · Current limit 100',
+  );
   expect(screen.getByText('Run experiment')).toBeDisabled();
-  fireEvent.click(screen.getByText('Raise limits to fit'));
+  expect(screen.getByText('Run experiment')).toHaveAccessibleDescription(
+    'Required for this experiment 240 bars · Current limit 100',
+  );
+  fireEvent.click(screen.getByText('Raise limit to 240 bars'));
   expect(screen.getByText('Run experiment')).toBeEnabled();
   expect(screen.getByLabelText('Bar limit')).toHaveValue(240);
+  expect(screen.getByLabelText('Replay limit')).toHaveValue(100);
+  fireEvent.change(screen.getByLabelText('Replay limit'), {
+    target: { value: '10' },
+  });
+  fireEvent.change(screen.getByLabelText('Bar limit'), {
+    target: { value: '50' },
+  });
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Raise limits to 28 simulations and 240 bars',
+    }),
+  );
+  expect(screen.getByLabelText('Replay limit')).toHaveValue(28);
+  expect(screen.getByLabelText('Bar limit')).toHaveValue(240);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(
+    mockFetch.mock.calls.some(
+      ([url, init]) => url.endsWith('/experiments') && init?.method === 'POST',
+    ),
+  ).toBe(false);
   fireEvent.click(screen.getByText('+ Scenario'));
   expect(screen.getByLabelText('Cost multiplier 2')).toHaveValue('3');
   fireEvent.change(screen.getByLabelText('Cost multiplier 2'), {
@@ -528,4 +554,17 @@ test('distinguishes replay counts from validation and checks a single report on 
   fireEvent.click(screen.getByRole('button', { name: /Check validation/ }));
   expect(await screen.findByText('No validation')).toBeVisible();
   expect(reads()).toHaveLength(1);
+});
+
+test('keeps unsent candidate edits when switching strategy on the same market', async () => {
+  mockFetch.mockResolvedValue({ ok: true, json: async () => catalog });
+  render(<ExperimentWorkbench initialId="" />);
+  await screen.findByLabelText('Base timeframe');
+  fireEvent.change(screen.getByLabelText('Threshold 1'), {
+    target: { value: '127' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Moving average' }));
+  expect(screen.queryByLabelText('Threshold 1')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Threshold' }));
+  expect(screen.getByLabelText('Threshold 1')).toHaveValue('127');
 });

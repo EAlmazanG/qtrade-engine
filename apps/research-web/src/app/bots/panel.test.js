@@ -20,6 +20,7 @@ const state = {
 let status;
 let journal;
 let commands;
+let pauseReceipt;
 
 beforeAll(async () => {
   global.Headers ??= Map;
@@ -43,6 +44,11 @@ beforeAll(async () => {
     if (path.endsWith('/commands')) {
       const command = JSON.parse(options.body);
       commands.push(command);
+      if (command.action === 'pause') {
+        await pauseReceipt;
+        state.state.mode = 'paused';
+        return reply({ ...command, status: 'applied' }, 202);
+      }
       return commands.length === 1
         ? reply({}, 503)
         : reply({ ...command, status: 'queued' }, 202);
@@ -107,4 +113,78 @@ test('retries an uncertain command with the original ID and traces a confirmed r
   expect(screen.getByLabelText('Order or command reference')).toHaveValue(
     commands[0].id,
   );
+});
+
+test('keeps the confirmed running mode visible while a pause awaits acknowledgement', async () => {
+  await screen.findByText('0.01 BTC');
+  let acknowledge;
+  pauseReceipt = new Promise((resolve) => {
+    acknowledge = resolve;
+  });
+  try {
+    state.state.mode = 'running';
+    fireEvent.click(screen.getByText('Refresh state'));
+    await screen.findByText('running');
+    fireEvent.click(screen.getByText('Pause'));
+    expect(screen.getByText('pause · Waiting for confirmation')).toBeVisible();
+    expect(screen.getByText('running')).toBeVisible();
+    expect(screen.queryByText('paused')).toBeNull();
+    expect(screen.getByText('Pause')).toBeDisabled();
+    acknowledge();
+    await screen.findByText('paused');
+    expect(screen.getByText('pause · applied')).toBeVisible();
+    expect(commands).toHaveLength(1);
+  } finally {
+    acknowledge();
+    state.state.mode = 'paused';
+  }
+});
+
+test('translates the pending and disconnected login action without reconnecting', async () => {
+  const language = document.documentElement.lang;
+  function switchTo(lang) {
+    document.documentElement.lang = lang;
+    window.dispatchEvent(new Event('qtrade-translated'));
+  }
+  try {
+    fireEvent.click(await screen.findByText('Disconnect'));
+    fireEvent.change(screen.getByLabelText('Operations access token'), {
+      target: { value: 'fixture' },
+    });
+    fireEvent.click(screen.getByText('Connect'));
+    switchTo('es');
+    expect(screen.getByText('Conectando…')).toBeDisabled();
+    fireEvent.click(await screen.findByText('Desconectar'));
+    expect(screen.getByText('Conectar')).toBeEnabled();
+    switchTo('en');
+    expect(screen.getByText('Connect')).toBeEnabled();
+  } finally {
+    switchTo(language);
+  }
+});
+
+test('keeps sign-in and disconnect in settings and shares only the active panel session', async () => {
+  await screen.findByText('0.01 BTC');
+  document.body.innerHTML =
+    '<qtrade-bot-panel data-token-required data-view="bots"></qtrade-bot-panel>';
+  const panel = document.querySelector('qtrade-bot-panel');
+  const input = screen.getByLabelText('Operations access token');
+  expect(input).not.toBeVisible();
+  panel.dataset.view = 'access';
+  expect(input).toBeVisible();
+  fireEvent.change(input, { target: { value: 'fixture' } });
+  fireEvent.click(screen.getByText('Connect'));
+  await waitFor(() => expect(screen.getByText('Disconnect')).toBeVisible());
+  expect(input).toHaveValue('');
+  expect(screen.getByText('0.01 BTC')).not.toBeVisible();
+  panel.dataset.view = 'bots';
+  expect(input).not.toBeVisible();
+  expect(screen.getByText('Disconnect')).not.toBeVisible();
+  expect(screen.getByText('0.01 BTC')).toBeVisible();
+  panel.dataset.view = 'access';
+  fireEvent.click(screen.getByText('Disconnect'));
+  expect(input).toHaveFocus();
+  panel.dataset.view = 'bots';
+  expect(screen.queryByText('0.01 BTC')).toBeNull();
+  expect(panel).not.toHaveAttribute('data-connected');
 });

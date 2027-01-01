@@ -1,5 +1,5 @@
 'use client';
-import { marketLabel } from '../market-name';
+import { barInterval, marketLabel } from '../market-name';
 import { useLocale } from '../locale';
 import { Metric } from '../metric';
 import { Bar, Guide } from '../visual';
@@ -239,7 +239,7 @@ export function RunComparison({
               );
             })}
             <button className="primary" type="submit">
-              {t('Compare runs')}
+              {t('Compare backtests')}
             </button>
           </form>
           {error && (
@@ -260,19 +260,32 @@ export function RunComparison({
               }
             }}
           />
-          {runId.test(identifier(left)) &&
-            runId.test(identifier(right)) &&
-            identifier(left) !== identifier(right) && (
-              <div className="pair-action">
-                <small role="status">
-                  A · {identifier(left).slice(0, 8)} / B ·{' '}
-                  {identifier(right).slice(0, 8)}
-                </small>
+          {(identifier(left) || identifier(right)) && (
+            <div className="pair-action">
+              <small role="status">
+                {[left, right].map((choice, i) => (
+                  <span key={i}>
+                    {i ? 'B' : 'A'} ·{' '}
+                    {typeof choice === 'string'
+                      ? ''
+                      : choice.instrument + ' · '}
+                    {runId.test(identifier(choice))
+                      ? identifier(choice).slice(0, 8)
+                      : t('Choose a backtest')}
+                  </span>
+                ))}
+              </small>
+              {runId.test(identifier(left)) &&
+              runId.test(identifier(right)) &&
+              identifier(left) !== identifier(right) ? (
                 <button type="submit" form="pair-form">
-                  {t('Compare A and B')} →
+                  {t('Compare backtests')} →
                 </button>
-              </div>
-            )}
+              ) : (
+                <a href="#pair-form">{t('Edit selection')} ↑</a>
+              )}
+            </div>
+          )}
         </>
       )}
       {loading && <p role="status">{t('Loading saved runs…')}</p>}
@@ -323,8 +336,8 @@ export function RunComparison({
                 </small>
                 {!paired && (
                   <small>
-                    {utc(item.from)} – {utc(item.until)} UTC · {item.interval}{' '}
-                    min · {item.dataset.slice(0, 8)}
+                    {utc(item.from)} – {utc(item.until)} UTC ·{' '}
+                    {barInterval(item.interval)} · {item.dataset.slice(0, 8)}
                   </small>
                 )}
               </div>

@@ -21,7 +21,7 @@ function assetType(item: Dataset) {
         : 'stock')
   );
 }
-function frame(item: Dataset) {
+export function frame(item: Dataset) {
   return item.timeframe ?? baseUnit(item.source_format);
 }
 export function byCoverage(a: Dataset, b: Dataset) {
@@ -108,7 +108,7 @@ export function MarketSelector({
         {versions.length > 1 ? (
           <label className="version-choice">
             <span>
-              {t('Version')} · {versions.length}
+              {versions.length} {t('versions available')}
             </span>
             <select
               aria-label={t('Version')}
@@ -124,7 +124,9 @@ export function MarketSelector({
             </select>
           </label>
         ) : (
-          <code>{selected.id.slice(0, 8)}</code>
+          <code>
+            {t('Version')} {selected.id.slice(0, 8)}
+          </code>
         )}
         <span aria-live="polite">
           {selected.first_opened_at.slice(0, 10)} –{' '}

@@ -80,11 +80,20 @@ test('opens a completed study, filters rows and inspects matched observations', 
   render(<Patterns />);
   const cost = await screen.findByLabelText('Total cost per trade (%)');
   expect(screen.getByText('Analyze patterns')).toBeDisabled();
+  const preview = screen.getByRole('complementary', {
+    name: 'What will be tested?',
+  });
+  expect(preview).toHaveTextContent('1, 5, 10, and 20 hourly bars');
+  expect(preview).toHaveTextContent('Enter total cost');
   fireEvent.click(screen.getByText('Enter total cost'));
   expect(cost).toHaveFocus();
+  expect(screen.getByLabelText('Research plan')).toHaveAccessibleDescription(
+    'Count previous tests yourself. This study adds one attempt.',
+  );
   fireEvent.change(cost, { target: { value: '0' } });
   expect(screen.getByText('Analyze patterns')).toBeEnabled();
   fireEvent.change(cost, { target: { value: '0,08' } });
+  expect(preview).toHaveTextContent('Total cost per trade · 0.08 %');
   fireEvent.click(screen.getByText(/Included patterns/));
   const search = screen.getByLabelText('Find in list');
   fireEvent.change(search, { target: { value: 'BÁR pin' } });
@@ -285,15 +294,14 @@ test('submits a bounded multi-asset study and blocks duplicate horizons', async 
     target: { value: 'TEST' },
   });
   fireEvent.keyDown(screen.getByLabelText('Stored symbol'), { key: 'Enter' });
-  expect(
-    Array.from(
-      document.querySelectorAll('.study-ruler span'),
-      (node) => node.textContent,
-    ),
-  ).toEqual(['3', '7']);
+  const preview = screen.getByRole('complementary', {
+    name: 'What will be tested?',
+  });
+  expect(preview).toHaveTextContent('3 and 7 hourly bars');
   fireEvent.click(await screen.findByLabelText('Run robustness checks'));
   const horizons = screen.getByLabelText(/Horizons in original/);
   expect(horizons).toHaveValue('2, 12');
+  expect(preview).toHaveTextContent('2 and 12 hourly bars');
   fireEvent.change(horizons, { target: { value: '5, 5' } });
   expect(screen.getByRole('alert').textContent).toMatch(/distinct horizons/);
   fireEvent.change(horizons, { target: { value: '50, 5' } });
@@ -388,7 +396,12 @@ test('resolves a symbol and timeframe to the longest version and respects an exp
   expect(version.value).toBe(daily.id);
   fireEvent.change(version, { target: { value: short.id } });
   expect(version.selectedOptions[0]).toHaveTextContent(/^dddddddd · 50 bars/);
-  expect(screen.getByText('2020-11-12 – 2021-01-01')).toBeVisible();
+  const ranges = screen.getAllByText('2020-11-12 – 2021-01-01');
+  expect(ranges).toHaveLength(2);
+  ranges.forEach((range) => expect(range).toBeVisible());
+  expect(
+    screen.getByRole('complementary', { name: 'What will be tested?' }),
+  ).toHaveTextContent('1, 5, 10, and 20 daily bars');
   fireEvent.change(screen.getByLabelText('Total cost per trade (%)'), {
     target: { value: '0.08' },
   });
@@ -564,6 +577,7 @@ test('freezes the full attempt limit at the first scan and reuses a saved plan',
   fireEvent.change(screen.getByLabelText('Attempts outside this plan'), {
     target: { value: '2' },
   });
+  expect(screen.getByText('Attempts available in this plan · 3')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Total cost per trade (%)'), {
     target: { value: '0.3' },
   });
@@ -816,9 +830,9 @@ test('appends older studies once and refreshes only new and unfinished jobs', as
   fireEvent.click(await screen.findByRole('button', { name: /Study history/ }));
   fireEvent.click(await screen.findByText('Load more'));
   await screen.findByText(/Study history could not be updated/);
-  expect(screen.getByText('Studies · 50')).toBeVisible();
+  expect(screen.getByText('50 / 50 loaded')).toBeVisible();
   fireEvent.click(screen.getByText('Retry'));
-  await screen.findByText('Studies · 52');
+  await screen.findByText('52 / 52 loaded');
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Study history' })).toBeVisible(),
   );
@@ -832,7 +846,11 @@ test('appends older studies once and refreshes only new and unfinished jobs', as
   fireEvent.change(screen.getByLabelText('Search studies'), {
     target: { value: make(51).id },
   });
-  expect(screen.getByText('Studies · 1 / 52')).toBeVisible();
+  expect(screen.getByText('1 / 52 loaded')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Search studies'), {
+    target: { value: 'no matching record' },
+  });
+  expect(screen.getByText('No matching studies.')).toBeVisible();
 });
 
 test('keeps positive equity screens exploratory without a calendar digest', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { exactDecimal, useLocale } from './locale';
 import type { Equity } from './research-contract';
 
@@ -41,6 +41,7 @@ export function EquityChart({
     if (next !== index) setCursor({ initial, index: next });
   }
   const point = points[index];
+  const left = (index / Math.max(1, points.length - 1)) * 100 + '%';
   const equity = point
     ? exactDecimal(point.net_equity, language) + ' ' + currency
     : '';
@@ -48,20 +49,34 @@ export function EquityChart({
     .replace('T', ' ')
     .replace(/(Z|\+00:00)$/, ' UTC');
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const area = canvas.current;
-    const context = area?.getContext('2d');
-    if (!area || !context || points.length === 0) return;
+  const { values, min, max } = useMemo(() => {
     const values = Float64Array.from(points, (point) =>
       Number(point.net_equity),
     );
-    if (values.some((value) => !Number.isFinite(value))) return;
+
     let min = values[0];
     let max = min;
     for (const value of values) {
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
+    return { values, min, max };
+  }, [points]);
+  const tick = new Intl.NumberFormat(language, {
+    maximumSignificantDigits: 10,
+  });
+  const levels = min === max ? [min] : [max, (min + max) / 2, min];
+  useEffect(() => {
+    const area = canvas.current;
+    const context = area?.getContext('2d');
+    if (
+      !area ||
+      !context ||
+      !values.length ||
+      !Number.isFinite(min) ||
+      !Number.isFinite(max)
+    )
+      return;
     let previousWidth = 0,
       previousHeight = 0;
     const draw = () => {
@@ -108,7 +123,7 @@ export function EquityChart({
     const observer = new ResizeObserver(draw);
     observer.observe(area);
     return () => observer.disconnect();
-  }, [points]);
+  }, [values, min, max]);
 
   return (
     point && (
@@ -116,42 +131,59 @@ export function EquityChart({
         <output className="readout">
           {time} · <strong>{equity}</strong> {t('· Bar')} {index + 1}
         </output>
-        <div className="curve">
-          <canvas
-            ref={canvas}
-            aria-label={t('Net equity at candle closes')}
-            role="img"
-          />
-          <div className="probe">
-            <i
-              style={{
-                left: (index / Math.max(1, points.length - 1)) * 100 + '%',
-              }}
+        <div className="equity-plot">
+          <div className="equity-scale" aria-hidden="true">
+            {levels.map((level, i) => (
+              <span key={i}>{tick.format(level)}</span>
+            ))}
+          </div>
+          <div className="curve">
+            <canvas
+              ref={canvas}
+              aria-label={t('Net equity at candle closes')}
+              role="img"
             />
-            <input
-              type="range"
-              min={0}
-              max={points.length - 1}
-              aria-label={t('Inspect equity by bar')}
-              aria-valuetext={time + ' · ' + equity}
-              value={index}
-              onChange={(event) => setIndex(Number(event.target.value))}
-              onPointerMove={(event) => {
-                if (event.pointerType !== 'mouse') return;
-                const rect = event.currentTarget.getBoundingClientRect();
-                setIndex(
-                  Math.round(
-                    Math.min(
-                      1,
-                      Math.max(0, (event.clientX - rect.left) / rect.width),
-                    ) *
-                      (points.length - 1),
-                  ),
-                );
-              }}
-            />
+            <div className="probe">
+              <span aria-hidden="true" style={{ left }} />
+              <i
+                style={{
+                  top:
+                    (min === max
+                      ? 50
+                      : (100 * (max - values[index])) / (max - min)) + '%',
+                  left,
+                }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={points.length - 1}
+                aria-label={t('Inspect equity by bar')}
+                aria-valuetext={time + ' · ' + equity}
+                value={index}
+                onChange={(event) => setIndex(Number(event.target.value))}
+                onPointerMove={(event) => {
+                  if (event.pointerType !== 'mouse') return;
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setIndex(
+                    Math.round(
+                      Math.min(
+                        1,
+                        Math.max(0, (event.clientX - rect.left) / rect.width),
+                      ) *
+                        (points.length - 1),
+                    ),
+                  );
+                }}
+              />
+            </div>
           </div>
         </div>
+        <p className="series-limits equity-times">
+          {[points[0], points.at(-1)].map((bar, i) => (
+            <span key={i}>{bar?.closed_at.slice(0, 16).replace('T', ' ')}</span>
+          ))}
+        </p>
       </>
     )
   );

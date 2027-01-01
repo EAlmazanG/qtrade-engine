@@ -40,3 +40,8 @@ export function matchesSearch(text: string, query: string) {
       );
     });
 }
+
+export function barInterval(minutes: number) {
+  if (minutes === 1440) return '1d';
+  return minutes % 60 === 0 ? minutes / 60 + 'h' : minutes + 'm';
+}

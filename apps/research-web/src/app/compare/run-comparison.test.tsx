@@ -63,7 +63,7 @@ test('compares saved runs with their own currency and historical context', async
     const alternative = screen.getByRole('textbox', {
       name: 'B · Alternative',
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare backtests' }));
     expect(alternative).toHaveFocus();
     expect(alternative).toHaveAccessibleDescription(
       'Choose a backtest for A and B.',
@@ -71,7 +71,7 @@ test('compares saved runs with their own currency and historical context', async
     fireEvent.change(alternative, {
       target: { value: right },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare runs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare backtests' }));
     expect(await screen.findByText(/historical samples differ/i)).toBeVisible();
     const help = screen.getByRole('button', { name: 'About Max drawdown' });
     fireEvent.focus(help);
@@ -123,8 +123,16 @@ test('assigns saved runs, swaps sides and clears the submitted URL when reselect
   try {
     render(<RunComparison initialLeft="" initialRight="" />);
     const a = await screen.findByRole('button', { name: /aaaaaaaa as A/ });
-    const b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
+    let b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
+    const filter = screen.getByRole('searchbox', {
+      name: 'Filter loaded backtests',
+    });
+    fireEvent.change(filter, { target: { value: 'aaaaaaaa' } });
+    expect(b).not.toBeInTheDocument();
     fireEvent.click(a);
+    fireEvent.change(filter, { target: { value: 'bitcoin' } });
+    expect(screen.getByText('2 / 2 loaded')).toBeVisible();
+    b = screen.getByRole('button', { name: /bbbbbbbb as B/ });
     fireEvent.click(b);
     expect(a).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: /aaaaaaaa as B/ }));
@@ -132,7 +140,9 @@ test('assigns saved runs, swaps sides and clears the submitted URL when reselect
     expect(
       screen.getByRole('button', { name: /bbbbbbbb as A/ }),
     ).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Compare A and B →' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Compare backtests →' }),
+    );
     fireEvent.click(
       await screen.findByRole('button', { name: 'Choose other runs' }),
     );

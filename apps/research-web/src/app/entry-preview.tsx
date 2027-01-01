@@ -90,16 +90,23 @@ export function EntryPreview({
           t('Purchase estimate unavailable. Check quantity and fees.')
         ) : (
           <>
-            {t('First close')} {amount(quote.reference_price)} ·{' '}
-            {t('Purchase including costs')}{' '}
-            <strong>{amount(quote.required_cash)}</strong>
+            <span>
+              {t('First close')} {amount(quote.reference_price)}
+            </span>{' '}
+            <span>
+              {t('Purchase including costs')}{' '}
+              <strong>{amount(quote.required_cash)}</strong>
+            </span>
             {Number(quote.shortfall) > 0 && (
               <>
-                {' '}
-                ·{' '}
                 <strong className="loss">
                   {t('Short by')} {amount(quote.shortfall)}
                 </strong>
+                <small>
+                  {t(
+                    'Orders may be rejected if cash is insufficient at execution.',
+                  )}
+                </small>
               </>
             )}
           </>

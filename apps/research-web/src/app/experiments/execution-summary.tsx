@@ -15,6 +15,15 @@ const metrics = [
   ['max_bar_work', 'work', 'Bars processed', 'Bar limit'],
 ] as const;
 
+export function validLimits(limits: typeof maximum) {
+  return metrics.every(
+    ([key]) =>
+      Number.isSafeInteger(limits[key]) &&
+      limits[key] >= 1 &&
+      limits[key] <= maximum[key],
+  );
+}
+
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -43,12 +52,7 @@ function checkDraft(text: string, bars: number) {
     !Array.isArray(stress) ||
     !stress.length ||
     !stress.every(scenario) ||
-    !metrics.every(
-      ([key]) =>
-        Number.isSafeInteger(limits[key]) &&
-        limits[key] >= 1 &&
-        limits[key] <= maximum[key],
-    )
+    !validLimits(limits)
   )
     return;
   const moving = Array.isArray(value.period_grid);
@@ -164,20 +168,14 @@ export function ExecutionSummary(props: Props) {
         ),
       );
   }
-  const invalid =
-    limits &&
-    metrics.some(
-      ([key]) =>
-        !Number.isSafeInteger(limits[key]) ||
-        limits[key] < 1 ||
-        limits[key] > maximum[key],
-    );
-  const canFit =
-    preview &&
-    preview.replays <= maximum.max_replays &&
-    preview.work <= maximum.max_bar_work;
+  const invalid = limits && !validLimits(limits);
   return (
-    <section className="execution-summary" aria-label={t('Estimated workload')}>
+    <section
+      tabIndex={-1}
+      id="workload"
+      className="execution-summary"
+      aria-label={t('Estimated workload')}
+    >
       <div className="compute-header">
         <h2>{t('Estimated workload')}</h2>
         {limits && (
@@ -234,7 +232,7 @@ export function ExecutionSummary(props: Props) {
               );
             })}
           </div>
-          {invalid ? (
+          {invalid && (
             <div className="budget-warning" role="alert">
               {metrics
                 .filter(
@@ -249,38 +247,57 @@ export function ExecutionSummary(props: Props) {
                   </span>
                 ))}
             </div>
-          ) : (
-            preview.exceeded && (
-              <div className="budget-warning" role="alert">
-                <span>
-                  {t(canFit ? 'Budget exceeded' : 'Reduce the workload')}
-                </span>
-                {canFit && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      adjust({
-                        max_replays: Math.max(
-                          preview.replays,
-                          limits.max_replays,
-                        ),
-                        max_bar_work: Math.max(
-                          preview.work,
-                          limits.max_bar_work,
-                        ),
-                      })
-                    }
-                  >
-                    {t('Raise limits to fit')}
-                  </button>
-                )}
-              </div>
-            )
           )}
         </>
       ) : (
         <span role="alert">{t('Invalid configuration')}</span>
       )}
     </section>
+  );
+}
+
+export function WorkloadBlocker({
+  preview,
+  update,
+}: {
+  preview: Estimate;
+  update: Props['update'];
+}) {
+  const { t, language } = useLocale();
+  const { limits } = preview;
+  if (!limits) return null;
+  const over = metrics.filter(([key, field]) => preview[field] > limits[key]);
+  const canFit = over.every(([key, field]) => preview[field] <= maximum[key]);
+  const format = new Intl.NumberFormat(language, { useGrouping: true });
+  function target([key, field]: (typeof metrics)[number]) {
+    return (
+      format.format(preview[field]) +
+      ' ' +
+      t(key === 'max_bar_work' ? 'bars' : 'simulations')
+    );
+  }
+  function raiseLimits() {
+    const budget = { ...limits };
+    for (const [key, field] of over) budget[key] = preview[field];
+    update(JSON.stringify({ ...preview.value, budget }, null, 2));
+  }
+  return (
+    <div className="workload-blocker">
+      <div id="draft-blocker" role="alert">
+        {over.map((metric) => (
+          <p key={metric[0]}>
+            {t('Required for this experiment')} {target(metric)} ·{' '}
+            {t('Current limit')} {format.format(limits[metric[0]])}
+          </p>
+        ))}
+        {!canFit && <p>{t('Reduce the workload')}</p>}
+      </div>
+      {canFit && (
+        <button type="button" onClick={raiseLimits}>
+          {t(over.length === 1 ? 'Raise limit to' : 'Raise limits to')}{' '}
+          {over.map(target).join(' ' + t('and') + ' ')}
+        </button>
+      )}
+    </div>
   );
 }

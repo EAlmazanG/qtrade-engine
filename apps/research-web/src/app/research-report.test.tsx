@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { visibleIndices } from './equity-chart';
+import { EquityChart, visibleIndices } from './equity-chart';
 import { report } from './research-contract';
 import { ResearchReport } from './research-report';
 
@@ -101,4 +101,40 @@ test('bounds dense curve drawing while retaining spikes, troughs and endpoints i
     expect.arrayContaining([0, 100, 101, 52000, 52001, 99999]),
   );
   expect([...visibleIndices(data.slice(0, 3), 320)]).toEqual([0, 1, 2]);
+});
+
+test('keeps equity values and the selected close aligned on a flat or moving curve', () => {
+  const context = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(null);
+  try {
+    const points = ['100', '95', '105'].map((net_equity, i) => ({
+      net_equity,
+      closed_at: '2026-01-0' + (i + 1) + 'T12:00:00Z',
+    }));
+    const { rerender } = render(
+      <EquityChart points={points} currency="USD" initial={0} />,
+    );
+    const probe = screen.getByRole('slider');
+    fireEvent.change(probe, { target: { value: '1' } });
+    expect(probe).toHaveAttribute(
+      'aria-valuetext',
+      '2026-01-02 12:00:00 UTC · 95 USD',
+    );
+    expect(screen.getByText('105')).toBeVisible();
+    rerender(
+      <EquityChart
+        points={[points[0], points[0]]}
+        currency="USD"
+        initial={1}
+      />,
+    );
+    expect(screen.getAllByText('100')).toHaveLength(1);
+    expect(probe).toHaveAttribute(
+      'aria-valuetext',
+      '2026-01-01 12:00:00 UTC · 100 USD',
+    );
+  } finally {
+    context.mockRestore();
+  }
 });

@@ -156,6 +156,7 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
         ? t('Base costs')
         : t(name);
   };
+  const outcome = verdict(report);
   const summary = conclusion(report, t, scenarioLabel);
   const review = (issues: Parameters<typeof validationReason>[0]) =>
     formatDecision(
@@ -199,30 +200,22 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
         <strong>{marketLabel(report.instrument)}</strong>
         <code title={id}>{id.slice(0, 10)}</code>
       </p>
-      <strong className="outcome">{t(verdict(report))}</strong>
-      {summary && (
-        <div className="report-verdict">
-          {summary.split('\n').map((line, i) => (
-            <div key={i} title={line}>
-              {formatDecision(line, language)}
-            </div>
-          ))}
-        </div>
-      )}
-      <FeeOrigins key={'fees-' + id} kind="experiments" id={id} />
-      <p className="reading-note">
-        {t(
-          'Each validation window starts flat with fresh capital. Totals compound window returns at base costs.',
+      <section
+        aria-label={t('Validation outcome')}
+        className="decision-panel"
+        data-qualified={outcome === 'Candidate for independent validation'}
+      >
+        <strong className="outcome">{t(outcome)}</strong>
+        {summary && (
+          <div className="report-verdict">
+            {summary.split('\n').map((line, i) => (
+              <div key={i} title={line}>
+                {formatDecision(line, language)}
+              </div>
+            ))}
+          </div>
         )}
-      </p>
-      {Object.entries(report.decision?.duplicate_scenarios ?? {}).map(
-        ([name, same]) => (
-          <p key={name} className="reading-note">
-            {t('Equivalent costs')} · {scenarioLabel(name)} ={' '}
-            {scenarioLabel(same)}
-          </p>
-        ),
-      )}
+      </section>
       <dl className="metrics">
         <div>
           <dt>
@@ -253,6 +246,21 @@ export function ExperimentResults({ report }: { report: ExperimentReport }) {
           </dd>
         </div>
       </dl>
+      <FeeOrigins key={'fees-' + id} kind="experiments" id={id} />
+      <p className="reading-note">
+        {t(
+          'Each validation window starts flat with fresh capital. Totals compound window returns at base costs.',
+        )}
+      </p>
+      {Object.entries(report.decision?.duplicate_scenarios ?? {}).map(
+        ([name, same]) => (
+          <p key={name} className="reading-note">
+            {t('Equivalent costs')} · {scenarioLabel(name)} ={' '}
+            {scenarioLabel(same)}
+          </p>
+        ),
+      )}
+
       <p className="reading-note">
         {t('Distinct training winners')} ·{' '}
         {new Set(winners.filter(Boolean)).size}

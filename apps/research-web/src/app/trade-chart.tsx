@@ -477,7 +477,16 @@ function Plot({
           <span key={i}>{value}</span>
         ))}
       </div>
-      <div className="ohlc" aria-busy={!ready}>
+      <div
+        className="ohlc"
+        aria-busy={!ready}
+        style={{
+          marginInlineEnd:
+            'calc(' +
+            (1 + Math.max(...ticks.map((price) => axis.format(price).length))) +
+            'ch + 8px)',
+        }}
+      >
         <svg
           viewBox="0 0 900 220"
           preserveAspectRatio="none"

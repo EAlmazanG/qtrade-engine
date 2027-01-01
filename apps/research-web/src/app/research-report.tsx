@@ -117,20 +117,8 @@ export function ResearchReport({ report }: { report: Report }) {
             {t(report.manifest.strategy)} {report.manifest.settings}
           </span>
         )}
-        <details className="run-reference">
-          <summary>
-            {t('Run ID')} · {report.run_id.slice(0, 8)}
-          </summary>
-          <code>{report.run_id}</code>
-        </details>
       </div>
-      <FeeOrigins
-        key={'fees-' + report.run_id}
-        kind="runs"
-        id={report.run_id}
-      />
-
-      <dl className="metrics">
+      <dl className="metrics run-metrics">
         <div>
           <dt>
             <Metric name="Net return" />
@@ -190,10 +178,19 @@ export function ResearchReport({ report }: { report: Report }) {
         text="Select a fill to see the next closing balance."
       />
       <EquityChart points={points} currency={currency} initial={close} />
-      <p className="series-limits">
-        <span>{result.equity_curve[0]?.closed_at}</span>
-        <span>{result.equity_curve.at(-1)?.closed_at}</span>
-      </p>
+      <div className="report-sources">
+        <details className="run-reference">
+          <summary>
+            {t('Run ID')} · {report.run_id.slice(0, 8)}
+          </summary>
+          <code>{report.run_id}</code>
+        </details>
+        <FeeOrigins
+          key={'fees-' + report.run_id}
+          kind="runs"
+          id={report.run_id}
+        />
+      </div>
       <h3>{t('Executions')}</h3>
       {outcomes > 0 && (
         <div className="outcomes">

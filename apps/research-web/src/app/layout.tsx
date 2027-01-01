@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { WorkspaceNav } from './workspace-nav';
 
 import './globals.css';
+import './theme.css';
 
 export const metadata: Metadata = {
   title: { default: 'qtrade-engine', template: '%s | qtrade-engine' },

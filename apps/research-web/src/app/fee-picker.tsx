@@ -147,7 +147,7 @@ export function FeePicker({
             value={value}
           />
         ))}
-      <div className="fee-choices">
+      <div className="fee-filters">
         {roles.length > 1 && (
           <label>
             {t('Filter by liquidity role')}
@@ -162,58 +162,54 @@ export function FeePicker({
             </select>
           </label>
         )}
-        <label>
-          {t('Fee profile')}
-          <select
-            disabled={busy}
-            aria-label={t('Fee profile')}
-            value={active ? chosen : estimating ? 'adjusted' : ''}
-            onChange={(e) => choose(e.target.value)}
-          >
-            <option value="">{t('Manual')}</option>
-            {estimating && !active && (
-              <option disabled value="adjusted">
-                {t('Modified profile')}
-              </option>
-            )}
-            {rows.length > 0 && (
-              <optgroup label={t('My profiles')}>{options(rows)}</optgroup>
-            )}
-            <optgroup
-              label={t(
-                market === 'us'
-                  ? 'US shares · monthly volume'
-                  : 'Spot · 30-day USD volume',
-              )}
+        <div className="fee-choices">
+          <label>
+            {t('Fee profile')}
+            <select
+              disabled={busy}
+              aria-label={t('Fee profile')}
+              value={active ? chosen : estimating ? 'adjusted' : ''}
+              onChange={(e) => choose(e.target.value)}
             >
-              {options(
-                published.filter(
-                  (p) => !role || liquidity(p) === role || p === active,
-                ),
+              <option value="">{t('Manual')}</option>
+              {estimating && !active && (
+                <option disabled value="adjusted">
+                  {t('Modified profile')}
+                </option>
               )}
-            </optgroup>
-          </select>
-        </label>
-        {(!estimate || estimating) && (
-          <button
-            type="button"
-            disabled={busy}
-            aria-expanded={editing}
-            onClick={() => {
-              setName(active && !active.source ? active.name : '');
-              setEditing(!editing);
-            }}
-          >
-            {t(editing ? 'Cancel' : 'Save profile')}
-          </button>
-        )}
+              {rows.length > 0 && (
+                <optgroup label={t('My profiles')}>{options(rows)}</optgroup>
+              )}
+              <optgroup
+                label={t(
+                  market === 'us'
+                    ? 'US shares · monthly volume'
+                    : 'Spot · 30-day USD volume',
+                )}
+              >
+                {options(
+                  published.filter(
+                    (p) => !role || liquidity(p) === role || p === active,
+                  ),
+                )}
+              </optgroup>
+            </select>
+          </label>
+          {(!estimate || estimating) && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-expanded={editing}
+              onClick={() => {
+                setName(active && !active.source ? active.name : '');
+                setEditing(!editing);
+              }}
+            >
+              {t(editing ? 'Cancel' : 'Save profile')}
+            </button>
+          )}
+        </div>
       </div>
-      {!estimate && 'spread_bps' in costs && 'slippage_bps' in costs && (
-        <small className="fee-basis">
-          {t('Spread')} {String(costs.spread_bps)} {t('bps')} ·{' '}
-          {t('Slippage per side')} {String(costs.slippage_bps)} {t('bps')}
-        </small>
-      )}
       {active?.source && (
         <small>
           {t(

@@ -10,6 +10,19 @@ Describe who needs to do what, what they must understand and what would count as
 
 For example, someone comparing two backtests must be able to tell whether both used the same history and fees. A correct answer may be that the numbers cannot support a ranking. A successful visit to the comparison page alone proves little.
 
+For a redesign, use the [decision guide](../../skills/ux-workflow-review/references/design-decisions.md) to compare alternatives against the same failure case. Use the [visual composition guide](../../skills/ux-workflow-review/references/visual-composition.md) to inspect the rendered hierarchy and layout. The [skill pilot](../product/ux-research.md#skill-pilot) describes how to evaluate the workflow.
+
+## Applying the rules across screens
+
+The [rendered audit](../product/ux-rendered-audit.md) supplies concrete failure cases. Use these checks when changing shared controls.
+
+1. Give each decision a visible owner. Pair fields only when people use them together. Put units and corrections with their input. A section boundary belongs below its tallest child.
+2. Keep the current object, user input, estimate, confirmed outcome and validation verdict visually distinguishable. Use the same editing cue for the same quantity across tools.
+3. State what is missing once and provide a direct correction. Preserve invalid drafts long enough to fix them. Explain whether a warning blocks execution.
+4. Give each collection an identifiable search, a filtered count, bounded navigation and a recoverable empty state. Distinguish the visible page, all matches and a destructive selection.
+5. Check diagrams with real extremes. Keep quantities and their signs intact. Test the narrowest chart with the longest localized tick and inspect the rendered labels, including at the edges.
+6. Rehearse entry, change, error and return. Verify the affected object and focus after cancellation. Report synthetic sessions and viewport simulation separately from device and human tests.
+
 ## Structure and visual hierarchy
 
 | Decision | Product default | Verify |

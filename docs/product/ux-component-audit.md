@@ -72,3 +72,17 @@ Keep the separate saved and new views, short version selector with persistent da
 | M8 | Added localized historical coverage, protected and removable counts, record type in confirmation and on-demand strategy details for completed backtests. |
 
 The initial synthetic BTC/EUR case now produces the same purchase estimate in both editors. At 320 CSS pixels the top-to-top distances from estimate to launch were 123 pixels in both, down from 880 and 1,532. Raising initial cash to EUR 25,000 cleared both warnings. This checks presentation and configuration consistency only. The estimates are specific to the fixture.
+
+## Workflow verification after the visual review
+
+The follow-up used Chrome, synthetic histories and keyboard and pointer input. The goal was to identify the selected data, distinguish an outcome from job progress and recover without submitting another job.
+
+| Task and observed risk | Correction and regression evidence |
+| --- | --- |
+| Identify a short series before analysis. A symbol search could leave an unrelated action available. | Filtering by name now resolves the selected version. The QQQ fixture checks the full ID, format and UTC bounds. An incompatible interval hides actions. Coverage describes endpoints and does not certify continuity. |
+| Check a pattern across horizons. Equally spaced marks implied a continuous scale and invalid trial counts could silently block submission. | Each horizon has a separate label. Invalid input is identified before submission. Opening an inconclusive signal and returning with the keyboard restored focus to the same matrix cell. |
+| Explain a completed experiment. A finished job could have skipped validation. | The decision and reason precede the metrics. The browser distinguished a failed window and cost scenario from a run with no validation. Changing strategies preserved candidate edits for the same dataset. |
+| Reopen and compare simulations. A mismatched response could attach results to the wrong selection. | Backtest and experiment tests reject mismatched report IDs and retry the read. The comparison showed quantities of two and one for the same market. The fill dialog restored the chart range and closed from the keyboard. |
+| Check what is safe to remove or pause. An outstanding request is insufficient evidence of a change. | Storage checks exercised cancellation, removal and refresh on synthetic records. A delayed paper pause test retained the running state until acknowledgement and prevented a second request. |
+
+Browser checks included English and Spanish, narrow and wide layouts, breakpoint transitions and simulated text enlargement. Physical devices, screen readers, live provider access and participant comprehension remain unverified. Automated checks alone cannot establish accessibility conformance.

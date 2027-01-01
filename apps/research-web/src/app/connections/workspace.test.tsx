@@ -72,15 +72,24 @@ test('only enables credential entry after the local service recovers', async () 
     render(<Connections />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach');
     expect(
-      screen.getAllByRole('button', { name: 'Connect →' })[0],
+      screen.getByRole('button', { name: 'Connect Alpaca Paper' }),
     ).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() =>
       expect(
-        screen.getAllByRole('button', { name: 'Connect →' })[0],
+        screen.getByRole('button', { name: 'Connect Alpaca Paper' }),
       ).toBeEnabled(),
     );
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Requires Alpaca Paper')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Connect Massive Basic' }),
+    );
+    expect(screen.getByLabelText('Massive API key')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Cancel Massive Basic' }),
+    );
+    expect(screen.queryByLabelText('Massive API key')).toBeNull();
   } finally {
     global.fetch = originalFetch;
     AbortSignal.timeout = originalTimeout;
@@ -112,7 +121,7 @@ test('a lost status read after clearing credentials never replays the change', a
     expect(screen.getAllByText('Status unavailable')).toHaveLength(2);
     expect(screen.queryByText('Saved for this session')).toBeNull();
     fireEvent.click(screen.getByText('Retry'));
-    expect(await screen.findAllByText('Not connected')).toHaveLength(2);
+    expect(await screen.findAllByText('No credentials')).toHaveLength(2);
     expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual([
       'GET',
       'DELETE',

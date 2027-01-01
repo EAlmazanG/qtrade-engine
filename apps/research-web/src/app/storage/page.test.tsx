@@ -36,12 +36,13 @@ test('preview filters protected jobs and confirms only the selected revision', a
   expect(await screen.findByRole('checkbox', { name: /ETH/ })).toBeDisabled();
   fireEvent.click(screen.getByText(/Select available/));
   expect(screen.getByRole('checkbox', { name: /BTC/ })).toBeChecked();
+  expect(screen.getByText(/refreshing clears the selection/)).toBeVisible();
   fireEvent.change(screen.getByRole('searchbox'), {
     target: { value: 'Bitcoin' },
   });
-  expect(screen.getByText(/Delete selection/)).toBeDisabled();
+  expect(screen.getByText(/Review deletion/)).toBeDisabled();
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByText(/Delete selection/));
+  fireEvent.click(screen.getByText(/Review deletion/));
   expect(screen.getByRole('dialog')).toBeVisible();
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('Delete permanently'));
@@ -77,9 +78,13 @@ test('shows the batch boundary and distinguishes an empty inventory', async () =
   jest.mocked(request).mockResolvedValueOnce(rows).mockResolvedValueOnce([]);
   render(<Storage />);
   fireEvent.click(await screen.findByText('Select first available · 200'));
-  expect(screen.getByText('Delete selection · 200')).toBeEnabled();
+  expect(
+    screen.getByRole('button', { name: 'Review deletion 200' }),
+  ).toBeEnabled();
   expect(screen.getAllByRole('checkbox')[200]).toBeDisabled();
   fireEvent.click(screen.getByText('Refresh'));
   expect(await screen.findByText('No records yet.')).toBeVisible();
-  expect(screen.getByText('Delete selection · 0')).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Review deletion' }),
+  ).toBeDisabled();
 });
