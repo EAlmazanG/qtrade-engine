@@ -764,10 +764,22 @@ textarea::placeholder {
 .candidate input + input {
   border-left: var(--section-border);
 }
+.plan .fee-filters,
 .plan-fields {
-  grid-template-columns: 1fr 1fr;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
   gap: 12px 44px;
+}
+.plan .fee-filters {
+  display: grid;
+  align-items: end;
+}
+.fee-filters > :only-child {
+  grid-column: 1 / -1;
+}
+.fee-filters > .fee-choices {
+  min-width: 0;
+  flex: 1 1 280px;
 }
 .window-slider,
 progress {
@@ -1179,6 +1191,7 @@ canvas {
     padding-inline: 28px;
   }
   .tuning,
+  .plan .fee-filters,
   .plan-fields {
     column-gap: 24px;
   }
@@ -1223,6 +1236,7 @@ canvas {
   .comparison-form,
   .study-form,
   .tuning,
+  .plan .fee-filters,
   .plan-fields,
   .history-file-form,
   .connection-card form,
@@ -1699,6 +1713,9 @@ th:has(.hint button[aria-expanded='true']) {
   padding-top: var(--section-gap);
   margin: var(--section-gap) 0 var(--item-gap);
 }
+#position-size + .plan-fields > .parameter {
+  border-bottom: 0;
+}
 .study-form .plan > .section-heading {
   margin-top: 0;
 }
@@ -1993,7 +2010,9 @@ th:has(.hint button[aria-expanded='true']) {
 }
 .scenario {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 32px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-auto-flow: column;
+  grid-auto-columns: 32px;
   align-items: center;
   gap: 12px;
 }
@@ -2007,12 +2026,13 @@ th:has(.hint button[aria-expanded='true']) {
   text-align: right;
 }
 @media (max-width: 480px) {
-  .scenario {
+  .scenario:has(button) {
     grid-template-columns: minmax(0, 1fr) 32px;
     row-gap: 0;
   }
-  .scenario-rate {
+  .scenario:has(button) .scenario-rate {
     grid-row: 2;
+    justify-self: end;
   }
   .scenario button {
     grid-column: 2;
@@ -3824,12 +3844,14 @@ body:has(.fill-dialog[open]) {
   margin: 0 0 16px;
   min-width: 0;
 }
+.fee-filters,
 .fee-choices {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: 6px 12px;
 }
+.fee-filters > label,
 .fee-choices label {
   flex: 1 1 200px;
   min-width: 0;
@@ -3839,7 +3861,7 @@ body:has(.fill-dialog[open]) {
   padding: 4px 0;
   min-height: 39px;
 }
-.fee-choices + .fee-choices,
+.fee-filters + .fee-choices,
 .fee-picker small {
   margin-top: 8px;
 }

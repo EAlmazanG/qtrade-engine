@@ -239,7 +239,7 @@ export function WindowPlan({
           </div>
         </>
       )}
-      <div>
+      <section>
         <h2>{t('5 · Execution costs')}</h2>
         {market && (
           <FeePicker
@@ -287,7 +287,7 @@ export function WindowPlan({
           items={stress}
           change={(stress) => edit({ stress })}
         />
-      </div>
+      </section>
       <SelectionRules
         rules={{ ...rules }}
         test={test}
