@@ -3178,7 +3178,8 @@ body:has(.fill-dialog[open]) {
   overflow-wrap: anywhere;
 }
 .study-preview h2 {
-  margin-top: 8px;
+  margin-bottom: var(--group-gap);
+  font-size: var(--text-step);
 }
 .study-preview strong {
   color: var(--accent);
@@ -3198,20 +3199,13 @@ body:has(.fill-dialog[open]) {
   width: 100%;
   margin-top: 8px;
 }
-.study-ruler {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--item-gap);
-  margin: 10px 0;
-}
-.study-ruler span {
-  background: var(--paper);
+.study-preview p {
+  margin: 4px 0 var(--group-gap);
+  font-size: var(--text-control);
   color: var(--ink);
-  font-weight: var(--weight-heading);
-  min-width: 36px;
-  text-align: center;
-  padding: 4px 10px;
-  border-radius: 6px;
+}
+.study-preview p:has(+ .cost-required) {
+  margin-bottom: 0;
 }
 .study-progress {
   padding: 18px 20px;
@@ -3361,9 +3355,6 @@ body:has(.fill-dialog[open]) {
   }
   .lab .study-preview {
     position: static;
-  }
-  .study-ruler {
-    max-width: 300px;
   }
 }
 @media (max-width: 640px) {

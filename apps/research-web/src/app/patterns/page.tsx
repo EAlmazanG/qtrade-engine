@@ -342,6 +342,16 @@ export default function Patterns() {
   const invalidRates = separate && Object.values(rates).includes(null);
   const [query, setQuery] = useState('');
   const unit = baseUnit(source);
+  const horizons = !advanced.enabled
+    ? events.horizons
+    : validation.issue
+      ? []
+      : validation.options.horizons;
+  const barUnit = {
+    daily: ['daily bar', 'daily bars'],
+    hourly: ['hourly bar', 'hourly bars'],
+    minute: ['one-minute bar', 'one-minute bars'],
+  }[resolution(source)][horizons.length === 1 && horizons[0] === 1 ? 0 : 1];
   const previous = active ? settings(active) : undefined;
   const pending = history.filter((s) =>
     ['queued', 'running'].includes(s.status),
@@ -656,25 +666,23 @@ export default function Patterns() {
                   <Capacity key={preview} body={preview} unit={unit} />
                 )}
             </div>
-            <aside className="study-preview">
-              <strong>{t('Study preview')}</strong>
-              <h2>
+            <aside className="study-preview" aria-labelledby="preview-title">
+              <h2 id="preview-title">{t('What will be tested?')}</h2>
+              <strong>
                 {marketLabel(current.instrument)} · {unit}
-              </h2>
+              </strong>
               <small>
-                {current.first_opened_at.slice(0, 10)} →{' '}
+                {current.first_opened_at.slice(0, 10)} –{' '}
                 {current.last_closed_at.slice(0, 10)}
               </small>
               <small>
-                {current.candle_count.toLocaleString(language)} {t('bars')} ·{' '}
-                {t('Cost')}{' '}
-                {bps === null ? '—' : costPercent(bps, language) + ' %'}
+                {current.candle_count.toLocaleString(language)} {t('bars')}
               </small>
               <hr />
               {!combining ? (
-                <p>
+                <strong>
                   {events.events.length} {t('patterns tested separately')}
-                </p>
+                </strong>
               ) : (
                 <>
                   <strong>{t('All conditions must hold')}</strong>
@@ -698,35 +706,50 @@ export default function Patterns() {
                   )}
                 </>
               )}
-              <hr />
-              <strong>
-                {t('After entry')} · {t('Bars of')} {unit}
-              </strong>
-              <div className="study-ruler">
-                {(advanced.enabled
-                  ? validation.issue
-                    ? []
-                    : validation.options.horizons
-                  : events.horizons
-                ).map((n) => (
-                  <span key={n}>{n}</span>
-                ))}
-              </div>
-              <small>
-                {linked
-                  ? t('Context') + ' × ' + links.length
-                  : advanced.enabled &&
-                    t('Robustness') +
-                      ' · ' +
-                      (advanced.additional.length + 1) +
-                      ' × ' +
-                      t('Asset')}
-              </small>
               <p>
                 {t(
-                  'Compare net returns with similar periods without the signal.',
+                  combining
+                    ? 'Compare the combined signal with its individual conditions and similar periods without signals.'
+                    : 'Compare net returns after each signal with similar periods without it.',
                 )}
               </p>
+              {linked && (
+                <small>
+                  {t('Context')} × {links.length}
+                </small>
+              )}
+              {advanced.enabled && (
+                <small>
+                  {t('Robustness')} · {advanced.additional.length + 1} ×{' '}
+                  {t('Asset')}
+                  {validation.options.auto_pairs &&
+                    !combining &&
+                    ' · ' + t('Automatic pairs')}
+                </small>
+              )}
+              <hr />
+              <strong>{t('Simulated entry')}</strong>
+              <p>{t('At the next open after the signal.')}</p>
+              <strong>{t('Return measured after entry')}</strong>
+              <p>
+                {horizons.length ? (
+                  <>
+                    {new Intl.ListFormat(language).format(horizons.map(String))}{' '}
+                    {t(barUnit)}
+                  </>
+                ) : (
+                  t('Check validation settings.')
+                )}
+              </p>
+              <hr />
+              {bps === null ? (
+                <p>{t('Missing cost per trade.')}</p>
+              ) : (
+                <p>
+                  {t(separate ? 'Base asset cost' : 'Total cost per trade')} ·{' '}
+                  <strong>{costPercent(bps, language)} %</strong>
+                </p>
+              )}
               {(!validCount || invalidRates) && (
                 <p className="field-error">
                   {t(
