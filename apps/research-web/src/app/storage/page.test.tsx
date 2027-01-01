@@ -77,9 +77,13 @@ test('shows the batch boundary and distinguishes an empty inventory', async () =
   jest.mocked(request).mockResolvedValueOnce(rows).mockResolvedValueOnce([]);
   render(<Storage />);
   fireEvent.click(await screen.findByText('Select first available · 200'));
-  expect(screen.getByText('Review deletion · 200')).toBeEnabled();
+  expect(
+    screen.getByRole('button', { name: 'Review deletion 200' }),
+  ).toBeEnabled();
   expect(screen.getAllByRole('checkbox')[200]).toBeDisabled();
   fireEvent.click(screen.getByText('Refresh'));
   expect(await screen.findByText('No records yet.')).toBeVisible();
-  expect(screen.getByText('Review deletion · 0')).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Review deletion' }),
+  ).toBeDisabled();
 });

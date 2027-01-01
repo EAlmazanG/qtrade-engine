@@ -170,39 +170,72 @@ function Inventory({ kind }: { kind: Kind }) {
   }
   return (
     <>
-      <div className="storage-bar">
-        <input
-          ref={search}
-          type="search"
-          value={filter}
-          placeholder={t('Search by symbol, date or ID')}
-          aria-label={t('Search by symbol, date or ID')}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            if (rows) setNotice('');
-            setSelected([]);
-          }}
-        />
+      <div className="storage-tools">
+        <div className="storage-search">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6" />
+          </svg>
+          <input
+            ref={search}
+            type="search"
+            value={filter}
+            placeholder={t('Search by symbol, date or ID')}
+            aria-label={t('Search by symbol, date or ID')}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              if (rows) setNotice('');
+              setSelected([]);
+            }}
+          />
+        </div>
         <button
-          disabled={busy}
+          disabled={busy || (!rows && !notice)}
           onClick={() => {
             setNotice('');
             reload();
           }}
         >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M21 10a9 9 0 0 0-15-5L3 8m0-5v5h5m-5 6a9 9 0 0 0 15 5l3-3m0 5v-5h-5" />
+          </svg>
           {t('Refresh')}
         </button>
         <button
           className="erase"
+          aria-haspopup="dialog"
           disabled={busy || !chosen.length}
           onClick={() => dialog.current?.showModal()}
         >
-          {t('Review deletion')} · {chosen.length}
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7" />
+          </svg>
+          {t('Review deletion')}
+          {chosen.length > 0 && <span aria-live="polite">{chosen.length}</span>}
         </button>
       </div>
       <p role="status">{notice ? t(notice) : !rows ? t('Loading…') : null}</p>
       {rows && (
-        <div className="storage-bar">
+        <div className="storage-bar inventory-summary">
+          <small role="status">
+            {!rows.length ? (
+              t('No records yet.')
+            ) : !visible.length ? (
+              t('No matching records.')
+            ) : (
+              <>
+                {visible.length} / {rows.length} ·{' '}
+                {visible.length - available.length} {t('protected')} ·{' '}
+                {available.length} {t('removable')}
+                {selected.length > 0 && available.length > batchLimit && (
+                  <>
+                    {' '}
+                    · {t('Selection limit')} {batchLimit}
+                  </>
+                )}
+              </>
+            )}
+          </small>
           {filter && (
             <button
               onClick={() => {
@@ -215,23 +248,9 @@ function Inventory({ kind }: { kind: Kind }) {
               {t('Clear filters')}
             </button>
           )}
-          <small role="status">
-            {!rows.length
-              ? t('No records yet.')
-              : !visible.length
-                ? t('No matching records.')
-                : visible.length + ' / ' + rows.length}
-          </small>
-        </div>
-      )}
-      {!!visible.length && (
-        <div className="storage-bar">
-          <small>
-            {visible.length - available.length} {t('protected')} ·{' '}
-            {available.length} {t('removable')}
-          </small>
           {available.length > 0 && (
             <button
+              className="batch-action"
               disabled={busy}
               onClick={() =>
                 setSelected(
@@ -247,11 +266,6 @@ function Inventory({ kind }: { kind: Kind }) {
                   ? t('Select first available') + ' · ' + batchLimit
                   : t('Select available') + ' · ' + available.length}
             </button>
-          )}
-          {available.length > batchLimit && (
-            <small>
-              {t('Selection limit')} · {batchLimit}
-            </small>
           )}
         </div>
       )}
