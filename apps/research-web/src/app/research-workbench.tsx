@@ -832,67 +832,76 @@ export function ResearchWorkbench({
               </div>
               {strategy && (
                 <>
-                  <section>
-                    <h3>{t('1 · Strategy')}</h3>
-                    {availableStrategies.length > 1 ? (
-                      <label>
-                        {t('Strategy')}{' '}
-                        <select
-                          aria-label={t('Strategy')}
-                          value={strategy.id}
-                          onChange={(event) => {
-                            const next = availableStrategies.find(
-                              (item) => item.id === event.target.value,
-                            );
-                            if (!next) return;
-                            setStrategy(next);
-                            setInputs((previous) =>
-                              Object.fromEntries(
-                                [
-                                  ...next.fields,
-                                  ...(next.share_cost_fields ?? []),
-                                  ...(next.assessment_cost_fields ?? []),
-                                ].map((field) => [
-                                  field.path,
-                                  previous[field.path] ?? field.default,
-                                ]),
-                              ),
-                            );
-                            setFieldError(undefined);
-                          }}
-                        >
-                          {availableStrategies.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {t(item.name)} · v{item.version}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : (
-                      <p className="strategy-name">
-                        {t(strategy.name)} <span>v{strategy.version}</span>
-                      </p>
-                    )}
-                    <div className="parameters">
-                      {fields
-                        .filter(
-                          (field) =>
-                            !field.path.startsWith('costs.') &&
-                            !sizing.includes(field.path),
-                        )
-                        .map(renderParameter)}
+                  <section aria-labelledby="strategy-rules">
+                    <h3 id="strategy-rules">{t('1 · Entry and exit rules')}</h3>
+                    <div className="plan-fields strategy-fields">
+                      {availableStrategies.length > 1 ? (
+                        <label>
+                          {t('Strategy')}{' '}
+                          <select
+                            aria-label={t('Strategy')}
+                            value={strategy.id}
+                            onChange={(event) => {
+                              const next = availableStrategies.find(
+                                (item) => item.id === event.target.value,
+                              );
+                              if (!next) return;
+                              setStrategy(next);
+                              setInputs((previous) =>
+                                Object.fromEntries(
+                                  [
+                                    ...next.fields,
+                                    ...(next.share_cost_fields ?? []),
+                                    ...(next.assessment_cost_fields ?? []),
+                                  ].map((field) => [
+                                    field.path,
+                                    previous[field.path] ?? field.default,
+                                  ]),
+                                ),
+                              );
+                              setFieldError(undefined);
+                            }}
+                          >
+                            {availableStrategies.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {t(item.name)} · v{item.version}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <p className="strategy-name">
+                          {t(strategy.name)} <span>v{strategy.version}</span>
+                        </p>
+                      )}
+                      <div className="parameters">
+                        {fields
+                          .filter(
+                            (field) =>
+                              !field.path.startsWith('costs.') &&
+                              !sizing.includes(field.path),
+                          )
+                          .map(renderParameter)}
+                      </div>
                     </div>
                   </section>
-                  <section>
+                  <section aria-labelledby="position-size">
                     <h3 id="position-size" tabIndex={-1}>
                       {t('2 · Capital & position size')}
                     </h3>
-                    {fields
-                      .filter((field) => sizing.includes(field.path))
-                      .map(renderParameter)}
+                    <div className="plan-fields">
+                      {fields
+                        .filter((field) => sizing.includes(field.path))
+                        .map(renderParameter)}
+                    </div>
                   </section>
-                  <section>
-                    <h3>{t('3 · Broker fees')}</h3>
+                  <section aria-labelledby="execution-costs">
+                    <h3 id="execution-costs">{t('3 · Execution costs')}</h3>
+                    <p className="reading-note">
+                      {t(
+                        'Choose a profile or enter costs manually. 100 bps = 1%.',
+                      )}
+                    </p>
                     {market && (
                       <FeePicker
                         key={market}
@@ -928,7 +937,8 @@ export function ResearchWorkbench({
                         }}
                       />
                     )}
-                    <div className="parameters">
+                    <h4>{t('Broker fees')}</h4>
+                    <div className="plan-fields">
                       {fields
                         .filter(
                           (field) =>
@@ -937,13 +947,13 @@ export function ResearchWorkbench({
                         )
                         .map(renderParameter)}
                     </div>
+                    <h4>{t('Execution price adjustments')}</h4>
+                    <div className="plan-fields">
+                      {fields
+                        .filter((field) => friction.includes(field.path))
+                        .map(renderParameter)}
+                    </div>
                     <FeeReference />
-                  </section>
-                  <section>
-                    <h3>{t('4 · Spread & slippage')}</h3>
-                    {fields
-                      .filter((field) => friction.includes(field.path))
-                      .map(renderParameter)}
                   </section>
                 </>
               )}
@@ -951,6 +961,7 @@ export function ResearchWorkbench({
                 <div>
                   {selected && strategy && (
                     <>
+                      <h3>{t('Backtest summary')}</h3>
                       <strong>
                         {marketLabel(selected.instrument)} · {t(strategy.name)}
                       </strong>

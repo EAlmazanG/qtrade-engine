@@ -210,12 +210,6 @@ export function FeePicker({
           )}
         </div>
       </div>
-      {!estimate && 'spread_bps' in costs && 'slippage_bps' in costs && (
-        <small className="fee-basis">
-          {t('Spread')} {String(costs.spread_bps)} {t('bps')} ·{' '}
-          {t('Slippage per side')} {String(costs.slippage_bps)} {t('bps')}
-        </small>
-      )}
       {active?.source && (
         <small>
           {t(

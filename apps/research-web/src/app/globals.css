@@ -525,7 +525,6 @@ input[type='file']::file-selector-button {
 .field-grid,
 .connection-card form,
 .comparison-form,
-.tuning,
 .study-form,
 .plan-fields,
 .metrics {
@@ -585,28 +584,48 @@ input[type='file']::file-selector-button {
   gap: 10px;
 }
 .tuning {
-  grid-template-columns: 1fr 1fr;
-  gap: 0 clamp(32px, 6vw, 92px);
-  align-items: start;
-  margin-top: 30px;
+  margin-top: var(--section-gap);
   border-top: var(--section-border);
-  padding-top: 20px;
+  padding-top: var(--section-gap);
 }
 .tuning .section-heading {
-  grid-column: 1/-1;
   margin: 0;
 }
-.tuning h3 {
-  margin: 18px 0;
+.tuning > section {
+  margin-top: var(--section-gap);
+  border-top: var(--section-border);
+  padding-top: var(--section-gap);
 }
-.tuning > button,
+.tuning h3 {
+  margin: 0 0 var(--group-gap);
+}
+.tuning h4 {
+  font-weight: var(--weight-heading);
+  font-size: var(--text-control);
+  margin: var(--section-gap) 0 var(--item-gap);
+}
+.tuning .parameter {
+  border-bottom: 0;
+  padding-block: 0;
+}
+.tuning .param-edit input {
+  border-bottom: 1px solid var(--field-line);
+}
+.tuning .strategy-fields {
+  align-items: end;
+}
+.strategy-fields .parameters {
+  display: grid;
+  gap: var(--item-gap);
+  padding-bottom: 4px;
+}
+.tuning .fee-reference {
+  margin-top: var(--section-gap);
+}
 .study-form > .primary {
   grid-column: 1/-1;
   justify-self: end;
   margin-top: 18px;
-}
-.tuning > section {
-  min-width: 0;
 }
 .parameter {
   border-bottom: var(--section-border);
@@ -764,13 +783,13 @@ textarea::placeholder {
 .candidate input + input {
   border-left: var(--section-border);
 }
-.plan .fee-filters,
+:is(.plan, .tuning) .fee-filters,
 .plan-fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   gap: 12px 44px;
 }
-.plan .fee-filters {
+:is(.plan, .tuning) .fee-filters {
   display: grid;
   align-items: end;
 }
@@ -1190,8 +1209,7 @@ canvas {
   .research {
     padding-inline: 28px;
   }
-  .tuning,
-  .plan .fee-filters,
+  :is(.plan, .tuning) .fee-filters,
   .plan-fields {
     column-gap: 24px;
   }
@@ -1235,8 +1253,7 @@ canvas {
   }
   .comparison-form,
   .study-form,
-  .tuning,
-  .plan .fee-filters,
+  :is(.plan, .tuning) .fee-filters,
   .plan-fields,
   .history-file-form,
   .connection-card form,
@@ -1340,11 +1357,6 @@ canvas {
     min-height: 34px;
     min-width: 34px;
   }
-}
-.tuning > section {
-  border-top: var(--section-border);
-  margin-top: 20px;
-  padding-bottom: 6px;
 }
 h3.param-label {
   font-size: var(--text-step);
@@ -4115,6 +4127,10 @@ body:has(.fill-dialog[open]) {
 }
 
 .purchase-preview .reading-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--item-gap) var(--group-gap);
+  max-width: none;
   margin: 6px 0 0;
 }
 .purchase-preview button {
@@ -4124,11 +4140,6 @@ body:has(.fill-dialog[open]) {
 }
 #position-size {
   scroll-margin-top: 96px;
-}
-.fee-picker .fee-basis {
-  display: block;
-  color: var(--muted);
-  margin: 4px 0;
 }
 .assumptions,
 .changed-values > div,

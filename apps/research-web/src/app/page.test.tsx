@@ -136,6 +136,16 @@ test('uses the strategy schema and opens a durable backtest report', async () =>
     name: /close threshold/i,
   });
   expect(threshold).toHaveValue('100');
+  expect(
+    screen.getByRole('region', { name: /Entry and exit rules/ }),
+  ).toContainElement(threshold);
+  const costs = within(screen.getByRole('region', { name: /Execution costs/ }));
+  expect(costs.getByLabelText('Fee profile')).toBeVisible();
+  expect(costs.getByRole('textbox', { name: /commission/i })).toBeVisible();
+  expect(costs.getByRole('textbox', { name: /spread/i })).toBeVisible();
+  expect(
+    screen.getByRole('heading', { name: 'Backtest summary' }),
+  ).toBeVisible();
   fireEvent.change(threshold, { target: { value: '101' } });
   fireEvent.change(screen.getByRole('textbox', { name: /spread/i }), {
     target: { value: '7' },
