@@ -4175,3 +4175,23 @@ body:has(.fill-dialog[open]) {
   width: auto;
   border: 0;
 }
+
+.paper-locked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--group-gap);
+  padding-block: var(--section-gap);
+  border-top: var(--section-border);
+}
+.paper-locked a {
+  padding: 10px 18px;
+  background: var(--accent);
+  color: white;
+  border-radius: var(--action-radius);
+}
+.operations-page:has([data-connected]) .paper-locked,
+.operations-page:not(:has([data-connected])) .open-bots {
+  display: none;
+}

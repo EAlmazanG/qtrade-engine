@@ -47,6 +47,11 @@ const groups = [
     name: 'Settings',
     links: [
       [
+        '/bots/access',
+        'Panel access',
+        'M3 11h18v10H3zM7 11V7a5 5 0 0 1 10 0v4M12 15v2',
+      ],
+      [
         '/storage',
         'Storage',
         'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',

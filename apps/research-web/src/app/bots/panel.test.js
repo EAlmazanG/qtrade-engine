@@ -162,3 +162,29 @@ test('translates the pending and disconnected login action without reconnecting'
     switchTo(language);
   }
 });
+
+test('keeps sign-in and disconnect in settings and shares only the active panel session', async () => {
+  await screen.findByText('0.01 BTC');
+  document.body.innerHTML =
+    '<qtrade-bot-panel data-token-required data-view="bots"></qtrade-bot-panel>';
+  const panel = document.querySelector('qtrade-bot-panel');
+  const input = screen.getByLabelText('Operations access token');
+  expect(input).not.toBeVisible();
+  panel.dataset.view = 'access';
+  expect(input).toBeVisible();
+  fireEvent.change(input, { target: { value: 'fixture' } });
+  fireEvent.click(screen.getByText('Connect'));
+  await waitFor(() => expect(screen.getByText('Disconnect')).toBeVisible());
+  expect(input).toHaveValue('');
+  expect(screen.getByText('0.01 BTC')).not.toBeVisible();
+  panel.dataset.view = 'bots';
+  expect(input).not.toBeVisible();
+  expect(screen.getByText('Disconnect')).not.toBeVisible();
+  expect(screen.getByText('0.01 BTC')).toBeVisible();
+  panel.dataset.view = 'access';
+  fireEvent.click(screen.getByText('Disconnect'));
+  expect(input).toHaveFocus();
+  panel.dataset.view = 'bots';
+  expect(screen.queryByText('0.01 BTC')).toBeNull();
+  expect(panel).not.toHaveAttribute('data-connected');
+});

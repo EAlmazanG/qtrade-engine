@@ -222,3 +222,11 @@ qtrade-bot-panel .ops-actions button:disabled { opacity: .48; cursor: not-allowe
   .ops-card { margin-bottom: 4px; }
   .ops-section { margin-bottom: 10px; }
 }
+
+.ops-session {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--group-gap);
+}
