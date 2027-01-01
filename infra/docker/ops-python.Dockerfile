@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 ARG QTRADE_VERSION=development
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 QTRADE_VERSION=${QTRADE_VERSION}
 ENV PYTHONPATH=/opt/qtrade/engine:/opt/qtrade/adapters:/opt/qtrade/runner:/opt/qtrade/ops-api
