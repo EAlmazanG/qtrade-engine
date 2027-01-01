@@ -74,7 +74,7 @@ export const HistoryTable = memo(function HistoryTable({
               <th>{t('Coverage')}</th>
               <th>{t('Bars')}</th>
               <th>{t('Version')}</th>
-              <th>{t('Use in')}</th>
+              <th>{t('Actions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -84,34 +84,19 @@ export const HistoryTable = memo(function HistoryTable({
                 className={item.id === datasetId ? 'selected-row' : ''}
               >
                 <td>
-                  <button
-                    type="button"
-                    aria-pressed={item.id === datasetId}
-                    aria-label={item.instrument + ' · ' + item.id.slice(0, 8)}
-                    onClick={() => select(item.id)}
+                  <Link
+                    className="history-link"
+                    prefetch={false}
+                    href={'/patterns?dataset=' + item.id}
+                    aria-label={[
+                      item.instrument,
+                      frame(item),
+                      item.id.slice(0, 8),
+                      t('Analyze patterns'),
+                    ].join(' · ')}
                   >
                     {item.instrument}
-                  </button>
-                  {!item.research_only && (
-                    <button
-                      className="edit-history"
-                      disabled={busy}
-                      aria-haspopup="dialog"
-                      aria-label={
-                        t('Edit history') +
-                        ' ' +
-                        item.instrument +
-                        ' ' +
-                        item.id.slice(0, 8)
-                      }
-                      onClick={() => {
-                        select(item.id);
-                        edit(item);
-                      }}
-                    >
-                      {t('Edit')}
-                    </button>
-                  )}
+                  </Link>
                   <small className="asset-name">
                     {marketName(item.instrument)}
                   </small>
@@ -155,13 +140,32 @@ export const HistoryTable = memo(function HistoryTable({
                 </td>
                 <td>{item.id.slice(0, 8)}</td>
                 <td>
-                  <Link prefetch={false} href={'/patterns?dataset=' + item.id}>
-                    {t('Patterns')} →
-                  </Link>
-                  {!item.research_only && (
-                    <Link prefetch={false} href={'/?dataset=' + item.id}>
-                      {t('Backtesting')} →
-                    </Link>
+                  {item.research_only ? (
+                    <span aria-hidden="true">→</span>
+                  ) : (
+                    <>
+                      <button
+                        className="edit-history"
+                        disabled={busy}
+                        aria-haspopup="dialog"
+                        aria-label={
+                          t('Edit history') +
+                          ' ' +
+                          item.instrument +
+                          ' ' +
+                          item.id.slice(0, 8)
+                        }
+                        onClick={() => {
+                          select(item.id);
+                          edit(item);
+                        }}
+                      >
+                        {t('Edit')}
+                      </button>
+                      <Link prefetch={false} href={'/?dataset=' + item.id}>
+                        {t('Backtesting')} →
+                      </Link>
+                    </>
                   )}
                 </td>
               </tr>

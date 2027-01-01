@@ -733,7 +733,7 @@ test('rejects a mismatched report and retries the read without resubmitting', as
   );
 });
 
-test('keeps pattern links on all versions and offers backtesting only for replay data', () => {
+test('opens patterns from the symbol and keeps replay actions separate', () => {
   const apple = {
     instrument: 'AAPL',
     candle_count: 1170,
@@ -765,10 +765,10 @@ test('keeps pattern links on all versions and offers backtesting only for replay
     [research, study],
   ] as const) {
     expect(within(row).getByText('1m')).toBeVisible();
-    expect(within(row).getByRole('link', { name: /Patterns/ })).toHaveAttribute(
-      'href',
-      '/patterns?dataset=' + version,
-    );
+    expect(within(row).queryByText('Patterns →')).toBeNull();
+    expect(
+      within(row).getByRole('link', { name: /AAPL.*Analyze patterns/ }),
+    ).toHaveAttribute('href', '/patterns?dataset=' + version);
   }
   expect(
     within(replay).getByRole('link', { name: /Backtesting/ }),

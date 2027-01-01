@@ -1308,9 +1308,6 @@ canvas {
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .library td:first-child button {
-    padding-inline: 0;
-  }
   .library td:nth-child(4):after {
     content: ' bars';
   }
@@ -2638,8 +2635,31 @@ body:has(.fill-dialog[open]) {
 .history-editor .error {
   color: var(--danger);
 }
+.library tbody tr {
+  position: relative;
+  isolation: isolate;
+}
+.history-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.history-link:focus-visible {
+  outline: none;
+}
+.history-link:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.library td:last-child :is(button, a) {
+  position: relative;
+  z-index: 2;
+}
 .library .edit-history {
   display: block;
+  margin-left: auto;
+  padding-inline: 0;
   color: var(--accent);
   padding-block: 0;
   min-height: 26px;
@@ -2672,9 +2692,6 @@ body:has(.fill-dialog[open]) {
   }
   .library th:last-child {
     width: 16%;
-  }
-  .library td:first-child button {
-    padding-inline: 0;
   }
   .library td:nth-child(3) {
     font-size: var(--text-caption);

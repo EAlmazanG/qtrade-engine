@@ -408,6 +408,7 @@
   "Choose a backtest for A and B.": "Elige un backtest para A y otro para B.",
   "Choose two different backtests.": "Elige dos backtests distintos.",
   "Version": "Versión",
+  "Actions": "Acciones",
   "Use in": "Usar en",
   "No matching histories. Download a market or import a file.": "Sin históricos. Descarga datos o importa un archivo.",
   "Backtest views": "Vistas de backtesting",
