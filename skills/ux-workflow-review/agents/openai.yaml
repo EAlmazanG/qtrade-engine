@@ -1,6 +1,6 @@
 interface:
   display_name: "UX Workflow Review"
-  short_description: "Review layouts, components, interface copy and interactions"
-  default_prompt: "Use $ux-workflow-review to review this screen’s layout, controls and wording and propose verifiable improvements."
+  short_description: "Design and verify clear, accessible web and mobile flows"
+  default_prompt: "Use $ux-workflow-review to review this workflow, identify the most likely misunderstanding and propose a concrete layout or wording change with a repeatable check."
 policy:
   allow_implicit_invocation: false

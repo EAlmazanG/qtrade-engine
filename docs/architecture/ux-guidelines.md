@@ -10,6 +10,8 @@ Describe who needs to do what, what they must understand and what would count as
 
 For example, someone comparing two backtests must be able to tell whether both used the same history and fees. A correct answer may be that the numbers cannot support a ranking. A successful visit to the comparison page alone proves little.
 
+For a redesign, use the [decision guide](../../skills/ux-workflow-review/references/design-decisions.md) to compare alternatives against the same failure case. Use the [visual composition guide](../../skills/ux-workflow-review/references/visual-composition.md) to inspect the rendered hierarchy and layout. The [skill pilot](../product/ux-research.md#skill-pilot) describes how to evaluate the workflow.
+
 ## Structure and visual hierarchy
 
 | Decision | Product default | Verify |

@@ -44,3 +44,18 @@ Use the same reading and focus sequence where order affects meaning. Choose a br
 2. Trace one value from edit to preview to saved result. Repeat with a long translation, a narrow viewport and an error. Verify that proximity, focus order and accessible names still agree.
 3. Switch between two similar objects. Inspect the pending, failed and restored states. Check whether stale text, a previous selection count or a detached action suggests the wrong scope.
 4. For each material problem record the screen and state, observed mismatch, likely wrong decision, proposed component or exact replacement copy, and a repeatable check. Mark untested comprehension as a hypothesis. Skip a rewrite if the current version passes and the alternative offers only a stylistic preference.
+
+## Repair ambiguous controls and copy
+
+Apply the smallest change that makes the effect predictable. When a label names a concept but people still cannot choose, show what selecting it changes. Put the consequence beside the choice, the correction beside the value and the final effect beside the commitment. Remove help that only restates the label.
+
+| Situation | Example repair | Check the interpretation |
+| --- | --- | --- |
+| Two unrelated questions share a row | Put “Cost per trade” with its entry method. Place “Previous tests of this idea” in a separate research section. Keep price and quantity together when required for an estimate. | Switching the fee source updates the estimate and leaves the study count unchanged. |
+| A plan selector uses abstract names | Pair “Explore” with “Count earlier tests yourself.” Pair “Set a test limit” with the remaining allowance. If 2 of 5 attempts are already used, show “3 attempts available.” | Check zero, exhausted and locked states. A retry may have different rules from a new variant. |
+| A preview resembles a completed result | Use a future-facing heading. Write “Measure returns 1, 5 and 10 daily bars after entry” as text. Use selectable controls only when the values can change there. | Change the interval and edit the horizons. Verify the displayed unit, calculation and request change together where applicable. |
+| A disabled button has a vague explanation | Replace “Review settings” with the actual deficit, for example “12,000 bars over the limit.” Put “Edit limit” beside it, linked to the exact field. | Follow the correction with a keyboard. Keep other blockers visible until each is resolved. |
+| A row has competing actions | Make the record name a meaningful link and extend its hit area where safe. Give edit and selection separate targets. Keep the destination explicit when several outcomes are plausible. | Click the row, select text, open the link with the keyboard and toggle selection. Each gesture should have one intended effect. |
+| A chart has adjacent entry and exit markers | Distinguish the signal from the fill with text and shape. Keep the time, unit and selected observation together. Provide an accessible record view and a keyboard alternative to direct manipulation. | Choose adjacent events at different zoom levels. Verify the same timestamps and values in the source record. |
+
+These examples use illustrative rules. Verify the actual contract before reusing a phrase. In an audit, report the observed state and the smallest discriminating test. During implementation, replay the user's original path and one variant that could invalidate the fix.
