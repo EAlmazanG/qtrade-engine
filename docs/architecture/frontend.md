@@ -1,6 +1,6 @@
 # Interfaces
 
-The loopback-only workspace groups Patterns, Backtesting, Experiments, Compare, Assets, Connections, Storage and Paper bots under one navigation. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
+The local navigation groups Patterns, Backtesting, Experiments and Compare under Research, Assets and Connections under Market data, Paper bots under Operations and Storage under Settings. The operations image serves the same bot panel at its stable root URL, with its own status route and same-origin gateway. It ships only the operations HTML, CSS and JavaScript. An external portal can link to that URL. The workspace loads the shared panel assets only on the Bots page.
 
 The local facilities use distinct service boundaries. The research worker has no network. The browser sends provider credentials to the local workspace proxy and the dedicated capture service keeps them in process memory. The proxy checks loopback host and request origin for mutations. On the operations side, operators and auditors supply a scoped access token or use the configured access gateway. The browser keeps an entered operations token in component memory until disconnect or navigation.
 

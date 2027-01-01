@@ -31,11 +31,6 @@ const groups = [
         'Connections',
         'M9 15l6-6M8 9l-3 3a5 5 0 0 0 7 7l3-3M16 15l3-3a5 5 0 0 0-7-7L9 8',
       ],
-      [
-        '/storage',
-        'Storage',
-        'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
-      ],
     ],
   },
   {
@@ -45,6 +40,16 @@ const groups = [
         '/bots',
         'Paper bots',
         'M12 3v4M6 7h12q3 0 3 3v7q0 3-3 3H6q-3 0-3-3v-7q0-3 3-3M9 12v2m6-2v2',
+      ],
+    ],
+  },
+  {
+    name: 'Settings',
+    links: [
+      [
+        '/storage',
+        'Storage',
+        'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
       ],
     ],
   },
@@ -101,7 +106,7 @@ export function WorkspaceNav() {
       </button>
       <nav id="sections" aria-label={t('Workspace')} data-expanded={expanded}>
         {groups.map((group) => (
-          <div key={group.name}>
+          <div key={group.name} role="group" aria-label={t(group.name)}>
             <p>{t(group.name)}</p>
             {group.links.map(([href, label, icon]) => (
               <Link
